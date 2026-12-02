@@ -31,6 +31,7 @@
 
 - Fixed the globals directories of a tool taking precedence over the executable directories of other tools in `proto activate`, `proto exec`, `proto run`, and shims, when multiple tools are active. For example, a package installed into the globals directory that npm shares with Node.js could shadow Node.js itself. The executable directories of every tool now come before any globals directories.
 - Fixed the directory of a tool's primary executable being added to `PATH` by `proto activate`, `proto exec`, `proto run`, and shims, when the plugin doesn't create a bin or shim for it (like proto itself).
+- Fixed HTTP responses with a non-standard status code (600 or higher) failing immediately instead of being retried. For example, GitHub release downloads may intermittently respond with a 618 when they redirect to an already expired URL, which a retry resolves.
 
 #### ⚙️ Internal
 
