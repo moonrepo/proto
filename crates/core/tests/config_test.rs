@@ -16,7 +16,7 @@ mod config {
     use super::*;
 
     #[test]
-    #[should_panic(expected = "invalid version value `123`")]
+    #[should_panic(expected = "node: invalid type: integer `123`, expected a string")]
     fn errors_for_non_version_string() {
         let sandbox = create_empty_sandbox();
         sandbox.create_file(".prototools", "node = 123");
@@ -25,7 +25,7 @@ mod config {
     }
 
     #[test]
-    #[should_panic(expected = "unknown field `other`")]
+    #[should_panic(expected = "other: invalid type: map, expected a string")]
     fn errors_for_non_plugins_table() {
         let sandbox = create_empty_sandbox();
         sandbox.create_file(".prototools", "[other]\nkey = 123");
@@ -786,7 +786,7 @@ builtin-plugins = ["node", "go"]
 
             // The `builtin-plugins` alias only applies to tools, not backends
             assert_eq!(plugins.backends.len(), 3);
-            assert_eq!(plugins.tools.len(), 8);
+            assert_eq!(plugins.tools.len(), 9);
             assert_eq!(
                 plugins.tools.keys().collect::<Vec<_>>(),
                 [
@@ -797,6 +797,7 @@ builtin-plugins = ["node", "go"]
                     "node",
                     "proto",
                     "protoform",
+                    "protogen",
                     "protostar",
                 ]
             );
@@ -824,7 +825,7 @@ builtin-plugins = false
 
             // The `builtin-plugins` alias only applies to tools, not backends
             assert_eq!(plugins.backends.len(), 3);
-            assert_eq!(plugins.tools.len(), 6);
+            assert_eq!(plugins.tools.len(), 7);
         }
 
         #[test]
@@ -849,7 +850,7 @@ builtin-plugins = []
 
             // The `builtin-plugins` alias only applies to tools, not backends
             assert_eq!(plugins.backends.len(), 3);
-            assert_eq!(plugins.tools.len(), 6);
+            assert_eq!(plugins.tools.len(), 7);
         }
 
         #[test]
@@ -887,6 +888,7 @@ builtin-tools = ["bun"]
                     "moonstone",
                     "proto",
                     "protoform",
+                    "protogen",
                     "protostar",
                 ]
             );

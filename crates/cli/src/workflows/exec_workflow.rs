@@ -1014,8 +1014,12 @@ mod tests {
                 .create_sync_command()
                 .unwrap();
 
+            // Resolved to an absolute path when found on `PATH`
+            assert_eq!(
+                Path::new(command.get_program()).file_name().unwrap(),
+                "bash"
+            );
             // Variables are left for the shell to expand
-            assert_eq!(command.get_program(), "bash");
             assert_eq!(command.get_args().last().unwrap(), "echo $'a b' $HOME");
         }
 
@@ -1029,7 +1033,10 @@ mod tests {
                 .create_sync_command()
                 .unwrap();
 
-            assert_eq!(command.get_program(), "bash");
+            assert_eq!(
+                Path::new(command.get_program()).file_name().unwrap(),
+                "bash"
+            );
             assert_eq!(command.get_args().last().unwrap(), "echo a && $HOME");
         }
 
