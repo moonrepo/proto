@@ -8,7 +8,7 @@ use crate::file_manager::{
 use crate::helpers::is_offline;
 use crate::layout::Store;
 use crate::lockfile::ProtoLock;
-use crate::registry::ProtoRegistry;
+use crate::registry::{ProtoRegistry, ProtoRegistryError};
 use crate::telemetry::MetricTimer;
 use crate::tool_context::ToolContext;
 use once_cell::sync::OnceCell;
@@ -23,7 +23,7 @@ use std::time::Duration;
 use system_env::{SystemDetails, SystemPlatform};
 use toml_edit::DocumentMut;
 use tracing::{debug, instrument};
-use warpgate::{PluginLoader, PluginLocator};
+use warpgate::{HttpClient, PluginLoader, PluginLocator};
 
 #[derive(Clone, Default)]
 pub struct ProtoEnvironment {
@@ -180,6 +180,10 @@ impl ProtoEnvironment {
         self.foreign_platform
     }
 
+    pub fn get_http_client(&self) -> Result<&Arc<HttpClient>, ProtoEnvError> {
+        Ok(self.get_plugin_loader()?.get_http_client()?)
+    }
+
     pub fn get_plugin_loader(&self) -> Result<&PluginLoader, ProtoConfigError> {
         let config = self.load_config()?;
 
@@ -201,11 +205,6 @@ impl ProtoEnvironment {
 
             Ok(loader)
         })
-    }
-
-    pub fn load_registry(&self) -> &ProtoRegistry {
-        self.registry
-            .get_or_init(|| ProtoRegistry::new(self.store.clone()))
     }
 
     pub fn get_virtual_paths(&self) -> Vec<(PathBuf, PathBuf)> {
@@ -471,6 +470,17 @@ impl ProtoEnvironment {
             manager.apply_trust(&self.trust, |path| self.is_config_owned_by_user(path));
 
             Ok(manager)
+        })
+    }
+
+    pub fn load_registry(&self) -> Result<&ProtoRegistry, ProtoRegistryError> {
+        self.registry.get_or_try_init(|| {
+            let http_client = self.get_plugin_loader()?.get_http_client()?;
+
+            Ok(ProtoRegistry::new(
+                self.store.clone(),
+                Arc::clone(http_client),
+            ))
         })
     }
 

@@ -26,6 +26,7 @@
 #### 🚀 Updates
 
 - We now pass an applicable GitHub token to all github.com or githubusercontent.com requests. To scope it to proto, use `PROTO_GITHUB_TOKEN`, otherwise we inherit `GITHUB_TOKEN`.
+- Updated the plugin registry and new version check requests to use the same HTTP client as downloads, so they now respect `settings.http` (proxies, certificates, user agent) and `.netrc`, and retry transient failures.
 
 #### 🐞 Fixes
 

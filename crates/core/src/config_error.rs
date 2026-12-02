@@ -5,6 +5,7 @@ use starbase_utils::json::JsonError;
 use starbase_utils::toml::TomlError;
 use std::path::PathBuf;
 use thiserror::Error;
+use warpgate::WarpgateHttpClientError;
 
 #[derive(Error, Debug, miette::Diagnostic)]
 pub enum ProtoConfigError {
@@ -15,6 +16,10 @@ pub enum ProtoConfigError {
     #[diagnostic(transparent)]
     #[error(transparent)]
     Json(#[from] Box<JsonError>),
+
+    #[diagnostic(transparent)]
+    #[error(transparent)]
+    HttpClient(#[from] Box<WarpgateHttpClientError>),
 
     #[diagnostic(transparent)]
     #[error(transparent)]
@@ -69,6 +74,12 @@ impl From<FsError> for ProtoConfigError {
 impl From<JsonError> for ProtoConfigError {
     fn from(e: JsonError) -> ProtoConfigError {
         ProtoConfigError::Json(Box::new(e))
+    }
+}
+
+impl From<WarpgateHttpClientError> for ProtoConfigError {
+    fn from(e: WarpgateHttpClientError) -> ProtoConfigError {
+        ProtoConfigError::HttpClient(Box::new(e))
     }
 }
 

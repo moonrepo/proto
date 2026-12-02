@@ -154,7 +154,7 @@ pub async fn check_for_new_version(
         "Checking for a new version of proto"
     );
 
-    let Ok(remote_version) = fetch_latest_version().await else {
+    let Ok(remote_version) = fetch_latest_version(env).await else {
         return Ok(());
     };
 

@@ -15,7 +15,7 @@ pub struct PluginSearchArgs {
 
 #[instrument(skip(session))]
 pub async fn search(session: ProtoSession, args: PluginSearchArgs) -> SessionResult {
-    let registry = session.env.load_registry();
+    let registry = session.env.load_registry()?;
     let plugins = registry.load_external_plugins().await?;
 
     let query = &args.query;

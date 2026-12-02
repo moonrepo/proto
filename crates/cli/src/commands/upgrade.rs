@@ -38,7 +38,7 @@ pub async fn upgrade(session: ProtoSession, args: UpgradeArgs) -> SessionResult 
         return Err(ProtoCliError::UpgradeRequiresInternet.into());
     }
 
-    let latest_version = fetch_latest_version().await?;
+    let latest_version = fetch_latest_version(&session.env).await?;
     let latest = latest_version.to_string();
 
     let current_version = session.cli_version.clone();
