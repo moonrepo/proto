@@ -41,6 +41,7 @@ pub struct ExecItem {
     args: Vec<String>,
     env: IndexMap<String, Option<String>>,
     paths: IndexSet<PathBuf>,
+    globals_paths: IndexSet<PathBuf>,
 }
 
 impl ExecItem {
@@ -51,7 +52,17 @@ impl ExecItem {
     pub fn add_path(&mut self, path: PathBuf) {
         // Only add paths that exist
         if path.exists() {
+            self.globals_paths.shift_remove(&path);
             self.paths.insert(path);
+        }
+    }
+
+    pub fn add_globals_path(&mut self, path: PathBuf) {
+        // Only add paths that exist, and skip paths that were already added
+        // with a higher precedence, as some tools install globals into their
+        // own executables directory
+        if path.exists() && !self.paths.contains(&path) {
+            self.globals_paths.insert(path);
         }
     }
 
@@ -77,6 +88,8 @@ pub struct ExecWorkflow<'app> {
     pub tools: Vec<ToolRecord>,
 
     config: &'app ProtoConfig,
+    /// Index in `paths` where the globals directories of all tools begin.
+    globals_index: usize,
     multiple: bool,
 }
 
@@ -89,10 +102,11 @@ impl<'app> ExecWorkflow<'app> {
             env: IndexMap::default(),
             paths: VecDeque::default(),
             config,
+            globals_index: 0,
         }
     }
 
-    pub fn collect_item(&mut self, mut item: ExecItem) {
+    pub fn collect_item(&mut self, item: ExecItem) {
         self.args.extend(item.args);
 
         for (key, value) in item.env {
@@ -104,10 +118,18 @@ impl<'app> ExecWorkflow<'app> {
         // come before, so we push to the front. Additionally, since this is pushing
         // in reverse order, we need to reverse the paths first to ensure the
         // original order is preserved.
-        item.paths.reverse();
-
-        for path in item.paths {
+        for path in item.paths.into_iter().rev() {
             self.paths.push_front(path);
+            self.globals_index += 1;
+        }
+
+        // The executable paths of every tool take precedence over the globals
+        // directories of every tool, otherwise a global package could shadow
+        // a tool's own executable (for example, a global `node` package
+        // shadowing Node.js when npm shares its globals directory). So globals
+        // are pushed to the front of their own section, after all executables.
+        for path in item.globals_paths.into_iter().rev() {
+            self.paths.insert(self.globals_index, path);
         }
     }
 
@@ -592,8 +614,12 @@ async fn prepare_tool(
         }
     }
 
-    // Extract executable directories
-    if let Some(dir) = locations.exe_file.as_deref().and_then(|file| file.parent()) {
+    // Extract executable directories, but only use the primary executable's
+    // directory if it provides a bin or shim, otherwise the plugin has chosen
+    // to not expose it as a command
+    if locations.use_exe_file_dir
+        && let Some(dir) = locations.exe_file.as_deref().and_then(|file| file.parent())
+    {
         item.add_path(dir.to_path_buf());
     }
 
@@ -601,8 +627,9 @@ async fn prepare_tool(
         item.add_path(exes_dir);
     }
 
+    // Extract globals directories, which have a lower precedence
     for globals_dir in locations.globals_dirs {
-        item.add_path(globals_dir);
+        item.add_globals_path(globals_dir);
     }
 
     // Mark it as used so that auto-clean doesn't remove it!
@@ -673,6 +700,39 @@ mod tests {
             let paths: Vec<_> = item.paths.into_iter().collect();
             assert_eq!(paths, vec![tmp, root]);
         }
+
+        #[test]
+        fn add_globals_path_only_adds_existing() {
+            let mut item = ExecItem::default();
+            item.add_globals_path(std::env::temp_dir());
+            item.add_globals_path(PathBuf::from("/nonexistent_proto_test_xyz_12345"));
+
+            assert!(item.paths.is_empty());
+            assert_eq!(item.globals_paths.len(), 1);
+            assert!(item.globals_paths.contains(&std::env::temp_dir()));
+        }
+
+        #[test]
+        fn add_globals_path_skips_executable_paths() {
+            let mut item = ExecItem::default();
+            let tmp = std::env::temp_dir();
+            item.add_path(tmp.clone());
+            item.add_globals_path(tmp.clone());
+
+            assert_eq!(item.paths.len(), 1);
+            assert!(item.globals_paths.is_empty());
+        }
+
+        #[test]
+        fn add_path_takes_over_globals_paths() {
+            let mut item = ExecItem::default();
+            let tmp = std::env::temp_dir();
+            item.add_globals_path(tmp.clone());
+            item.add_path(tmp.clone());
+
+            assert_eq!(item.paths.len(), 1);
+            assert!(item.globals_paths.is_empty());
+        }
     }
 
     mod exec_workflow_tests {
@@ -697,6 +757,52 @@ mod tests {
 
             let result: Vec<_> = wf.paths.iter().collect();
             assert_eq!(result, paths.iter().collect::<Vec<_>>());
+        }
+
+        #[test]
+        fn collect_item_puts_globals_after_executables() {
+            let mut wf = make_workflow();
+
+            let mut item = make_item(vec![PathBuf::from("/tool/bin")], vec![]);
+            item.globals_paths.insert(PathBuf::from("/tool/globals"));
+            wf.collect_item(item);
+
+            assert_eq!(
+                wf.paths,
+                [PathBuf::from("/tool/bin"), PathBuf::from("/tool/globals")]
+            );
+        }
+
+        #[test]
+        fn collect_item_puts_globals_after_executables_of_every_tool() {
+            let mut wf = make_workflow();
+
+            // Dependency first, like node before npm
+            let mut dep = make_item(vec![PathBuf::from("/node/bin")], vec![]);
+            dep.globals_paths.insert(PathBuf::from("/node/globals"));
+            wf.collect_item(dep);
+
+            let mut tool = make_item(
+                vec![PathBuf::from("/npm/shims"), PathBuf::from("/npm/bin")],
+                vec![],
+            );
+            tool.globals_paths.insert(PathBuf::from("/npm/globals-a"));
+            tool.globals_paths.insert(PathBuf::from("/npm/globals-b"));
+            wf.collect_item(tool);
+
+            assert_eq!(
+                wf.paths,
+                [
+                    // Latter tools take precedence, in their original order
+                    PathBuf::from("/npm/shims"),
+                    PathBuf::from("/npm/bin"),
+                    PathBuf::from("/node/bin"),
+                    // And so do their globals, but only after all executables
+                    PathBuf::from("/npm/globals-a"),
+                    PathBuf::from("/npm/globals-b"),
+                    PathBuf::from("/node/globals"),
+                ]
+            );
         }
 
         #[test]

@@ -37,6 +37,10 @@ pub struct LocatorResponse {
     pub globals_dir: Option<PathBuf>,
     pub globals_dirs: Vec<PathBuf>,
     pub globals_prefix: Option<String>,
+    /// Whether the directory of the primary executable should be added to `PATH`.
+    /// Only true when the primary executable provides a bin or shim, as otherwise
+    /// the plugin has chosen to not expose it (and its siblings) as a command.
+    pub use_exe_file_dir: bool,
 }
 
 /// Locates executables for installed tools.
@@ -45,6 +49,7 @@ pub struct Locator<'tool> {
     spec: &'tool ToolSpec,
 
     exe_file: Option<PathBuf>,
+    exe_file_linked: bool,
     exes_dirs: Vec<PathBuf>,
     globals_dir: Option<PathBuf>,
     globals_dirs: Vec<PathBuf>,
@@ -60,6 +65,7 @@ impl<'tool> Locator<'tool> {
             tool,
             spec,
             exe_file: None,
+            exe_file_linked: false,
             exes_dirs: vec![],
             globals_dir: None,
             globals_dirs: vec![],
@@ -84,6 +90,8 @@ impl<'tool> Locator<'tool> {
             globals_prefix: self.locate_globals_prefix().await?,
             exe_file: self.try_locate_exe_file().await?,
             exes_dirs: self.locate_exes_dirs().await?,
+            // Must come after `try_locate_exe_file`, which sets it
+            use_exe_file_dir: self.exe_file_linked,
         })
     }
 
@@ -310,15 +318,22 @@ impl<'tool> Locator<'tool> {
             "Locating primary executable for tool"
         );
 
-        let (exe_file, is_primary) = match self.locate_primary_exe().await? {
-            Some(location) => (location.path, true),
-            None => (self.get_fallback_exe_file(), false),
+        // The fallback file is not a configured executable,
+        // so it never provides a bin or shim
+        let (exe_file, is_primary, is_linked) = match self.locate_primary_exe().await? {
+            Some(location) => (
+                location.path,
+                true,
+                !location.config.no_bin || !location.config.no_shim,
+            ),
+            None => (self.get_fallback_exe_file(), false, false),
         };
 
         if exe_file.exists() {
             debug!(tool = self.tool.context.as_str(), exe_path = ?exe_file, "Found an executable");
 
             self.exe_file = Some(exe_file.clone());
+            self.exe_file_linked = is_linked;
 
             return Ok(Some(exe_file));
         }

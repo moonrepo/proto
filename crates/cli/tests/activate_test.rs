@@ -514,4 +514,119 @@ KEY2 = "value2"
             );
         }
     }
+
+    mod paths {
+        use super::*;
+
+        fn install(sandbox: &Sandbox, tool: &str, version: &str) {
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg(tool).arg(version);
+                })
+                .success();
+        }
+
+        // Paths between the activation markers, relative to the sandbox
+        fn get_activated_paths(sandbox: &Sandbox, env: &[(&str, &str)]) -> Vec<String> {
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("activate")
+                    .arg("zsh")
+                    .arg("--json")
+                    .envs(env.iter().copied());
+            });
+            let stdout = assert.stdout();
+            assert.success();
+
+            let output: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            let root = format!("{}/", sandbox.path().to_str().unwrap());
+
+            output["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|path| path.as_str().unwrap().replace(&root, ""))
+                .skip_while(|path| path != ".proto/activate-start")
+                .skip(1)
+                .take_while(|path| path != ".proto/activate-stop")
+                .collect()
+        }
+
+        #[test]
+        fn puts_globals_after_executables_of_every_tool() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                r#"
+moonbase = "1.0.0"
+moonstone = "2.0.0"
+"#,
+            );
+            sandbox.create_file("globals/moonbase/.keep", "");
+            sandbox.create_file("globals/moonstone/.keep", "");
+
+            install(&sandbox, "moonstone", "2.0.0");
+            install(&sandbox, "moonbase", "1.0.0");
+
+            let moonbase_globals = sandbox.path().join("globals/moonbase");
+            let moonstone_globals = sandbox.path().join("globals/moonstone");
+
+            // moonbase requires moonstone, so takes precedence
+            assert_eq!(
+                get_activated_paths(
+                    &sandbox,
+                    &[
+                        ("MOONBASE_BIN", moonbase_globals.to_str().unwrap()),
+                        ("MOONSTONE_BIN", moonstone_globals.to_str().unwrap()),
+                    ]
+                ),
+                [
+                    ".proto/tools/moonbase/1.0.0",
+                    ".proto/tools/moonbase/1.0.0/lib",
+                    ".proto/tools/moonstone/2.0.0",
+                    ".proto/tools/moonstone/2.0.0/lib",
+                    "globals/moonbase",
+                    "globals/moonstone",
+                    ".proto/shims",
+                    ".proto/bin",
+                ]
+            );
+        }
+
+        #[test]
+        fn doesnt_include_primary_exe_dir_without_a_bin_or_shim() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protogen = "1.0.0""#);
+
+            install(&sandbox, "protogen", "1.0.0");
+
+            assert_eq!(
+                get_activated_paths(&sandbox, &[]),
+                [
+                    ".proto/tools/protogen/1.0.0/lib",
+                    ".home/.protogen/bin",
+                    ".proto/shims",
+                    ".proto/bin",
+                ]
+            );
+        }
+
+        #[test]
+        fn includes_primary_exe_dir_with_a_bin_or_shim() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+
+            install(&sandbox, "protostar", "1.0.0");
+
+            assert_eq!(
+                get_activated_paths(&sandbox, &[]),
+                [
+                    ".proto/tools/protostar/1.0.0",
+                    ".proto/tools/protostar/1.0.0/lib",
+                    ".home/.protostar/bin",
+                    ".proto/shims",
+                    ".proto/bin",
+                ]
+            );
+        }
+    }
 }

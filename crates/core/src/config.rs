@@ -323,7 +323,13 @@ impl ProtoConfig {
             let locator = warpgate::find_debug_locator("proto_mocked_tool")
                 .expect("Test plugins not available. Run `just build-wasm` to build them!");
 
-            for id in ["moonbase", "moonstone", "protoform", "protostar"] {
+            for id in [
+                "moonbase",
+                "moonstone",
+                "protoform",
+                "protogen",
+                "protostar",
+            ] {
                 if !tools.contains_key(id) {
                     tools.insert(Id::raw(id), locator.clone());
                 }
