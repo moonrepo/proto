@@ -23,6 +23,10 @@
 
 ## Unreleased
 
+#### 🚀 Updates
+
+- We now pass an applicable GitHub token to all github.com or githubusercontent.com requests. To scope it to proto, use `PROTO_GITHUB_TOKEN`, otherwise we inherit `GITHUB_TOKEN`.
+
 #### 🐞 Fixes
 
 - Fixed the globals directories of a tool taking precedence over the executable directories of other tools in `proto activate`, `proto exec`, `proto run`, and shims, when multiple tools are active. For example, a package installed into the globals directory that npm shares with Node.js could shadow Node.js itself. The executable directories of every tool now come before any globals directories.

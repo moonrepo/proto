@@ -64,6 +64,22 @@ pub fn get_builtin_registry() -> &'static RegistryConfig {
     })
 }
 
+pub async fn fetch_from_github(url: &str) -> reqwest::Result<reqwest::Response> {
+    let mut request = reqwest::Client::new()
+        .get(url)
+        .header("User-Agent", format!("proto@{}", env!("CARGO_PKG_VERSION")));
+
+    if let Ok(token) = env::var("PROTO_GITHUB_TOKEN")
+        .or_else(|_| env::var("WARPGATE_GITHUB_TOKEN"))
+        .or_else(|_| env::var("GITHUB_TOKEN"))
+        .or_else(|_| env::var("GH_TOKEN"))
+    {
+        request = request.bearer_auth(token);
+    }
+
+    request.send().await
+}
+
 pub fn is_offline() -> bool {
     static OFFLINE_CACHE: OnceLock<bool> = OnceLock::new();
 

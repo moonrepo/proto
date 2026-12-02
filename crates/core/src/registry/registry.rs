@@ -1,3 +1,4 @@
+use crate::helpers::fetch_from_github;
 use crate::id::Id;
 use crate::layout::Store;
 use crate::registry::data::{PluginEntry, PluginRegistryDocument};
@@ -128,7 +129,7 @@ impl ProtoRegistry {
         // Otherwise fetch from the upstream URL
         debug!(url = &data_url, "Loading plugins data from remote URL");
 
-        let response = reqwest::get(&data_url)
+        let response = fetch_from_github(&data_url)
             .await
             .map_err(|error| ProtoRegistryError::FailedRequest {
                 url: data_url.clone(),

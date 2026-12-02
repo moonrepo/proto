@@ -1,9 +1,8 @@
 use crate::error::ProtoCliError;
-use proto_core::Version;
+use proto_core::{Version, fetch_from_github};
 use starbase_console::ui::{ConsoleTheme, Style, style_to_color};
 use starbase_styles::color;
 use starbase_utils::json::JsonValue;
-use std::env;
 use tracing::debug;
 
 pub fn create_console_theme() -> ConsoleTheme {
@@ -30,18 +29,6 @@ pub fn create_console_theme() -> ConsoleTheme {
         .custom_tags
         .insert("versionalt".into(), style_to_color(Style::Invalid));
     theme
-}
-
-async fn fetch_from_github(url: &str) -> reqwest::Result<reqwest::Response> {
-    let mut request = reqwest::Client::new()
-        .get(url)
-        .header("User-Agent", "moonrepo-proto-cli");
-
-    if let Ok(token) = env::var("PROTO_GITHUB_TOKEN") {
-        request = request.header("Authorization", format!("Bearer {token}"));
-    }
-
-    request.send().await
 }
 
 async fn inner_fetch_latest_version() -> reqwest::Result<Option<String>> {
