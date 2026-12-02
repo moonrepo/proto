@@ -1,14 +1,18 @@
+use crate::helpers::fetch_from_github;
 use crate::id::Id;
 use crate::layout::Store;
 use crate::registry::data::{PluginEntry, PluginRegistryDocument};
 use crate::registry::registry_error::ProtoRegistryError;
 use starbase_utils::{fs, json};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::OnceCell;
 use tracing::{debug, instrument};
+use warpgate::HttpClient;
 
 pub struct ProtoRegistry {
+    http_client: Arc<HttpClient>,
     store: Store,
     community: OnceCell<Vec<PluginEntry>>,
     internal: OnceCell<Vec<PluginEntry>>,
@@ -16,10 +20,11 @@ pub struct ProtoRegistry {
 }
 
 impl ProtoRegistry {
-    pub(crate) fn new(store: Store) -> Self {
+    pub(crate) fn new(store: Store, http_client: Arc<HttpClient>) -> Self {
         debug!("Creating plugin registry");
 
         Self {
+            http_client,
             store,
             community: OnceCell::new(),
             internal: OnceCell::new(),
@@ -128,12 +133,8 @@ impl ProtoRegistry {
         // Otherwise fetch from the upstream URL
         debug!(url = &data_url, "Loading plugins data from remote URL");
 
-        let response = reqwest::get(&data_url)
-            .await
-            .map_err(|error| ProtoRegistryError::FailedRequest {
-                url: data_url.clone(),
-                error: Box::new(error),
-            })?
+        let response = fetch_from_github(&self.http_client, &data_url)
+            .await?
             .error_for_status()
             .map_err(|error| ProtoRegistryError::FailedRequest {
                 url: data_url,

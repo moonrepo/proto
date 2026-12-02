@@ -8,6 +8,10 @@ use starbase_utils::fs;
 // named after the tool, so none of them are marked as primary
 const NO_PRIMARY_ID: &str = "protolith";
 
+// Mimics tools (like proto itself) whose primary
+// executable has neither a bin nor a shim
+const UNLINKED_PRIMARY_ID: &str = "protogen";
+
 #[plugin_fn]
 pub fn register_tool(Json(input): Json<RegisterToolInput>) -> FnResult<Json<RegisterToolOutput>> {
     initialize_tracing();
@@ -267,10 +271,14 @@ pub fn locate_executables(
             ExecutableConfig::new(env.os.get_exe_name(format!("lib/{id}-fmt"))),
         );
     } else {
-        output.exes.insert(
-            id.to_string(),
-            ExecutableConfig::new_primary(env.os.get_exe_name(&id)),
-        );
+        let mut primary = ExecutableConfig::new_primary(env.os.get_exe_name(&id));
+
+        if id == UNLINKED_PRIMARY_ID {
+            primary.no_bin = true;
+            primary.no_shim = true;
+        }
+
+        output.exes.insert(id.to_string(), primary);
     }
 
     output.exes.insert(

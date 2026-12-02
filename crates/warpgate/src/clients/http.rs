@@ -7,7 +7,10 @@ use regex::Regex;
 use reqwest::header::HeaderValue;
 use reqwest::{Client, Response, Url};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, RequestBuilder, RequestInitialiser};
-use reqwest_retry::{RetryTransientMiddleware, policies::ExponentialBackoff};
+use reqwest_retry::{
+    RetryTransientMiddleware, Retryable, RetryableStrategy, default_on_request_failure,
+    default_on_request_success, policies::ExponentialBackoff,
+};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use starbase_utils::{
@@ -306,9 +309,11 @@ pub fn build_http_middleware(
 
     trace!("Adding retry support");
 
-    middleware_builder = middleware_builder.with(RetryTransientMiddleware::new_with_policy(
-        ExponentialBackoff::builder().build_with_max_retries(options.retry_count.unwrap_or(3)),
-    ));
+    middleware_builder =
+        middleware_builder.with(RetryTransientMiddleware::new_with_policy_and_strategy(
+            ExponentialBackoff::builder().build_with_max_retries(options.retry_count.unwrap_or(3)),
+            HttpRetryableStrategy,
+        ));
 
     match NetrcMiddleware::new() {
         Ok(netrc) => {
@@ -351,6 +356,26 @@ pub fn build_http_middleware(
     }
 
     Ok(middleware_builder)
+}
+
+/// Decides which responses and errors are retried, extending the default
+/// strategy (server errors, timeouts, and connection failures) with status
+/// codes that are outside of the HTTP specification.
+struct HttpRetryableStrategy;
+
+impl RetryableStrategy for HttpRetryableStrategy {
+    fn handle(&self, result: &Result<Response, reqwest_middleware::Error>) -> Option<Retryable> {
+        match result {
+            // Non-standard status codes give no indication that a failure is
+            // permanent, so treat them as transient. For example, GitHub release
+            // downloads may redirect to an already expired signed URL, which
+            // responds with a 618, and retrying from the original URL will
+            // redirect to a freshly signed URL.
+            Ok(response) if response.status().as_u16() >= 600 => Some(Retryable::Transient),
+            Ok(response) => default_on_request_success(response),
+            Err(error) => default_on_request_failure(error),
+        }
+    }
 }
 
 /// Create an HTTP(S) client that'll be used for downloading files.

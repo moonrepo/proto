@@ -15,7 +15,7 @@ use std::sync::{LazyLock, OnceLock};
 use std::time::SystemTime;
 use tracing::debug;
 use version_spec::Version;
-use warpgate::RegistryConfig;
+use warpgate::{HttpClient, RegistryConfig, WarpgateHttpClientError};
 
 pub static ENV_VAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$(?<name>[A-Z0-9_]+)").unwrap());
@@ -62,6 +62,29 @@ pub fn get_builtin_registry() -> &'static RegistryConfig {
             namespace: Some(namespace),
         }
     })
+}
+
+/// Send a GET request to a GitHub URL with the provided HTTP client, so that the
+/// request respects the user's HTTP settings and retries transient failures.
+/// An applicable GitHub token is passed if one has been set.
+pub async fn fetch_from_github(
+    client: &HttpClient,
+    url: &str,
+) -> Result<reqwest::Response, WarpgateHttpClientError> {
+    let mut request = client.get(url);
+
+    if let Ok(token) = env::var("PROTO_GITHUB_TOKEN")
+        .or_else(|_| env::var("WARPGATE_GITHUB_TOKEN"))
+        .or_else(|_| env::var("GITHUB_TOKEN"))
+        .or_else(|_| env::var("GH_TOKEN"))
+    {
+        request = request.bearer_auth(token);
+    }
+
+    request
+        .send()
+        .await
+        .map_err(|error| HttpClient::map_error(url.to_owned(), error))
 }
 
 pub fn is_offline() -> bool {

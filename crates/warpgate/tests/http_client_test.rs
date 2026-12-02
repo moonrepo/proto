@@ -2,7 +2,8 @@ use rustc_hash::FxHashMap;
 use starbase_utils::net::Downloader;
 use std::env;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use warpgate::{HttpOptions, create_http_client, create_http_client_with_options};
 
@@ -12,29 +13,71 @@ fn set_env(key: &str, value: &str) {
     unsafe { env::set_var(key, value) };
 }
 
+// Read the raw request head from the stream.
+fn read_request_head(stream: &mut TcpStream) -> String {
+    let mut request = Vec::new();
+    let mut buffer = [0u8; 1024];
+
+    loop {
+        let bytes = stream.read(&mut buffer).unwrap();
+        request.extend_from_slice(&buffer[..bytes]);
+
+        if bytes == 0 || request.windows(4).any(|window| window == b"\r\n\r\n") {
+            break;
+        }
+    }
+
+    String::from_utf8_lossy(&request).into_owned()
+}
+
 // Accept a single connection, capture the raw request head, and reply
 // with an empty 200 so the client resolves without retrying.
 fn spawn_server(listener: TcpListener) -> thread::JoinHandle<String> {
     thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        let mut request = Vec::new();
-        let mut buffer = [0u8; 1024];
-
-        loop {
-            let bytes = stream.read(&mut buffer).unwrap();
-            request.extend_from_slice(&buffer[..bytes]);
-
-            if bytes == 0 || request.windows(4).any(|window| window == b"\r\n\r\n") {
-                break;
-            }
-        }
+        let request = read_request_head(&mut stream);
 
         stream
             .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
             .unwrap();
 
-        String::from_utf8_lossy(&request).into_owned()
+        request
     })
+}
+
+// Build a raw response that closes the connection, so that
+// every request (including retries) opens a new connection.
+fn build_response(status: &str, headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+// Accept connections until the test ends, record the path of every request,
+// and reply with the response returned by the handler for that path. The
+// thread is never joined, as it blocks waiting for a connection that never comes.
+fn spawn_routing_server(
+    mut handler: impl FnMut(&str) -> String + Send + 'static,
+) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let paths = Arc::new(Mutex::new(vec![]));
+    let paths_clone = Arc::clone(&paths);
+
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let request = read_request_head(&mut stream);
+            let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+            let response = handler(&path);
+
+            paths_clone.lock().unwrap().push(path);
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+
+    (addr, paths)
 }
 
 // Download a file with the provided options, and return the raw request head.
@@ -238,5 +281,97 @@ mod user_agent {
 
             assert!(error.to_string().starts_with("Invalid user agent"));
         }
+    }
+}
+
+mod retries {
+    use super::*;
+
+    fn create_downloader(retry_count: u32) -> warpgate::HttpDownloader {
+        create_http_client_with_options(&HttpOptions {
+            retry_count: Some(retry_count),
+            ..Default::default()
+        })
+        .unwrap()
+        .create_downloader()
+    }
+
+    async fn download(retry_count: u32, addr: SocketAddr, path: &str) -> (u16, String) {
+        let response = create_downloader(retry_count)
+            .download(format!("http://{addr}{path}").parse().unwrap())
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+
+        (status, response.text().await.unwrap())
+    }
+
+    // Mimics GitHub release downloads, which redirect to a signed URL that
+    // may have already expired, responding with a non-standard 618.
+    #[tokio::test]
+    async fn retries_non_standard_status_from_the_original_url() {
+        let mut attempt = 0;
+
+        let (addr, paths) = spawn_routing_server(move |path| match path {
+            "/download" => {
+                attempt += 1;
+
+                let location = if attempt == 1 { "/expired" } else { "/fresh" };
+
+                build_response("302 Found", &format!("location: {location}\r\n"), "")
+            }
+            "/expired" => build_response("618 Unknown", "", "jwt:expired"),
+            _ => build_response("200 OK", "", "contents"),
+        });
+
+        let (status, body) = download(3, addr, "/download").await;
+
+        assert_eq!(status, 200);
+        assert_eq!(body, "contents");
+        assert_eq!(
+            *paths.lock().unwrap(),
+            ["/download", "/expired", "/download", "/fresh"]
+        );
+    }
+
+    #[tokio::test]
+    async fn returns_non_standard_status_when_retries_are_exhausted() {
+        let (addr, paths) =
+            spawn_routing_server(|_| build_response("618 Unknown", "", "jwt:expired"));
+
+        let (status, _) = download(1, addr, "/file").await;
+
+        assert_eq!(status, 618);
+        assert_eq!(*paths.lock().unwrap(), ["/file", "/file"]);
+    }
+
+    #[tokio::test]
+    async fn retries_server_errors() {
+        let mut attempt = 0;
+
+        let (addr, paths) = spawn_routing_server(move |_| {
+            attempt += 1;
+
+            if attempt == 1 {
+                build_response("503 Service Unavailable", "", "")
+            } else {
+                build_response("200 OK", "", "contents")
+            }
+        });
+
+        let (status, _) = download(3, addr, "/file").await;
+
+        assert_eq!(status, 200);
+        assert_eq!(*paths.lock().unwrap(), ["/file", "/file"]);
+    }
+
+    #[tokio::test]
+    async fn doesnt_retry_client_errors() {
+        let (addr, paths) = spawn_routing_server(|_| build_response("404 Not Found", "", ""));
+
+        let (status, _) = download(3, addr, "/file").await;
+
+        assert_eq!(status, 404);
+        assert_eq!(*paths.lock().unwrap(), ["/file"]);
     }
 }

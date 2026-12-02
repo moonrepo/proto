@@ -191,7 +191,7 @@ async fn gather_warnings(
     let mut warnings = vec![];
 
     let current_version = &session.cli_version;
-    let latest_version = fetch_latest_version().await?;
+    let latest_version = fetch_latest_version(&session.env).await?;
 
     if current_version < &latest_version {
         warnings.push(Issue {

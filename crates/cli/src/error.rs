@@ -6,8 +6,8 @@ use proto_core::flow::lock::ProtoLockError;
 use proto_core::flow::manage::ProtoManageError;
 use proto_core::flow::resolve::ProtoResolveError;
 use proto_core::layout::ProtoLayoutError;
-use proto_core::warpgate::WarpgatePluginError;
-use proto_core::{IdError, PROTO_CONFIG_NAME, ProtoConfigError, ProtoToolError};
+use proto_core::warpgate::{WarpgateHttpClientError, WarpgatePluginError};
+use proto_core::{IdError, PROTO_CONFIG_NAME, ProtoConfigError, ProtoEnvError, ProtoToolError};
 use starbase_console::ConsoleError;
 use starbase_shell::ShellError;
 use starbase_styles::{Style, Stylize};
@@ -29,10 +29,18 @@ pub enum ProtoCliError {
 
     #[diagnostic(transparent)]
     #[error(transparent)]
+    Env(#[from] Box<ProtoEnvError>),
+
+    #[diagnostic(transparent)]
+    #[error(transparent)]
     Fs(#[from] Box<FsError>),
 
     #[error(transparent)]
     Http(#[from] Box<reqwest::Error>),
+
+    #[diagnostic(transparent)]
+    #[error(transparent)]
+    HttpClient(#[from] Box<WarpgateHttpClientError>),
 
     #[diagnostic(transparent)]
     #[error(transparent)]
@@ -233,6 +241,12 @@ impl From<ConsoleError> for ProtoCliError {
     }
 }
 
+impl From<ProtoEnvError> for ProtoCliError {
+    fn from(e: ProtoEnvError) -> ProtoCliError {
+        ProtoCliError::Env(Box::new(e))
+    }
+}
+
 impl From<FsError> for ProtoCliError {
     fn from(e: FsError) -> ProtoCliError {
         ProtoCliError::Fs(Box::new(e))
@@ -248,6 +262,12 @@ impl From<IdError> for ProtoCliError {
 impl From<reqwest::Error> for ProtoCliError {
     fn from(e: reqwest::Error) -> ProtoCliError {
         ProtoCliError::Http(Box::new(e))
+    }
+}
+
+impl From<WarpgateHttpClientError> for ProtoCliError {
+    fn from(e: WarpgateHttpClientError) -> ProtoCliError {
+        ProtoCliError::HttpClient(Box::new(e))
     }
 }
 

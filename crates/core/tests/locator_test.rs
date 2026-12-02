@@ -24,8 +24,12 @@ async fn create_node(root: &Path) -> Tool {
 
 // Every executable is secondary, none are named after the tool
 async fn create_no_primary_tool(root: &Path) -> Tool {
+    create_mocked_tool(root, "protolith").await
+}
+
+async fn create_mocked_tool(root: &Path, id: &str) -> Tool {
     load_tool_from_locator(
-        ToolContext::parse("protolith").unwrap(),
+        ToolContext::parse(id).unwrap(),
         ProtoEnvironment::new_testing(root).unwrap(),
         warpgate::find_debug_locator("proto_mocked_tool")
             .expect("Test plugins not available. Run `just build-wasm` to build them!"),
@@ -204,6 +208,7 @@ mod locator {
 
         assert_eq!(response.exe_file, None);
         assert_eq!(response.exes_dirs, vec![locator.product_dir.join("lib")]);
+        assert!(!response.use_exe_file_dir);
         assert!(locator.get_exe_file().is_none());
 
         // Secondary executables are still available to run
@@ -215,6 +220,41 @@ mod locator {
             .expect("secondary executable");
 
         assert_eq!(fmt_exe.path, secondary_exe);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn locate_all_uses_exe_file_dir_if_primary_has_a_bin_or_shim() {
+        let sandbox = create_empty_proto_sandbox();
+        let tool = create_mocked_tool(sandbox.path(), "protostar").await;
+
+        let spec = ToolSpec::new_resolved(VersionSpec::parse("1.0.0").unwrap());
+        let mut locator = Locator::new(&tool, &spec);
+        let exe_file = locator.product_dir.join(path::exe_name("protostar"));
+
+        fs::write_file(&exe_file, "").unwrap();
+
+        let response = locator.locate_all().await.unwrap();
+
+        assert_eq!(response.exe_file, Some(exe_file));
+        assert!(response.use_exe_file_dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn locate_all_doesnt_use_exe_file_dir_if_primary_has_no_bin_or_shim() {
+        let sandbox = create_empty_proto_sandbox();
+        let tool = create_mocked_tool(sandbox.path(), "protogen").await;
+
+        let spec = ToolSpec::new_resolved(VersionSpec::parse("1.0.0").unwrap());
+        let mut locator = Locator::new(&tool, &spec);
+        let exe_file = locator.product_dir.join(path::exe_name("protogen"));
+
+        fs::write_file(&exe_file, "").unwrap();
+
+        let response = locator.locate_all().await.unwrap();
+
+        // Still located, so that it can be ran directly
+        assert_eq!(response.exe_file, Some(exe_file));
+        assert!(!response.use_exe_file_dir);
     }
 
     #[tokio::test(flavor = "multi_thread")]

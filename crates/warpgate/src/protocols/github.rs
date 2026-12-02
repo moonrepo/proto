@@ -28,8 +28,8 @@ impl GitHubLoader {
         let mut request = self.client.get(url).query(&[("per_page", "100")]);
 
         if let Ok(auth_token) = env::var("WARPGATE_GITHUB_TOKEN")
-            .or_else(|_| env::var("GH_TOKEN"))
             .or_else(|_| env::var("GITHUB_TOKEN"))
+            .or_else(|_| env::var("GH_TOKEN"))
         {
             request = request.bearer_auth(auth_token);
         }

@@ -1,9 +1,8 @@
 use crate::error::ProtoCliError;
-use proto_core::Version;
+use proto_core::{ProtoEnvironment, Version, fetch_from_github};
 use starbase_console::ui::{ConsoleTheme, Style, style_to_color};
 use starbase_styles::color;
 use starbase_utils::json::JsonValue;
-use std::env;
 use tracing::debug;
 
 pub fn create_console_theme() -> ConsoleTheme {
@@ -32,21 +31,15 @@ pub fn create_console_theme() -> ConsoleTheme {
     theme
 }
 
-async fn fetch_from_github(url: &str) -> reqwest::Result<reqwest::Response> {
-    let mut request = reqwest::Client::new()
-        .get(url)
-        .header("User-Agent", "moonrepo-proto-cli");
-
-    if let Ok(token) = env::var("PROTO_GITHUB_TOKEN") {
-        request = request.header("Authorization", format!("Bearer {token}"));
-    }
-
-    request.send().await
-}
-
-async fn inner_fetch_latest_version() -> reqwest::Result<Option<String>> {
-    let response =
-        fetch_from_github("https://api.github.com/repos/moonrepo/proto/releases/latest").await?;
+async fn inner_fetch_latest_version(
+    env: &ProtoEnvironment,
+) -> Result<Option<String>, ProtoCliError> {
+    let client = env.get_http_client()?;
+    let response = fetch_from_github(
+        client,
+        "https://api.github.com/repos/moonrepo/proto/releases/latest",
+    )
+    .await?;
 
     if response.status().is_success() {
         let release: JsonValue = response.json().await?;
@@ -58,9 +51,11 @@ async fn inner_fetch_latest_version() -> reqwest::Result<Option<String>> {
 
     // Tag field doesn't exist, or the request failed,
     // or the data is incomplete, so fallback
-    let response =
-        fetch_from_github("https://raw.githubusercontent.com/moonrepo/proto/master/version")
-            .await?;
+    let response = fetch_from_github(
+        client,
+        "https://raw.githubusercontent.com/moonrepo/proto/master/version",
+    )
+    .await?;
 
     if response.status().is_success() {
         return Ok(Some(response.text().await?.trim().to_string()));
@@ -69,8 +64,8 @@ async fn inner_fetch_latest_version() -> reqwest::Result<Option<String>> {
     Ok(None)
 }
 
-pub async fn fetch_latest_version() -> Result<Version, ProtoCliError> {
-    let Some(version) = inner_fetch_latest_version().await? else {
+pub async fn fetch_latest_version(env: &ProtoEnvironment) -> Result<Version, ProtoCliError> {
+    let Some(version) = inner_fetch_latest_version(env).await? else {
         return Err(ProtoCliError::FailedToFetchVersion);
     };
 
