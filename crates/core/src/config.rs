@@ -197,14 +197,14 @@ impl ProtoConfig {
         if !tools.contains_key("bun") && is_tool_allowed("bun") {
             tools.insert(
                 Id::raw("bun"),
-                find_debug_locator_with_fallback("bun_tool", "0.17.0"),
+                find_debug_locator_with_fallback("bun_tool", "0.17.1"),
             );
         }
 
         if !tools.contains_key("deno") && is_tool_allowed("deno") {
             tools.insert(
                 Id::raw("deno"),
-                find_debug_locator_with_fallback("deno_tool", "0.16.0"),
+                find_debug_locator_with_fallback("deno_tool", "0.16.1"),
             );
         }
 
@@ -241,7 +241,7 @@ impl ProtoConfig {
         if !tools.contains_key("node") && is_tool_allowed("node") {
             tools.insert(
                 Id::raw("node"),
-                find_debug_locator_with_fallback("node_tool", "0.18.0"),
+                find_debug_locator_with_fallback("node_tool", "0.18.1"),
             );
         }
 
@@ -249,7 +249,7 @@ impl ProtoConfig {
             if !tools.contains_key(depman) && is_tool_allowed(depman) {
                 tools.insert(
                     Id::raw(depman),
-                    find_debug_locator_with_fallback("node_depman_tool", "0.21.0"),
+                    find_debug_locator_with_fallback("node_depman_tool", "0.21.1"),
                 );
             }
         }
@@ -285,7 +285,7 @@ impl ProtoConfig {
         if !tools.contains_key("rust") && is_tool_allowed("rust") {
             tools.insert(
                 Id::raw("rust"),
-                find_debug_locator_with_fallback("rust_tool", "0.14.0"),
+                find_debug_locator_with_fallback("rust_tool", "0.14.1"),
             );
         }
 
