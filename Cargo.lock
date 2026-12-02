@@ -4419,7 +4419,7 @@ dependencies = [
 
 [[package]]
 name = "proto_cli"
-version = "0.64.1"
+version = "0.64.2"
 dependencies = [
  "ai_env",
  "anyhow",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "proto_core"
-version = "0.64.4"
+version = "0.64.5"
 dependencies = [
  "ai_env",
  "ci_env",
@@ -4558,7 +4558,7 @@ dependencies = [
 
 [[package]]
 name = "proto_pdk_test_utils"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "extism",
  "proto_core",
@@ -7025,7 +7025,7 @@ dependencies = [
 
 [[package]]
 name = "warpgate"
-version = "0.38.2"
+version = "0.38.3"
 dependencies = [
  "async-trait",
  "codspeed-criterion-compat",
