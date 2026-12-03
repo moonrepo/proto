@@ -67,6 +67,28 @@ mod deactivate {
     }
 
     #[test]
+    fn skips_tracked_env_vars_with_invalid_names() {
+        let sandbox = create_empty_proto_sandbox();
+
+        for shell in [
+            ShellType::Bash,
+            ShellType::Fish,
+            ShellType::Nu,
+            ShellType::Xonsh,
+        ] {
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("deactivate").arg(shell.to_string()).arg("--export");
+                cmd.env("PATH", "/usr/bin:/bin");
+                cmd.env("_PROTO_ACTIVATED_ENV", "KEY1,A;touch created;set B");
+            });
+            let stdout = assert.stdout();
+
+            assert!(stdout.contains("KEY1"), "{shell}: {stdout}");
+            assert!(!stdout.contains("touch"), "{shell}: {stdout}");
+        }
+    }
+
+    #[test]
     fn resets_path_between_markers() {
         let sandbox = create_empty_proto_sandbox();
 

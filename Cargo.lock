@@ -6024,9 +6024,9 @@ dependencies = [
 
 [[package]]
 name = "starbase_shell"
-version = "0.14.6"
+version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c75a5862853890ae8de768353ccf2dd38fbd8789a4e9757d2cd675437dede995"
+checksum = "1fba3407468e8d5f7738721aa81334ee08750ab6da7b87e44f2d574604750aff"
 dependencies = [
  "base64 0.23.1",
  "miette 7.6.0",
