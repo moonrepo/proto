@@ -21,6 +21,26 @@ pub enum ProtoLocateError {
     )]
     MissingToolExecutable { tool: String, path: PathBuf },
 
+    #[diagnostic(
+        code(proto::locate::invalid_executable_name),
+        help = "This is a bug in the plugin, please report it to its author."
+    )]
+    #[error(
+      "{tool} has an executable named {}, which isn't a single file name, or is reserved by proto.",
+      .name.style(Style::Id),
+    )]
+    InvalidExecutableName { tool: String, name: String },
+
+    #[diagnostic(
+        code(proto::locate::invalid_executable_path),
+        help = "This is a bug in the plugin, please report it to its author."
+    )]
+    #[error(
+      "{tool} has an executable path {}, which must be relative to, and within, its install directory.",
+      .path.style(Style::Path),
+    )]
+    InvalidExecutablePath { tool: String, path: PathBuf },
+
     #[diagnostic(code(proto::locate::no_primary_executable))]
     #[error(
       "{tool} does not support a primary (default) executable. You can run a secondary executable by passing {} with the executable name.",

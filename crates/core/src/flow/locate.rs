@@ -11,7 +11,7 @@ use proto_shim::{get_exe_file_name, get_shim_file_name};
 use serde::Serialize;
 use starbase_utils::{fs, path};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use tracing::{debug, instrument};
 use version_spec::VersionSpec;
 
@@ -98,7 +98,7 @@ impl<'tool> Locator<'tool> {
     pub(crate) async fn call_locate_executables(
         &self,
     ) -> Result<LocateExecutablesOutput, ProtoLocateError> {
-        Ok(self
+        let output = self
             .tool
             .plugin
             .cache_func_with(
@@ -108,7 +108,11 @@ impl<'tool> Locator<'tool> {
                     install_dir: self.tool.to_virtual_path(&self.product_dir),
                 },
             )
-            .await?)
+            .await?;
+
+        validate_executables(self.tool.get_name(), &output)?;
+
+        Ok(output)
     }
 
     /// Return location information for the primary executable within the tool directory.
@@ -211,6 +215,8 @@ impl<'tool> Locator<'tool> {
                     },
                 )
                 .await?;
+
+            validate_executables(self.tool.get_name(), &output)?;
 
             let mut add = |name: String, config: ExecutableConfig| {
                 if !config.no_bin
@@ -585,5 +591,219 @@ impl<'tool> Locator<'tool> {
         self.globals_prefix = prefix.clone();
 
         Ok(prefix)
+    }
+}
+
+/// Validate the executables that a plugin located, as their names become the
+/// file names of bins and shims, and their paths are joined to the install
+/// directory, so they must not replace proto's own files, or escape the
+/// directories they are created or located in.
+fn validate_executables(
+    tool: &str,
+    output: &LocateExecutablesOutput,
+) -> Result<(), ProtoLocateError> {
+    let check_path = |path: &PathBuf| {
+        if is_within_dir(path) {
+            Ok(())
+        } else {
+            Err(ProtoLocateError::InvalidExecutablePath {
+                tool: tool.to_owned(),
+                path: path.to_owned(),
+            })
+        }
+    };
+
+    for (name, config) in &output.exes {
+        // Only a bin or shim would replace proto's own binary, so the proto
+        // tool can still locate them, as it creates neither
+        if !is_file_name(name) || (is_reserved_name(name) && !(config.no_bin && config.no_shim)) {
+            return Err(ProtoLocateError::InvalidExecutableName {
+                tool: tool.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+
+        if let Some(path) = &config.exe_path {
+            check_path(path)?;
+        }
+
+        if let Some(path) = &config.exe_link_path {
+            check_path(path)?;
+        }
+    }
+
+    for dir in &output.exes_dirs {
+        check_path(dir)?;
+    }
+
+    Ok(())
+}
+
+/// Return true if the name is a single file name.
+fn is_file_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+
+    !name.contains(['/', '\\'])
+        && matches!(components.next(), Some(Component::Normal(_)))
+        && components.next().is_none()
+}
+
+/// Return true if the name is one of proto's own binaries. They're compared
+/// ignoring case, as file systems on macOS and Windows do.
+fn is_reserved_name(name: &str) -> bool {
+    ["proto", "proto.exe", "proto-shim", "proto-shim.exe"]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
+
+/// Return true if the path is relative, and stays within the directory
+/// it's joined to, when its `.` and `..` components are applied.
+fn is_within_dir(path: &Path) -> bool {
+    let mut depth = 0;
+
+    for component in Path::new(&path::normalize_separators(path)).components() {
+        match component {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if depth == 0 {
+                    return false;
+                }
+
+                depth -= 1;
+            }
+            Component::Prefix(_) | Component::RootDir => return false,
+        }
+    }
+
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_file_names() {
+        for name in ["node", "npx", "python3.12", "node-gyp", "tsc.cmd", "proto"] {
+            assert!(is_file_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn rejects_other_names() {
+        for name in ["", ".", "..", "../escape", "a/b", "a\\b", "a/", "/abs"] {
+            assert!(!is_file_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn reserves_proto_names() {
+        for name in [
+            "proto",
+            "Proto",
+            "PROTO.EXE",
+            "proto-shim",
+            "proto-shim.exe",
+        ] {
+            assert!(is_reserved_name(name), "{name}");
+        }
+
+        for name in ["proto-tool", "protoc", "node"] {
+            assert!(!is_reserved_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn accepts_paths_within_dir() {
+        for path in [
+            "node",
+            "bin/node",
+            "./bin/node",
+            "bin\\node.exe",
+            "a/../b",
+            ".",
+            "",
+        ] {
+            assert!(is_within_dir(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn rejects_paths_outside_dir() {
+        for path in [
+            "/abs/node",
+            "..",
+            "../node",
+            "a/../../node",
+            "bin/../../node",
+            "..\\node",
+        ] {
+            assert!(!is_within_dir(Path::new(path)), "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_paths_outside_dir() {
+        for path in [
+            "C:\\node.exe",
+            "C:node.exe",
+            "\\\\host\\share\\node.exe",
+            "\\node.exe",
+        ] {
+            assert!(!is_within_dir(Path::new(path)), "{path}");
+        }
+    }
+
+    fn create_output(name: &str, exe_path: &str, exes_dir: &str) -> LocateExecutablesOutput {
+        let mut output = LocateExecutablesOutput::default();
+
+        output
+            .exes
+            .insert(name.into(), ExecutableConfig::new_primary(exe_path));
+        output.exes_dirs.push(exes_dir.into());
+        output
+    }
+
+    #[test]
+    fn validates_located_executables() {
+        assert!(validate_executables("Tool", &create_output("tool", "bin/tool", ".")).is_ok());
+
+        assert!(matches!(
+            validate_executables("Tool", &create_output("proto", "bin/tool", ".")),
+            Err(ProtoLocateError::InvalidExecutableName { name, .. }) if name == "proto"
+        ));
+        assert!(matches!(
+            validate_executables("Tool", &create_output("../tool", "bin/tool", ".")),
+            Err(ProtoLocateError::InvalidExecutableName { name, .. }) if name == "../tool"
+        ));
+        assert!(matches!(
+            validate_executables("Tool", &create_output("tool", "/etc/tool", ".")),
+            Err(ProtoLocateError::InvalidExecutablePath { .. })
+        ));
+        assert!(matches!(
+            validate_executables("Tool", &create_output("tool", "bin/tool", "../bin")),
+            Err(ProtoLocateError::InvalidExecutablePath { .. })
+        ));
+    }
+
+    // Like the proto tool, which locates proto's own binaries
+    #[test]
+    fn allows_reserved_names_without_bins_or_shims() {
+        let mut output = create_output("proto", "proto", ".");
+
+        for config in output.exes.values_mut() {
+            config.no_bin = true;
+            config.no_shim = true;
+        }
+
+        assert!(validate_executables("proto", &output).is_ok());
+
+        for config in output.exes.values_mut() {
+            config.no_shim = false;
+        }
+
+        assert!(validate_executables("proto", &output).is_err());
     }
 }
