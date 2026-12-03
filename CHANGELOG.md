@@ -23,9 +23,14 @@
 
 ## Unreleased
 
+#### 💥 Breaking
+
+- All backends are now considered untrusted, which means `npm` and `cargo` backends in a config must now be trusted explicitly.
+
 #### 🐞 Fixes
 
 - Fixed a globals directory that a plugin builds from a lowercase environment variable, like npm's `$npm_config_prefix/bin`, never being expanded. A directory with that literal name in the current directory, like one in a cloned repository, was added to `PATH` by `proto run`, `proto exec`, `proto activate` and shims. Lowercase variables are now expanded, and a globals directory whose variable is empty, or that isn't an absolute path after expansion, is skipped.
+- Fixed version pins for the `npm` and `cargo` backends (like `"npm:typescript"`) being applied from untrusted configs. As the config chooses the package, installing it runs the package's install scripts (or build script), and resolving its version runs `npm` in the config's directory. Pins for any backend now require trust, and are listed in the untrusted config warning.
 
 ## 0.64.2
 

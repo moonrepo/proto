@@ -126,12 +126,15 @@ pub fn split_config(mut config: PartialProtoConfig) -> (PartialProtoConfig, Part
 /// Return true if a version pin for the provided tool can be applied without
 /// trust. Loading a tool downloads and executes its plugin, and resolving a
 /// version may execute more (for example, the scripts of an asdf plugin), all
-/// of which happens during activation. That is only safe for the plugins
+/// of which happens during activation. That is only safe for the tools
 /// that ship with proto:
 ///
 /// - `proto` itself is excluded, as it determines which proto binary is
 ///   executed, and a version released before trust existed would not enforce it.
-/// - The `asdf` backend is excluded, as it clones and runs third-party scripts.
+/// - Tools using a backend are excluded, even a built-in one, as the config
+///   chooses the package: the `npm` and `cargo` backends install it (running
+///   its install scripts or build script), and the `asdf` backend clones and
+///   runs third-party scripts.
 /// - Tools without a built-in plugin are excluded, as the plugin is loaded
 ///   from a community registry.
 fn is_safe_pin(context: &ToolContext) -> bool {
@@ -139,20 +142,16 @@ fn is_safe_pin(context: &ToolContext) -> bool {
 
     let builtins = BUILTINS.get_or_init(|| {
         let mut config = ProtoConfig::default();
-        config.settings.builtin_backends = BuiltinPlugins::Enabled(true);
         config.settings.builtin_tools = BuiltinPlugins::Enabled(true);
         config.inherit_builtin_plugins();
         config.plugins
     });
 
-    if context.id == PROTO_PLUGIN_KEY {
+    if context.id == PROTO_PLUGIN_KEY || context.backend.is_some() {
         return false;
     }
 
-    match &context.backend {
-        Some(backend) => backend != "asdf" && builtins.backends.contains_key(backend),
-        None => builtins.tools.contains_key(&context.id),
-    }
+    builtins.tools.contains_key(&context.id)
 }
 
 /// Remove nulls and empty objects (settings that were not configured)
@@ -470,7 +469,6 @@ mod tests {
                     r#"
 node = "20"
 npm = "10.0.0"
-"npm:typescript" = "5"
 
 [tools.node.aliases]
 work = "18"
@@ -578,7 +576,7 @@ node = "20"
 sometool = "latest"
 "#
                 ),
-                ["asdf:foo", "sometool"]
+                ["asdf:foo", "cargo:ripgrep", "npm:typescript", "sometool"]
             );
         }
     }
@@ -632,6 +630,30 @@ lockfile = true
 
             assert_eq!(settings.lockfile, Some(true));
             assert_eq!(settings.auto_install, None);
+        }
+
+        #[test]
+        fn moves_backend_pins_to_sensitive() {
+            let (safe, sensitive) = split_config(parse(
+                r#"
+node = "20"
+"npm:typescript" = "5"
+"cargo:ripgrep" = "14"
+"asdf:foo" = "1"
+"#,
+            ));
+
+            let safe_versions = safe.versions.unwrap();
+            let sensitive_versions = sensitive.versions.unwrap();
+
+            assert!(safe_versions.contains_key(&ToolContext::new(Id::raw("node"))));
+
+            for pin in ["npm:typescript", "cargo:ripgrep", "asdf:foo"] {
+                let context = ToolContext::parse(pin).unwrap();
+
+                assert!(!safe_versions.contains_key(&context), "{pin}");
+                assert!(sensitive_versions.contains_key(&context), "{pin}");
+            }
         }
     }
 
