@@ -85,3 +85,95 @@ pub fn join_list(mut list: Vec<String>) -> String {
         }
     }
 }
+
+/// Escape the control characters of text to print to the terminal, which may
+/// contain strings from a config or plugin, as the terminal would interpret
+/// them as escape sequences (that change its title or clipboard, for example).
+/// Newlines, tabs, and colors (SGR sequences, like those miette renders) are
+/// kept, while other characters are escaped like `\u{1b}`.
+pub fn escape_control_chars(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(ch) = rest.chars().next() {
+        let len = match get_sgr_len(rest) {
+            Some(len) => {
+                output.push_str(&rest[..len]);
+                len
+            }
+            None => {
+                if ch.is_control() && ch != '\n' && ch != '\t' {
+                    output.extend(ch.escape_unicode());
+                } else {
+                    output.push(ch);
+                }
+
+                ch.len_utf8()
+            }
+        };
+
+        rest = &rest[len..];
+    }
+
+    output
+}
+
+/// Return the length of the SGR sequence (`ESC [ <digits and ;> m`) that the
+/// text starts with, if it does.
+fn get_sgr_len(text: &str) -> Option<usize> {
+    let params = text.strip_prefix("\x1b[")?;
+    let end = params.find(|ch: char| !ch.is_ascii_digit() && ch != ';')?;
+
+    params[end..].starts_with('m').then_some(2 + end + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod escape_control_chars {
+        use super::*;
+
+        #[test]
+        fn keeps_text_newlines_and_tabs() {
+            assert_eq!(escape_control_chars("a ✓ b\n\tc → d"), "a ✓ b\n\tc → d");
+        }
+
+        #[test]
+        fn keeps_colors() {
+            assert_eq!(
+                escape_control_chars("\x1b[31m×\x1b[0m \x1b[38;5;36mfile\x1b[0m"),
+                "\x1b[31m×\x1b[0m \x1b[38;5;36mfile\x1b[0m"
+            );
+        }
+
+        #[test]
+        fn escapes_other_sequences() {
+            // Window title (OSC)
+            assert_eq!(
+                escape_control_chars("\x1b]0;title\x07tool"),
+                "\\u{1b}]0;title\\u{7}tool"
+            );
+            // Clipboard (OSC 52) terminated by ST
+            assert_eq!(
+                escape_control_chars("\x1b]52;c;aGk=\x1b\\"),
+                "\\u{1b}]52;c;aGk=\\u{1b}\\"
+            );
+            // Erase the line (CSI that isn't SGR)
+            assert_eq!(escape_control_chars("\x1b[2Kx"), "\\u{1b}[2Kx");
+            // Unterminated
+            assert_eq!(escape_control_chars("\x1b[31"), "\\u{1b}[31");
+        }
+
+        #[test]
+        fn escapes_other_control_chars() {
+            assert_eq!(escape_control_chars("a\rb"), "a\\u{d}b");
+            assert_eq!(escape_control_chars("a\x7fb"), "a\\u{7f}b");
+            // C1, like the single character CSI and OSC
+            assert_eq!(
+                escape_control_chars("a\u{9b}2Kb\u{9d}0;x"),
+                "a\\u{9b}2Kb\\u{9d}0;x"
+            );
+        }
+    }
+}
