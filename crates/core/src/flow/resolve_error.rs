@@ -75,6 +75,21 @@ pub enum ProtoResolveError {
         .version.style(Style::Hash),
     )]
     FailedVersionResolve { tool: String, version: String },
+
+    #[diagnostic(
+        code(proto::resolve::alias_cycle),
+        help = "Change one of the aliases to a version."
+    )]
+    #[error(
+        "Alias {} for {tool} refers back to itself ({}).",
+        .alias.style(Style::Hash),
+        .cycle.style(Style::Hash),
+    )]
+    AliasCycle {
+        tool: String,
+        alias: String,
+        cycle: String,
+    },
 }
 
 impl From<WarpgateHttpClientError> for ProtoResolveError {

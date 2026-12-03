@@ -736,3 +736,114 @@ mod version_resolver {
         }
     }
 }
+
+mod alias_cycles {
+    use super::*;
+
+    fn alias(name: &str) -> UnresolvedVersionSpec {
+        UnresolvedVersionSpec::Alias(name.into())
+    }
+
+    fn cycle(names: &[&str]) -> Option<Vec<String>> {
+        Some(names.iter().map(|name| name.to_string()).collect())
+    }
+
+    fn create_config(aliases: &[(&str, &str)]) -> ProtoToolConfig {
+        let mut config = ProtoToolConfig::default();
+
+        for (name, value) in aliases {
+            config.aliases.insert(
+                name.to_string(),
+                UnresolvedVersionSpec::parse(value).unwrap().into(),
+            );
+        }
+
+        config
+    }
+
+    fn create_resolver<'a>(
+        plugin_aliases: &[(&str, &str)],
+        config: &'a ProtoToolConfig,
+    ) -> VersionResolver<'a> {
+        let mut resolver = VersionResolver::default();
+        resolver.versions = vec![VersionSpec::parse("1.0.0").unwrap()];
+        resolver.aliases = plugin_aliases
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.to_string(),
+                    UnresolvedVersionSpec::parse(value).unwrap(),
+                )
+            })
+            .collect();
+        resolver.with_config(config);
+        resolver
+    }
+
+    #[test]
+    fn self_alias() {
+        let config = create_config(&[("a", "a")]);
+        let resolver = create_resolver(&[], &config);
+
+        assert_eq!(resolver.resolve(&alias("a")), None);
+        assert_eq!(resolver.find_alias_cycle(&alias("a")), cycle(&["a", "a"]));
+    }
+
+    #[test]
+    fn two_step_cycle_in_config() {
+        let config = create_config(&[("a", "b"), ("b", "a")]);
+        let resolver = create_resolver(&[], &config);
+
+        assert_eq!(resolver.resolve(&alias("a")), None);
+        assert_eq!(resolver.resolve_without_manifest(&alias("b")), None);
+        assert_eq!(
+            resolver.find_alias_cycle(&alias("a")),
+            cycle(&["a", "b", "a"])
+        );
+        assert_eq!(
+            resolver.find_alias_cycle(&alias("b")),
+            cycle(&["b", "a", "b"])
+        );
+    }
+
+    #[test]
+    fn cycle_in_plugin_aliases() {
+        let config = ProtoToolConfig::default();
+        let resolver = create_resolver(&[("latest", "latest")], &config);
+
+        assert_eq!(resolver.resolve(&alias("latest")), None);
+        assert_eq!(
+            resolver.find_alias_cycle(&alias("latest")),
+            cycle(&["latest", "latest"])
+        );
+    }
+
+    #[test]
+    fn cycle_across_config_and_plugin_aliases() {
+        let config = create_config(&[("a", "b")]);
+        let resolver = create_resolver(&[("b", "a")], &config);
+
+        assert_eq!(resolver.resolve(&alias("a")), None);
+        assert_eq!(
+            resolver.find_alias_cycle(&alias("a")),
+            cycle(&["a", "b", "a"])
+        );
+    }
+
+    #[test]
+    fn no_cycle_when_chain_ends() {
+        let config = create_config(&[("a", "b"), ("c", "missing")]);
+        let resolver = create_resolver(&[("b", "1.0.0")], &config);
+
+        assert_eq!(
+            resolver.resolve(&alias("a")),
+            Some(VersionSpec::parse("1.0.0").unwrap())
+        );
+        assert_eq!(resolver.find_alias_cycle(&alias("a")), None);
+        assert_eq!(resolver.find_alias_cycle(&alias("c")), None);
+        assert_eq!(
+            resolver.find_alias_cycle(&UnresolvedVersionSpec::parse("1.0.0").unwrap()),
+            None
+        );
+    }
+}

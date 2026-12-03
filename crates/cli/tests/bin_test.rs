@@ -4,6 +4,34 @@ use starbase_sandbox::predicates::prelude::*;
 mod bin {
     use super::*;
 
+    // Aliases are applied from untrusted configs, so a cycle
+    // must fail like any version that can't be resolved
+    #[test]
+    fn errors_for_alias_cycles() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file(
+            ".prototools",
+            "protostar = \"a\"\n\n[tools.protostar.aliases]\na = \"b\"\nb = \"a\"\n",
+        );
+
+        for args in [
+            vec!["bin", "protostar"],
+            vec!["activate", "bash", "--export"],
+        ] {
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.args(&args);
+            });
+
+            assert
+                .inner
+                .failure()
+                .code(1)
+                .stderr(predicate::str::contains(
+                    "refers back to itself (a → b → a)",
+                ));
+        }
+    }
+
     #[test]
     fn errors_if_not_installed() {
         let sandbox = create_empty_proto_sandbox();
