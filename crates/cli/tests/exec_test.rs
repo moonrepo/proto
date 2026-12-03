@@ -111,6 +111,27 @@ mod exec {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn doesnt_add_relative_globals_dirs_to_path() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file("$protostar_prefix/bin/git", "");
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.args(["install", "protostar", "1.0.0"]);
+            })
+            .success();
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.args(["exec", "protostar@1.0.0", "--", "printenv", "PATH"]);
+        });
+
+        assert
+            .success()
+            .stdout(predicate::str::contains("protostar_prefix").not());
+    }
+
     #[test]
     fn one_tool() {
         let sandbox = create_empty_proto_sandbox();

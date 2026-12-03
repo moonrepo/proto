@@ -18,7 +18,7 @@ use version_spec::Version;
 use warpgate::{HttpClient, RegistryConfig, WarpgateHttpClientError};
 
 pub static ENV_VAR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$(?<name>[A-Z0-9_]+)").unwrap());
+    LazyLock::new(|| Regex::new(r"\$(?<name>[A-Za-z0-9_]+)").unwrap());
 
 pub static ENV_VAR_SUB: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\$\{(?<name>[A-Z0-9_]+)\}").unwrap());

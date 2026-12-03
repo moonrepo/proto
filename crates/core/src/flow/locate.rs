@@ -508,8 +508,8 @@ impl<'tool> Locator<'tool> {
                     "$PROTO_HOME" | "$PROTO_ROOT" => self.tool.proto.store.dir.clone(),
                     "$TOOL_DIR" => self.product_dir.clone(),
                     _ => match env::var_os(cap.get(1).unwrap().as_str()) {
-                        Some(value) => PathBuf::from(value),
-                        None => {
+                        Some(value) if !value.is_empty() => PathBuf::from(value),
+                        _ => {
                             continue 'outer;
                         }
                     },
@@ -530,6 +530,19 @@ impl<'tool> Locator<'tool> {
             } else {
                 PathBuf::from(path::normalize_separators(dir))
             };
+
+            // A relative directory would resolve against the current working
+            // directory, which may be an untrusted repository
+            if !dir.is_absolute() {
+                debug!(
+                    tool = self.tool.context.as_str(),
+                    lookup = dir_lookup.as_str(),
+                    dir = ?dir,
+                    "Skipping globals directory as it's not an absolute path",
+                );
+
+                continue;
+            }
 
             resolved_dirs.insert(dir);
         }

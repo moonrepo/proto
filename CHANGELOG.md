@@ -21,6 +21,12 @@
 - [Zig](https://github.com/moonrepo/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/moonrepo/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
+## Unreleased
+
+#### 🐞 Fixes
+
+- Fixed a globals directory that a plugin builds from a lowercase environment variable, like npm's `$npm_config_prefix/bin`, never being expanded. A directory with that literal name in the current directory, like one in a cloned repository, was added to `PATH` by `proto run`, `proto exec`, `proto activate` and shims. Lowercase variables are now expanded, and a globals directory whose variable is empty, or that isn't an absolute path after expansion, is skipped.
+
 ## 0.64.2
 
 #### 🚀 Updates
