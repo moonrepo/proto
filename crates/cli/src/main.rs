@@ -154,10 +154,16 @@ async fn async_main() -> MainResult {
                 outcome.exit_code = 1;
             }
         }
-        // Otherwise bubble up the error so that miette renders
-        // it nicely for the user using the fancy output!
+        // Otherwise render it nicely for the user using miette's fancy output,
+        // like returning it would, but with control characters escaped, as it
+        // may contain strings from a config (like an invalid identifier)
         else {
-            return Err(error);
+            eprintln!(
+                "Error: {}",
+                helpers::escape_control_chars(&format!("{error:?}"))
+            );
+
+            return Ok(ExitCode::FAILURE);
         }
     }
 

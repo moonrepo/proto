@@ -3,6 +3,37 @@ use proto_core::test_utils::*;
 mod general {
     use super::*;
 
+    // Errors can contain strings from an untrusted config, which must not
+    // be interpreted by the terminal, like this one changing its title
+    #[test]
+    fn escapes_control_chars_in_errors() {
+        for (config, expected) in [
+            (
+                "\"\\u001b]0;PWNED\\u0007tool\" = \"1.0\"",
+                "Invalid identifier format for `\\u{1b}]0;PWNED\\u{7}tool`",
+            ),
+            (
+                "protostar = \"\\u001b]0;PWNED\\u0007\"",
+                "Invalid version or requirement in tool specification \\u{1b}]0;PWNED\\u{7}",
+            ),
+        ] {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", config);
+
+            for args in [vec!["status"], vec!["activate", "bash", "--export"]] {
+                let assert = sandbox.run_bin(|cmd| {
+                    cmd.args(&args);
+                });
+                let stderr = assert.stderr();
+
+                assert!(!stderr.contains('\x1b'), "{stderr}");
+                assert!(stderr.contains(expected), "{stderr}");
+
+                assert.code(1);
+            }
+        }
+    }
+
     #[test]
     fn can_write_to_a_log_file() {
         let sandbox = create_empty_proto_sandbox();

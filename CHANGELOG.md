@@ -45,6 +45,7 @@
   - The MCP tools now declare whether they're read-only or destructive.
 - Fixed version aliases that refer back to themselves (like `a = "b"` and `b = "a"`) overflowing the stack, which crashed shims and every prompt with activation in a repository whose config defined them. They now fail with an error that names the aliases.
 - Fixed an untrusted config's `[env] file` path being accessed to check that it exists. A path on a network share (like `\\host\share\.env` on Windows) made every proto command and shim contact that host. The path is now only accessed once the config is trusted.
+- Fixed errors printing control characters from a config raw, which the terminal interpreted as escape sequences (that change its title or clipboard, for example), including on every prompt with activation. They're now escaped, like `\u{1b}`.
 
 ## 0.64.2
 
