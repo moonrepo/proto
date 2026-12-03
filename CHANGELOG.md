@@ -26,6 +26,7 @@
 #### 💥 Breaking
 
 - All backends are now considered untrusted, which means `npm` and `cargo` backends in a config must now be trusted explicitly.
+- All configs are now only trusted in CI when the `CI` environment variable is set, and no longer when only a CI provider's variable is (like `VERCEL`, `BUILD_ID` or `JENKINS_URL`). A trusted config could set one through `[env]`, or a shell profile could, which trusted every directory entered afterwards. On a CI provider that doesn't set `CI` (like Jenkins), set `CI=true` or `PROTO_TRUSTED_PATHS`.
 
 #### 🐞 Fixes
 
