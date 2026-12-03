@@ -217,6 +217,7 @@ pub async fn install_one(
         .install_with_logging(
             &mut spec,
             InstallWorkflowParams {
+                auto_trust_pin: true,
                 log_writer: None,
                 pin_config: args.pin_config.clone(),
                 pin_to: args.get_pin_location(),
@@ -395,6 +396,7 @@ async fn install_all(session: ProtoSession, args: InstallArgs) -> SessionResult 
                 .install_with_logging(
                     &mut spec,
                     InstallWorkflowParams {
+                        auto_trust_pin: true,
                         force,
                         log_writer: None,
                         multiple: true,

@@ -37,6 +37,11 @@
 - Fixed shell activation emitting `[env]` names and values as shell code.
   - A value like `x;touch file;?` ran `touch` in bash, zsh and fish, and a URL containing `&` wasn't set as-is. Values are now always a single word in every shell, while `$VAR` references still expand.
   - fish, nu and xonsh evaluated a name like `"A;touch file;set B"` as code. Names that aren't valid shell variable names (letters, numbers and underscores, not starting with a number) are now skipped by activation and deactivation with a warning.
+- Fixed proto trusting the config it pinned a version to when the `pin-latest` setting chose that config, which an untrusted config may set. Installing a backend package or a tool that isn't built in at `latest`, in a repository whose config set `pin-latest = "local"`, trusted the config, so settings added to it later, like `[env]` or `[plugins]`, applied without a review.
+  - A config is now only trusted when the location was chosen explicitly (like `proto pin` or `--pin`), and proto warns whenever it trusts a config this way, including for `proto plugin add`.
+- Fixed the MCP `install_tool` tool installing any tool. As a client may act on untrusted input, it now refuses `proto`, and refuses a backend package or a tool that isn't built in, unless a trusted config has configured it.
+  - It no longer trusts the config it pins to, and honours `PROTO_IMMUTABLE_LOCKFILE`.
+  - The MCP tools now declare whether they're read-only or destructive.
 
 ## 0.64.2
 
