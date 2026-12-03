@@ -41,6 +41,9 @@ pub enum InstallOutcome {
 
 #[derive(Debug)]
 pub struct InstallWorkflowParams {
+    /// Trust the config that a version is pinned to, when the pin adds its first
+    /// security-sensitive setting, and the location was chosen explicitly.
+    pub auto_trust_pin: bool,
     pub force: bool,
     pub log_writer: Option<LogWriter>,
     pub multiple: bool,
@@ -411,7 +414,14 @@ impl InstallWorkflow {
     ) -> Result<bool, ProtoCliError> {
         // A specific config takes precedence over every location
         if let Some(pin_config) = &params.pin_config {
-            internal_pin_config(&self.tool.tool, spec, pin_config, install_record).await?;
+            internal_pin_config(
+                &self.tool.tool,
+                spec,
+                pin_config,
+                install_record,
+                params.auto_trust_pin,
+            )
+            .await?;
 
             return Ok(true);
         }
@@ -419,6 +429,7 @@ impl InstallWorkflow {
         let config = self.tool.proto.load_config()?;
         let mut pin_to = PinLocation::Local;
         let mut pin = false;
+        let mut auto_trust = params.auto_trust_pin;
 
         // via `--pin` arg
         if let Some(custom_type) = &params.pin_to {
@@ -437,10 +448,13 @@ impl InstallWorkflow {
         {
             pin_to = *custom_type;
             pin = true;
+            // An untrusted config may define the setting, and so
+            // choose the config to pin to, so never trust it
+            auto_trust = false;
         }
 
         if pin {
-            internal_pin(&self.tool.tool, spec, pin_to, install_record).await?;
+            internal_pin(&self.tool.tool, spec, pin_to, install_record, auto_trust).await?;
         }
 
         Ok(pin)

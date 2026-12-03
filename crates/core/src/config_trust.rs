@@ -137,7 +137,7 @@ pub fn split_config(mut config: PartialProtoConfig) -> (PartialProtoConfig, Part
 ///   runs third-party scripts.
 /// - Tools without a built-in plugin are excluded, as the plugin is loaded
 ///   from a community registry.
-fn is_safe_pin(context: &ToolContext) -> bool {
+pub fn is_safe_pin(context: &ToolContext) -> bool {
     static BUILTINS: OnceLock<ProtoPluginsConfig> = OnceLock::new();
 
     let builtins = BUILTINS.get_or_init(|| {

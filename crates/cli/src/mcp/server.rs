@@ -5,8 +5,9 @@ use crate::session::ProtoSession;
 use crate::workflows::*;
 use proto_core::flow::resolve::Resolver;
 use proto_core::{
-    ConfigMode, MatchesVersion, PinLocation, ProtoConfigEnvOptions, Requirement, ToolContext,
-    ToolSpec, UnresolvedVersionSpec, get_proto_version,
+    ConfigMode, MatchesVersion, PROTO_PLUGIN_KEY, PinLocation, PluginType, ProtoConfig,
+    ProtoConfigEnvOptions, Requirement, ToolContext, ToolSpec, UnresolvedVersionSpec,
+    get_proto_version, is_safe_pin,
 };
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler,
@@ -16,6 +17,7 @@ use rmcp::{
     tool, tool_handler, tool_router,
 };
 use serde_json::json;
+use starbase_utils::envx;
 use std::fmt::Display;
 use std::mem;
 
@@ -30,6 +32,32 @@ macro_rules! handle_tool_error {
             }
         }
     };
+}
+
+/// Return why a tool can't be installed through MCP, if it can't. A client may
+/// act on untrusted input, like instructions within a file it has read, so it
+/// may only install the tools that ship with proto, or that a trusted config
+/// (or the user's own) has already configured.
+fn get_install_refusal(context: &ToolContext, config: &ProtoConfig) -> Option<String> {
+    if context.id == PROTO_PLUGIN_KEY {
+        return Some(format!(
+            "{PROTO_PLUGIN_KEY} can't be installed through MCP, as it determines which proto binary runs. Run proto upgrade or proto install {PROTO_PLUGIN_KEY} instead."
+        ));
+    }
+
+    // The settings of an untrusted config that load third-party code, like pins
+    // and plugins for these tools, are not in the merged config, so any
+    // that remain were configured by a trusted config
+    if is_safe_pin(context)
+        || config.versions.contains_key(context)
+        || context.backend.is_none() && config.get_plugin(context, PluginType::Tool).is_some()
+    {
+        return None;
+    }
+
+    Some(format!(
+        "{context} can't be installed through MCP, as it isn't a built-in tool, and a trusted config hasn't configured it. Add it to a config, or run proto install {context} instead."
+    ))
 }
 
 #[derive(Clone)]
@@ -141,7 +169,10 @@ impl ProtoMcp {
         }
     }
 
-    #[tool(description = "Get configuration for the current working directory.")]
+    #[tool(
+        description = "Get configuration for the current working directory.",
+        annotations(read_only_hint = true)
+    )]
     async fn get_config(&self) -> Result<CallToolResult, McpError> {
         let config = handle_tool_error!(self.session.load_config());
 
@@ -150,7 +181,10 @@ impl ProtoMcp {
         ))
     }
 
-    #[tool(description = "Install a tool with a specification.")]
+    #[tool(
+        description = "Install a tool with a specification.",
+        annotations(destructive_hint = true, open_world_hint = true)
+    )]
     async fn install_tool(
         &self,
         params: Parameters<InstallToolRequest>,
@@ -159,13 +193,30 @@ impl ProtoMcp {
         let context = self.parse_context(&req.tool)?;
         let mut spec = self.parse_spec(req.spec.as_deref().unwrap_or("latest"))?;
 
-        let tool = handle_tool_error!(self.session.load_tool(&context).await);
-
         // Include global versions, so that our requirements can be satisfied
         let config = handle_tool_error!(
             self.session
                 .load_config_with_mode(ConfigMode::UpwardsGlobal)
         );
+
+        // Before loading the tool, which executes its plugin
+        if let Some(refusal) = get_install_refusal(&context, config) {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(refusal)]));
+        }
+
+        // Read like `proto install` reads its `--immutable-lockfile` argument
+        let immutable_lockfile = envx::bool_var("PROTO_IMMUTABLE_LOCKFILE");
+
+        if immutable_lockfile && req.pin {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                "A tool can't be pinned while PROTO_IMMUTABLE_LOCKFILE is set.",
+            )]));
+        }
+
+        spec.update_lockfile = !immutable_lockfile;
+        spec.immutable = immutable_lockfile;
+
+        let tool = handle_tool_error!(self.session.load_tool(&context).await);
 
         handle_tool_error!(enforce_requirements(&tool, &config.versions));
 
@@ -176,6 +227,8 @@ impl ProtoMcp {
                 .install(
                     &mut spec,
                     InstallWorkflowParams {
+                        // A client may act on untrusted input
+                        auto_trust_pin: false,
                         force: req.force,
                         log_writer: None,
                         multiple: false,
@@ -206,7 +259,10 @@ impl ProtoMcp {
         ))
     }
 
-    #[tool(description = "Uninstall a tool with a specification.")]
+    #[tool(
+        description = "Uninstall a tool with a specification.",
+        annotations(destructive_hint = true, open_world_hint = true)
+    )]
     async fn uninstall_tool(
         &self,
         params: Parameters<UninstallToolRequest>,
@@ -236,7 +292,10 @@ impl ProtoMcp {
         ))
     }
 
-    #[tool(description = "List available and installed versions for a tool.")]
+    #[tool(
+        description = "List available and installed versions for a tool.",
+        annotations(read_only_hint = true)
+    )]
     async fn list_tool_versions(
         &self,
         params: Parameters<ListToolVersionsRequest>,

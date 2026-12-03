@@ -13,6 +13,7 @@ use crate::telemetry::MetricTimer;
 use crate::tool_context::ToolContext;
 use once_cell::sync::OnceCell;
 use proto_pdk_api::sort_paths_list;
+use starbase_styles::color;
 use starbase_utils::dirs::home_dir;
 use starbase_utils::{envx, string_vec};
 use std::env;
@@ -22,7 +23,7 @@ use std::sync::{Arc, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 use system_env::{SystemDetails, SystemPlatform};
 use toml_edit::DocumentMut;
-use tracing::{debug, instrument};
+use tracing::{debug, instrument, warn};
 use warpgate::{HttpClient, PluginLoader, PluginLocator};
 
 #[derive(Clone, Default)]
@@ -266,8 +267,11 @@ impl ProtoEnvironment {
     ///
     /// If the config had no security-sensitive settings before the update, but
     /// has some after, the user introduced them through proto (for example with
-    /// `proto plugin add`), so the file is trusted. A config that was already
-    /// untrusted stays untrusted.
+    /// `proto plugin add`), so the file is trusted, with a warning. A config that
+    /// was already untrusted stays untrusted.
+    ///
+    /// Only use this when the user chose the config to write, otherwise use
+    /// [`ProtoEnvironment::update_config_document_without_trust`].
     pub fn update_config_document<P: AsRef<Path> + fmt::Debug, F: FnOnce(&mut DocumentMut)>(
         &self,
         dir: P,
@@ -282,31 +286,56 @@ impl ProtoEnvironment {
         // Inspect the content within the lock held by the update, so that a
         // concurrent change to the file is never trusted by mistake. Content
         // that fails to parse is treated as requiring trust.
-        let requires_trust = |doc: &DocumentMut| {
-            !ProtoConfig::parse_content(doc.to_string(), &path)
+        let get_fields = |doc: &DocumentMut| {
+            ProtoConfig::parse_content(doc.to_string(), &path)
                 .and_then(|config| get_sensitive_fields(&config))
-                .is_ok_and(|fields| fields.is_empty())
+                .ok()
         };
 
         let mut required_before = true;
-        let mut required_after = false;
+        let mut fields_after = Some(vec![]);
 
         let path = ProtoConfig::update_document(&path, |doc| {
-            required_before = requires_trust(doc);
+            required_before = get_fields(doc).is_none_or(|fields| !fields.is_empty());
             op(doc);
-            required_after = requires_trust(doc);
+            fields_after = get_fields(doc);
         })?;
 
-        if !required_before && required_after {
-            debug!(
-                config = ?path,
-                "Trusting config, as security-sensitive settings were added through proto",
-            );
-
+        if !required_before
+            && fields_after
+                .as_ref()
+                .is_none_or(|fields| !fields.is_empty())
+        {
             self.trust.trust(&path)?;
+
+            warn!(
+                "Trusted config {}, as proto added security-sensitive settings to it ({}). Untrust it with {}",
+                color::path(&path),
+                fields_after
+                    .unwrap_or_default()
+                    .iter()
+                    .map(color::property)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                color::shell(format!("proto untrust {}", path.display())),
+            );
         }
 
         Ok(path)
+    }
+
+    /// Update a config file through its document, like [`ProtoConfig::update_document`],
+    /// but never trust it. For a config that proto chose to write, for example
+    /// with the `pin-latest` setting, which an untrusted config may define.
+    pub fn update_config_document_without_trust<
+        P: AsRef<Path> + fmt::Debug,
+        F: FnOnce(&mut DocumentMut),
+    >(
+        &self,
+        dir: P,
+        op: F,
+    ) -> Result<PathBuf, ProtoConfigError> {
+        ProtoConfig::update_document(dir, op)
     }
 
     pub fn load_config_files(&self) -> Result<Vec<&ProtoConfigFile>, ProtoConfigError> {

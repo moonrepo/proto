@@ -632,7 +632,10 @@ customtool = "file://./custom.wasm"
                 &["plugin", "add", "customtool", "file://./custom.wasm"],
                 &[],
             )
-            .success();
+            .success()
+            .stderr(predicate::str::contains("Trusted config"))
+            .stderr(predicate::str::contains("tools.customtool"))
+            .stderr(predicate::str::contains("proto untrust"));
 
             let activation = activate(&sandbox);
 
@@ -677,6 +680,64 @@ customtool = "file://./custom.wasm"
             .success();
 
             assert_trusted(&activate(&sandbox));
+        }
+
+        // A tool that isn't built in, so its pin is a security-sensitive setting.
+        // Its plugin is configured by a parent config, which is trusted as
+        // a file, so the `repo` directory below it isn't trusted.
+        fn create_repo_sandbox(repo_config: &str) -> ProtoSandbox {
+            let sandbox = create_empty_proto_sandbox();
+            let locator = proto_core::warpgate::find_debug_locator("proto_mocked_tool").unwrap();
+
+            sandbox.create_file(
+                ".prototools",
+                format!("[plugins.tools]\nmytool = \"{locator}\"\n"),
+            );
+            sandbox.create_file("repo/.prototools", repo_config);
+
+            trust(&sandbox, &[".prototools"]).success();
+
+            sandbox
+        }
+
+        // Like a later `git pull` that adds settings to the config
+        fn activate_after_adding_env(sandbox: &Sandbox) -> Activation {
+            let path = sandbox.path().join("repo/.prototools");
+            let config = std::fs::read_to_string(&path).unwrap();
+
+            assert!(config.contains("mytool = "), "{config}");
+
+            std::fs::write(&path, format!("{config}\n[env]\nKEY = \"value\"\n")).unwrap();
+
+            activate_in(sandbox, Path::new("repo"), &[])
+        }
+
+        #[test]
+        fn trusts_configs_pinned_to_explicitly() {
+            let sandbox = create_repo_sandbox("node = \"20\"\n");
+
+            run(
+                &sandbox,
+                Path::new("repo"),
+                &["install", "mytool", "--pin", "local"],
+                &[],
+            )
+            .success()
+            .stderr(predicate::str::contains("Trusted config"));
+
+            assert_trusted(&activate_after_adding_env(&sandbox));
+        }
+
+        // An untrusted config may define the setting, and so choose the config
+        #[test]
+        fn does_not_trust_configs_pinned_to_by_pin_latest() {
+            let sandbox = create_repo_sandbox("[settings]\npin-latest = \"local\"\n");
+
+            run(&sandbox, Path::new("repo"), &["install", "mytool"], &[])
+                .success()
+                .stderr(predicate::str::contains("Trusted config").not());
+
+            assert_untrusted(&activate_after_adding_env(&sandbox));
         }
 
         #[test]

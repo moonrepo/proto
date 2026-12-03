@@ -33,17 +33,23 @@ pub struct PinArgs {
 /// lockfile owned by that config in sync. When pinning as part of an install,
 /// the record of the fresh install should be provided, so that it's tracked
 /// by the pinned config, which now defines a version for the tool.
+///
+/// When `auto_trust` is enabled, a config that the pin adds its first
+/// security-sensitive setting to is trusted. Only enable it when the user
+/// chose the location.
 pub async fn internal_pin(
     tool: &Tool,
     spec: &ToolSpec,
     pin_to: PinLocation,
     install_record: Option<&LockRecord>,
+    auto_trust: bool,
 ) -> Result<PathBuf, ProtoLockError> {
     internal_pin_config(
         tool,
         spec,
         tool.proto.get_config_dir(pin_to)?,
         install_record,
+        auto_trust,
     )
     .await
 }
@@ -55,6 +61,7 @@ pub async fn internal_pin_config(
     spec: &ToolSpec,
     config: &Path,
     install_record: Option<&LockRecord>,
+    auto_trust: bool,
 ) -> Result<PathBuf, ProtoLockError> {
     let version = match &spec.version {
         Some(version) => version.to_string(),
@@ -63,14 +70,21 @@ pub async fn internal_pin_config(
 
     let mut previous_spec = None;
 
-    let config_path = tool.proto.update_config_document(config, |doc| {
+    let update = |doc: &mut cfg::DocumentMut| {
         previous_spec = doc
             .get(tool.context.as_str())
             .and_then(|item| item.as_str())
             .and_then(|value| ToolSpec::parse(value).ok());
 
         doc[tool.context.as_str()] = cfg::value(&version);
-    })?;
+    };
+
+    let config_path = if auto_trust {
+        tool.proto.update_config_document(config, update)?
+    } else {
+        tool.proto
+            .update_config_document_without_trust(config, update)?
+    };
 
     debug!(
         tool = tool.context.as_str(),
@@ -177,7 +191,7 @@ pub async fn pin(session: ProtoSession, args: PinArgs) -> SessionResult {
             return Ok(Some(1));
         }
     } else {
-        config_path = internal_pin(&tool, &spec, args.to, None).await?;
+        config_path = internal_pin(&tool, &spec, args.to, None, true).await?;
     }
 
     session.console.notice(
