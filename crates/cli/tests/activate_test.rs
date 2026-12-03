@@ -628,5 +628,65 @@ moonstone = "2.0.0"
                 ]
             );
         }
+
+        #[test]
+        fn expands_lowercase_globals_vars() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            sandbox.create_file("prefix/bin/.keep", "");
+
+            install(&sandbox, "protostar", "1.0.0");
+
+            let prefix = sandbox.path().join("prefix");
+            let paths =
+                get_activated_paths(&sandbox, &[("protostar_prefix", prefix.to_str().unwrap())]);
+
+            assert!(paths.contains(&"prefix/bin".to_string()), "{paths:?}");
+        }
+
+        #[test]
+        fn skips_unexpanded_globals_dirs_relative_to_cwd() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            sandbox.create_file("$protostar_prefix/bin/git", "");
+
+            install(&sandbox, "protostar", "1.0.0");
+
+            let paths = get_activated_paths(&sandbox, &[]);
+
+            assert!(
+                !paths.iter().any(|path| path.contains("protostar_prefix")),
+                "{paths:?}"
+            );
+        }
+
+        #[test]
+        fn skips_empty_globals_vars() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+
+            install(&sandbox, "protostar", "1.0.0");
+
+            // `$protostar_prefix/bin` would become `/bin`
+            let paths = get_activated_paths(&sandbox, &[("protostar_prefix", "")]);
+
+            assert!(!paths.contains(&"/bin".to_string()), "{paths:?}");
+        }
+
+        #[test]
+        fn skips_relative_globals_vars() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            sandbox.create_file("globals/rel/.keep", "");
+
+            install(&sandbox, "protostar", "1.0.0");
+
+            let paths = get_activated_paths(&sandbox, &[("PROTOSTAR_BIN", "globals/rel")]);
+
+            assert!(
+                !paths.iter().any(|path| path.contains("globals/rel")),
+                "{paths:?}"
+            );
+        }
     }
 }

@@ -293,6 +293,11 @@ pub fn locate_executables(
         .globals_lookup_dirs
         .push(format!("${id}_BIN").to_uppercase().replace('-', "_"));
 
+    // Lowercase, like npm's `$npm_config_prefix/bin`
+    output
+        .globals_lookup_dirs
+        .push(format!("${}_prefix/bin", id.replace('-', "_")));
+
     output.globals_lookup_dirs.push(format!("$HOME/.{id}/bin"));
 
     Ok(Json(output))

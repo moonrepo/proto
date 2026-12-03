@@ -50,18 +50,19 @@ impl ExecItem {
     }
 
     pub fn add_path(&mut self, path: PathBuf) {
-        // Only add paths that exist
-        if path.exists() {
+        // Only add absolute paths that exist, as a relative path would
+        // resolve against the current working directory
+        if path.is_absolute() && path.exists() {
             self.globals_paths.shift_remove(&path);
             self.paths.insert(path);
         }
     }
 
     pub fn add_globals_path(&mut self, path: PathBuf) {
-        // Only add paths that exist, and skip paths that were already added
-        // with a higher precedence, as some tools install globals into their
-        // own executables directory
-        if path.exists() && !self.paths.contains(&path) {
+        // Only add absolute paths that exist, and skip paths that were already
+        // added with a higher precedence, as some tools install globals into
+        // their own executables directory
+        if path.is_absolute() && path.exists() && !self.paths.contains(&path) {
             self.globals_paths.insert(path);
         }
     }
@@ -710,6 +711,29 @@ mod tests {
             assert!(item.paths.is_empty());
             assert_eq!(item.globals_paths.len(), 1);
             assert!(item.globals_paths.contains(&std::env::temp_dir()));
+        }
+
+        #[test]
+        fn add_path_skips_relative() {
+            // Tests run in the crate root, so this exists relative to it
+            let relative = PathBuf::from("src");
+            assert!(relative.exists());
+
+            let mut item = ExecItem::default();
+            item.add_path(relative);
+
+            assert!(item.paths.is_empty());
+        }
+
+        #[test]
+        fn add_globals_path_skips_relative() {
+            let relative = PathBuf::from("src");
+            assert!(relative.exists());
+
+            let mut item = ExecItem::default();
+            item.add_globals_path(relative);
+
+            assert!(item.globals_paths.is_empty());
         }
 
         #[test]
