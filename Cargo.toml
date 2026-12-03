@@ -71,7 +71,7 @@ starbase_console = { version = "0.7.1", features = ["miette", "ui"] }
 starbase_id = { version = "0.5.1", features = ["miette", "schematic"] }
 starbase_process = { version = "0.4.1" }
 starbase_sandbox = { version = "0.12.1" }
-starbase_shell = { version = "0.14.6", features = ["miette"] }
+starbase_shell = { version = "0.14.7", features = ["miette"] }
 starbase_styles = { version = "0.6.10" }
 starbase_utils = { version = "0.14.13", default-features = false, features = [
     "fs-lock",

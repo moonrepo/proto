@@ -2,6 +2,7 @@
 source: crates/cli/tests/deactivate_test.rs
 expression: "get_deactivate_output(&assert, &sandbox)"
 ---
+
 !event onPrompt proto_activate_on_prompt
 !function proto_activate;
 !function proto_deactivate;
@@ -10,7 +11,7 @@ unset KEY1;
 unset KEY2;
 !alias pn;
 !alias yn;
-$ENV.PATH="/usr/bin:/bin"
+$ENV.PATH='/usr/bin:/bin'
 unset _PROTO_ACTIVATED_ENV;
 unset _PROTO_ACTIVATED_ALIASES;
 unset _PROTO_ACTIVATED_PATH;

@@ -1,7 +1,7 @@
 use crate::app::StdoutOwner;
 use crate::commands::activate::{
     ACTIVATED_ALIASES_KEY, ACTIVATED_ENV_KEY, ACTIVATED_PATH_KEY, ACTIVATED_UNTRUSTED_KEY,
-    ActivateOutput,
+    ActivateOutput, is_valid_env_name,
 };
 use crate::session::{ProtoSession, SessionResult};
 use crate::workflows::{convert_paths_for_shell, remove_activated_paths};
@@ -36,7 +36,10 @@ pub async fn deactivate(session: ProtoSession, args: DeactivateArgs) -> SessionR
 
     // Everything that must be reversed is tracked by the activation itself,
     // so configuration and tools are never loaded.
-    let env_keys = list_tracked_keys(ACTIVATED_ENV_KEY);
+    let env_keys = list_tracked_keys(ACTIVATED_ENV_KEY)
+        .into_iter()
+        .filter(|key| is_valid_env_name(key))
+        .collect::<Vec<_>>();
     let alias_names = list_tracked_keys(ACTIVATED_ALIASES_KEY);
     let tracking_keys = list_set_tracking_keys();
     let paths = envx::paths();

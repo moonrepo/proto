@@ -6,4 +6,4 @@ expression: "get_activate_output(&assert, &sandbox)"
 $env.KEY = "value"
 hide-env --ignore-errors PROTO_VERSION
 $env._PROTO_ACTIVATED_ENV = "KEY"
-$env._PROTO_ACTIVATED_PATH = '<WORKSPACE>/.proto/shims:<WORKSPACE>/.proto/bin'
+$env._PROTO_ACTIVATED_PATH = "<WORKSPACE>/.proto/shims:<WORKSPACE>/.proto/bin"

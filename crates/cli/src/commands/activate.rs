@@ -290,7 +290,7 @@ fn create_activation_env(
     // Remove previously set variables
     if let Ok(env_to_remove) = env::var(ACTIVATED_ENV_KEY) {
         for key in env_to_remove.split(',') {
-            if !key.is_empty() && !workflow.env.contains_key(key) {
+            if is_valid_env_name(key) && !workflow.env.contains_key(key) {
                 env.insert(key.to_owned(), None);
             }
         }
@@ -300,6 +300,14 @@ fn create_activation_env(
     let mut env_being_set = vec![];
 
     for (key, value) in &workflow.env {
+        if !is_valid_env_name(key) {
+            warn!(
+                "Skipping environment variable {key:?} as it's not a valid shell variable name, which may only contain letters, numbers, and underscores, and not start with a number"
+            );
+
+            continue;
+        }
+
         if value.is_some() {
             env_being_set.push(key.as_str());
         }
@@ -325,6 +333,18 @@ fn create_activation_env(
     track_activation(&mut env, ACTIVATED_UNTRUSTED_KEY, untrusted);
 
     Ok(env)
+}
+
+/// Return true if the name is a valid shell variable name. Activation emits
+/// names as-is for some shells (like fish), so any other name would be
+/// evaluated as code by the shell.
+pub fn is_valid_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+
+    chars
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 /// Record what an activation applied, or stop tracking it when there's nothing
@@ -412,4 +432,29 @@ fn print_activation_exports(
     session.console.out.write_line(output.join("\n"))?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_env_names() {
+        for name in ["KEY", "key", "_KEY", "KEY_1", "npm_config_prefix"] {
+            assert!(is_valid_env_name(name), "{name}");
+        }
+
+        for name in [
+            "",
+            "1KEY",
+            "KEY-1",
+            "KEY.1",
+            "KEY 1",
+            "A;touch x;set B",
+            "KEY=1",
+            "KÉY",
+        ] {
+            assert!(!is_valid_env_name(name), "{name}");
+        }
+    }
 }

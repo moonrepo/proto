@@ -423,6 +423,80 @@ KEY = "value"
         }
 
         #[test]
+        fn skips_env_vars_with_invalid_names() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox.create_file(
+                ".prototools",
+                r#"
+[env]
+KEY = "value"
+"A;touch created;set B" = "1"
+"KEY-1" = "1"
+"#,
+            );
+
+            for shell in [
+                ShellType::Bash,
+                ShellType::Fish,
+                ShellType::Nu,
+                ShellType::Xonsh,
+            ] {
+                let assert = sandbox.run_bin(|cmd| {
+                    cmd.arg("activate").arg(shell.to_string()).arg("--export");
+                });
+                let stdout = assert.stdout();
+                let stderr = assert.stderr();
+
+                assert!(stdout.contains("KEY"), "{shell}: {stdout}");
+                assert!(!stdout.contains("touch"), "{shell}: {stdout}");
+                assert!(!stdout.contains("KEY-1"), "{shell}: {stdout}");
+                assert!(stdout.contains("_PROTO_ACTIVATED_ENV"), "{shell}: {stdout}");
+                assert!(
+                    stderr.contains("Skipping environment variable \"KEY-1\""),
+                    "{shell}: {stderr}"
+                );
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn sets_env_values_as_a_single_word() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox.create_file(
+                ".prototools",
+                r#"
+[env]
+INJECT = "x;touch created;?"
+URL = "https://example.com/cb?a=1&b=2"
+QUOTED = "it's \"quoted\" * ~"
+EXPANDED = "$E2E_BASE/x"
+"#,
+            );
+
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("activate").arg("bash").arg("--export");
+            });
+
+            sandbox.create_file("activate.sh", assert.stdout());
+
+            let output = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(r#"eval "$(cat activate.sh)"; printf '%s\n' "$INJECT" "$URL" "$QUOTED" "$EXPANDED""#)
+                .env("E2E_BASE", "/base dir")
+                .current_dir(sandbox.path())
+                .output()
+                .unwrap();
+
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "x;touch created;?\nhttps://example.com/cb?a=1&b=2\nit's \"quoted\" * ~\n/base dir/x\n"
+            );
+            assert!(!sandbox.path().join("created").exists());
+        }
+
+        #[test]
         fn includes_shell_aliases_if_no_tools() {
             let sandbox = create_empty_proto_sandbox();
 

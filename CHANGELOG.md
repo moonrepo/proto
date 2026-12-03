@@ -34,6 +34,9 @@
 - Fixed `proto exec` interpreting shell syntax within an argument. An argument containing `;`, `|`, `>` or `$(...)` (like a branch name passed by a wrapper script) ran the command through a shell without quoting, so it could run other commands or create files, and arguments like `node -e 'a;b'` broke. A shell is now only used when an argument is exactly an operator (`|`, `||`, `&&`, `;`, `>`, `>>`, `<`, `2>`, `2>>` or `2>&1`), or with `--raw`, and every other argument is quoted, including with `--shell`.
   - `--shell` no longer expands variables or globs in arguments. Use `--raw` to pass a command line to the shell as-is, which now always runs through the shell.
   - A redirect must be a separate argument (`>` `out.txt`, not `>out.txt`), or use `--raw`.
+- Fixed shell activation emitting `[env]` names and values as shell code.
+  - A value like `x;touch file;?` ran `touch` in bash, zsh and fish, and a URL containing `&` wasn't set as-is. Values are now always a single word in every shell, while `$VAR` references still expand.
+  - fish, nu and xonsh evaluated a name like `"A;touch file;set B"` as code. Names that aren't valid shell variable names (letters, numbers and underscores, not starting with a number) are now skipped by activation and deactivation with a warning.
 
 ## 0.64.2
 
