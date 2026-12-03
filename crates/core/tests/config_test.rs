@@ -183,6 +183,54 @@ KEY = "value"
     }
 
     #[test]
+    fn checks_env_files_exist_when_gathered() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(".env", "");
+        sandbox.create_file(
+            ".prototools",
+            r#"
+[env]
+file = ".env.missing"
+
+[tools.node.env]
+file = ".env"
+"#,
+        );
+
+        // Not when loaded, as the config may be untrusted
+        let config = ProtoConfig::load_from(sandbox.path(), false).unwrap();
+
+        assert_eq!(
+            config
+                ._env_files
+                .unwrap()
+                .into_iter()
+                .map(|file| file.path)
+                .collect::<Vec<_>>(),
+            vec![sandbox.path().join(".env.missing")]
+        );
+
+        let config = ProtoFileManager::load(sandbox.path(), None, None)
+            .unwrap()
+            .get_merged_config()
+            .unwrap()
+            .to_owned();
+
+        assert_eq!(
+            config
+                .get_env_files(&ProtoConfigEnvOptions {
+                    context: Some(&ToolContext::new(Id::raw("node"))),
+                    check_process: true,
+                    include_shared: true,
+                })
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![sandbox.path().join(".env")]
+        );
+    }
+
+    #[test]
     fn can_set_plugins() {
         let sandbox = create_empty_sandbox();
         sandbox.create_file(

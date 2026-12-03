@@ -507,15 +507,13 @@ impl ProtoConfig {
          -> Result<(), ProtoConfigError> {
             if let Some(map) = env_map {
                 if let Some(PartialEnvVar::Value(env_file)) = map.get(ENV_FILE_KEY) {
-                    let list = file_list.get_or_insert(vec![]);
-                    let env_file_path = make_absolute(env_file, path);
-
-                    if env_file_path.exists() {
-                        list.push(EnvFile {
-                            path: env_file_path,
-                            weight: (path.to_str().map_or(0, |p| p.len()) * 10) + extra_weight,
-                        });
-                    }
+                    // Whether the file exists is checked when env files are
+                    // gathered, so that the path of an untrusted config, which
+                    // could be a network share, is never accessed
+                    file_list.get_or_insert(vec![]).push(EnvFile {
+                        path: make_absolute(env_file, path),
+                        weight: (path.to_str().map_or(0, |p| p.len()) * 10) + extra_weight,
+                    });
                 }
 
                 map.shift_remove(ENV_FILE_KEY);
@@ -668,8 +666,12 @@ impl ProtoConfig {
         // when layers across directories exist!
         paths.sort_by_key(|a| a.weight);
 
-        // Then only return the paths
-        paths.into_iter().map(|file| &file.path).collect()
+        // Then only return the paths of files that exist
+        paths
+            .into_iter()
+            .map(|file| &file.path)
+            .filter(|path| path.exists())
+            .collect()
     }
 
     // We don't use a `BTreeMap` for env vars, so that variable interpolation
