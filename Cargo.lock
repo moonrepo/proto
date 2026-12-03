@@ -4452,7 +4452,6 @@ dependencies = [
  "shared_child",
  "shell-words",
  "starbase",
- "starbase_args",
  "starbase_console",
  "starbase_process",
  "starbase_sandbox",
@@ -5949,16 +5948,6 @@ dependencies = [
  "tracing",
  "zip",
  "zstd 0.14.5",
-]
-
-[[package]]
-name = "starbase_args"
-version = "0.1.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59570b1d381acdc1263d379eaea53a69b5f94f09b9404e5bc13b82c5dafdb8fb"
-dependencies = [
- "pest",
- "pest_derive",
 ]
 
 [[package]]

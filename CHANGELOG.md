@@ -31,6 +31,9 @@
 
 - Fixed a globals directory that a plugin builds from a lowercase environment variable, like npm's `$npm_config_prefix/bin`, never being expanded. A directory with that literal name in the current directory, like one in a cloned repository, was added to `PATH` by `proto run`, `proto exec`, `proto activate` and shims. Lowercase variables are now expanded, and a globals directory whose variable is empty, or that isn't an absolute path after expansion, is skipped.
 - Fixed version pins for the `npm` and `cargo` backends (like `"npm:typescript"`) being applied from untrusted configs. As the config chooses the package, installing it runs the package's install scripts (or build script), and resolving its version runs `npm` in the config's directory. Pins for any backend now require trust, and are listed in the untrusted config warning.
+- Fixed `proto exec` interpreting shell syntax within an argument. An argument containing `;`, `|`, `>` or `$(...)` (like a branch name passed by a wrapper script) ran the command through a shell without quoting, so it could run other commands or create files, and arguments like `node -e 'a;b'` broke. A shell is now only used when an argument is exactly an operator (`|`, `||`, `&&`, `;`, `>`, `>>`, `<`, `2>`, `2>>` or `2>&1`), or with `--raw`, and every other argument is quoted, including with `--shell`.
+  - `--shell` no longer expands variables or globs in arguments. Use `--raw` to pass a command line to the shell as-is, which now always runs through the shell.
+  - A redirect must be a separate argument (`>` `out.txt`, not `>out.txt`), or use `--raw`.
 
 ## 0.64.2
 

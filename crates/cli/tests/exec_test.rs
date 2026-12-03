@@ -72,6 +72,118 @@ mod exec {
         }));
     }
 
+    #[cfg(unix)]
+    mod shell {
+        use super::*;
+        use starbase_sandbox::{Sandbox, SandboxAssert};
+
+        fn exec<'s>(sandbox: &'s Sandbox, args: &[&str]) -> SandboxAssert<'s> {
+            sandbox.run_bin(|cmd| {
+                cmd.arg("exec").args(args).env("SHELL", "/bin/bash");
+            })
+        }
+
+        #[test]
+        fn passes_shell_syntax_in_args_literally() {
+            let sandbox = create_empty_proto_sandbox();
+
+            exec(
+                &sandbox,
+                &[
+                    "--",
+                    "printf",
+                    "%s\\n",
+                    "x>created",
+                    "a;echo${IFS}X",
+                    "print(1>0)",
+                ],
+            )
+            .success()
+            .stdout("x>created\na;echo${IFS}X\nprint(1>0)\n");
+
+            assert!(!sandbox.path().join("created").exists());
+        }
+
+        #[test]
+        fn quotes_args_when_an_operator_requires_a_shell() {
+            let sandbox = create_empty_proto_sandbox();
+
+            exec(
+                &sandbox,
+                &[
+                    "--",
+                    "printf",
+                    "%s\\n",
+                    "x$(echo INJECTED)",
+                    "a;b",
+                    "*",
+                    "|",
+                    "cat",
+                ],
+            )
+            .success()
+            .stdout("x$(echo INJECTED)\na;b\n*\n");
+        }
+
+        #[test]
+        fn quotes_args_with_an_explicit_shell() {
+            let sandbox = create_empty_proto_sandbox();
+
+            exec(
+                &sandbox,
+                &[
+                    "--shell",
+                    "bash",
+                    "--",
+                    "printf",
+                    "%s\\n",
+                    "x$(echo INJECTED)",
+                    "$HOME",
+                ],
+            )
+            .success()
+            .stdout("x$(echo INJECTED)\n$HOME\n");
+        }
+
+        #[test]
+        fn supports_operators() {
+            let sandbox = create_empty_proto_sandbox();
+
+            exec(&sandbox, &["--", "echo", "hi", "|", "tr", "a-z", "A-Z"])
+                .success()
+                .stdout("HI\n");
+
+            exec(&sandbox, &["--", "echo", "a", "&&", "echo", "b"])
+                .success()
+                .stdout("a\nb\n");
+
+            exec(&sandbox, &["--", "echo", "hi", ">", "out.txt"]).success();
+
+            assert_eq!(
+                std::fs::read_to_string(sandbox.path().join("out.txt")).unwrap(),
+                "hi\n"
+            );
+        }
+
+        #[test]
+        fn runs_raw_commands_through_the_shell() {
+            let sandbox = create_empty_proto_sandbox();
+
+            exec(&sandbox, &["--raw", "--", "echo hi | tr a-z A-Z"])
+                .success()
+                .stdout("HI\n");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.args(["exec", "--raw", "--", "echo", "$PROTO_TEST_RAW"])
+                        .env("SHELL", "/bin/bash")
+                        .env("PROTO_TEST_RAW", "expanded");
+                })
+                .success()
+                .stdout("expanded\n");
+        }
+    }
+
     #[test]
     fn can_execute_without_tools() {
         let sandbox = create_empty_proto_sandbox();
