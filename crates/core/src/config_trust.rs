@@ -208,6 +208,19 @@ pub enum TrustSource {
     Record(PathBuf),
 }
 
+/// Return true if running in CI, when `CI` is set (and not to `false`). Unlike
+/// `ci_env::is_ci`, the variables of CI providers (like `VERCEL` or `BUILD_ID`)
+/// aren't used, as they're ordinary variables that a shell profile may set,
+/// or a trusted config may apply to the shell through activation, which would
+/// then trust every config. For the same reason, `CI` is ignored when a previous
+/// activation applied it (see `ACTIVATED_ENV_KEY` in the CLI).
+fn is_ci(get_var: impl Fn(&str) -> Option<String>) -> bool {
+    let activated = get_var("_PROTO_ACTIVATED_ENV").unwrap_or_default();
+
+    !activated.split(',').any(|key| key == "CI")
+        && get_var("CI").is_some_and(|value| !value.is_empty() && value != "false")
+}
+
 /// A record that a config file, or the configs within a directory,
 /// have been trusted by the user.
 #[derive(Deserialize, Serialize)]
@@ -255,7 +268,7 @@ impl TrustStore {
             dir,
             // In CI, the checked out repository is the code being
             // built, and there's no user around to trust it
-            trust_all: from_shell("CI") && ci_env::is_ci(),
+            trust_all: is_ci(|key| env::var(key).ok()),
             trusted_paths,
         }
     }
@@ -654,6 +667,48 @@ node = "20"
                 assert!(!safe_versions.contains_key(&context), "{pin}");
                 assert!(sensitive_versions.contains_key(&context), "{pin}");
             }
+        }
+    }
+
+    mod ci {
+        use super::*;
+
+        fn detect(vars: &[(&str, &str)]) -> bool {
+            is_ci(|key| {
+                vars.iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| value.to_string())
+            })
+        }
+
+        #[test]
+        fn detected_from_ci() {
+            assert!(detect(&[("CI", "true")]));
+            assert!(detect(&[("CI", "1")]));
+            assert!(detect(&[("CI", "true"), ("_PROTO_ACTIVATED_ENV", "KEY")]));
+        }
+
+        #[test]
+        fn not_detected_without_ci() {
+            assert!(!detect(&[]));
+            assert!(!detect(&[("CI", "")]));
+            assert!(!detect(&[("CI", "false")]));
+        }
+
+        #[test]
+        fn not_detected_from_provider_variables() {
+            for key in ["VERCEL", "BUILD_ID", "GITHUB_ACTIONS", "JENKINS_URL"] {
+                assert!(!detect(&[(key, "1")]), "{key}");
+            }
+        }
+
+        // A trusted config would otherwise trust every config
+        #[test]
+        fn not_detected_when_applied_by_activation() {
+            assert!(!detect(&[
+                ("CI", "true"),
+                ("_PROTO_ACTIVATED_ENV", "KEY,CI")
+            ]));
         }
     }
 

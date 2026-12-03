@@ -449,13 +449,13 @@ fn gather_trust_warnings(session: &ProtoSession) -> Result<Vec<Issue>, ProtoCliE
         });
     }
 
-    // CI is detected from environment variables, so a variable that leaked
-    // into an interactive shell (for example from a profile) trusts every config
+    // CI is detected from the `CI` variable, so if it leaked into an
+    // interactive shell (for example from a profile), every config is trusted
     if session.env.trust.trust_all && session.is_tty() {
         warnings.push(Issue {
             issue: "All configs are trusted, as a CI environment was detected".into(),
             resolution: Some(
-                "If this is not a CI environment, remove <property>CI</property> (or the CI provider's variables) from your shell"
+                "If this is not a CI environment, remove <property>CI</property> from your shell"
                     .into(),
             ),
             comment: Some(
