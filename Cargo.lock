@@ -4489,6 +4489,7 @@ dependencies = [
  "extism",
  "indexmap",
  "iocraft",
+ "libc",
  "miette 7.6.0",
  "minisign-verify",
  "oci-client",

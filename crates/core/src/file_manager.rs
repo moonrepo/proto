@@ -272,6 +272,17 @@ impl ProtoFileManager {
         end_dir: Option<&Path>,
         env_mode: Option<&String>,
     ) -> Result<Self, ProtoConfigError> {
+        Self::load_with_owner_check(start_dir, end_dir, env_mode, is_owned_by_current_user)
+    }
+
+    /// Like [`ProtoFileManager::load`], with the check of whether a file
+    /// is owned by the current user (or root).
+    fn load_with_owner_check(
+        start_dir: impl AsRef<Path>,
+        end_dir: Option<&Path>,
+        env_mode: Option<&String>,
+        is_owned: impl Fn(&Path) -> bool,
+    ) -> Result<Self, ProtoConfigError> {
         let mut current_dir = Some(start_dir.as_ref());
         let mut entries = vec![];
         let mut locks = BTreeMap::default();
@@ -282,6 +293,23 @@ impl ProtoFileManager {
                 PinLocation::User
             } else {
                 PinLocation::Local
+            };
+
+            // Anyone can create files in a directory like `/tmp`, and they
+            // would apply to every directory below it (or fail them, when
+            // invalid), so ignore the files that another user created there
+            let is_shared = is_shared_dir(dir);
+            let is_ignored = |path: &Path| {
+                let ignored = is_shared && !is_owned(path);
+
+                if ignored {
+                    debug!(
+                        file = ?path,
+                        "Ignoring file owned by another user, in a directory that anyone can write to",
+                    );
+                }
+
+                ignored
             };
 
             // Config and lockfile paths, ordered by precedence
@@ -302,14 +330,21 @@ impl ProtoFileManager {
             // Load in reverse so that the base config comes first,
             // as environment configs inherit settings from it
             for (config_path, lock_path) in paths.into_iter().rev() {
+                let config_ignored = is_ignored(&config_path);
+                let lock_ignored = is_ignored(&lock_path);
+
                 // Extract the sensitive settings before paths are resolved,
                 // so that trust is based on what's written in the file
-                let config = ProtoConfig::parse(&config_path, false)?;
+                let config = if config_ignored {
+                    PartialProtoConfig::default()
+                } else {
+                    ProtoConfig::parse(&config_path, false)?
+                };
                 let sensitive = get_sensitive_fields(&config)?;
 
                 let mut file = ProtoConfigFile {
                     config: ProtoConfig::resolve_paths(config, &config_path)?,
-                    exists: config_path.exists(),
+                    exists: !config_ignored && config_path.exists(),
                     path: config_path,
                     locked: false,
                     trust: TrustState::default(),
@@ -330,14 +365,19 @@ impl ProtoFileManager {
 
                 inherited_lockfile = lockfile;
 
-                if location == PinLocation::Local && file.exists && lockfile.unwrap_or(false) {
+                // An ignored lockfile is neither loaded nor removed
+                if !lock_ignored
+                    && location == PinLocation::Local
+                    && file.exists
+                    && lockfile.unwrap_or(false)
+                {
                     locks.insert(
                         file.path.clone(),
                         Arc::new(RwLock::new(ProtoLock::load(&lock_path)?)),
                     );
 
                     file.locked = true;
-                } else if lock_path.exists() {
+                } else if !lock_ignored && lock_path.exists() {
                     fs::remove_file(lock_path)?;
                 }
 
@@ -598,5 +638,160 @@ impl ProtoFileManager {
         debug!("Merged {} configs", count);
 
         Ok(config)
+    }
+}
+
+/// Return true if anyone can create files in the directory, like `/tmp`.
+#[cfg(unix)]
+fn is_shared_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::metadata(dir).is_ok_and(|meta| meta.permissions().mode() & 0o002 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_shared_dir(_dir: &Path) -> bool {
+    false
+}
+
+/// Return true if the file is owned by the current user or root, or doesn't
+/// exist. A symlink is checked itself, as its owner is who created it.
+#[cfg(unix)]
+fn is_owned_by_current_user(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    // SAFETY: Always succeeds, and has no side effects
+    let uid = unsafe { libc::geteuid() };
+
+    std::fs::symlink_metadata(path).map_or(true, |meta| meta.uid() == uid || meta.uid() == 0)
+}
+
+#[cfg(not(unix))]
+fn is_owned_by_current_user(_path: &Path) -> bool {
+    true
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use starbase_sandbox::{Sandbox, create_empty_sandbox};
+    use std::os::unix::fs::PermissionsExt;
+
+    // Files in `dir`, which is below the sandbox root, where the walk ends
+    fn create_sandbox(mode: u32, files: &[(&str, &str)]) -> Sandbox {
+        let sandbox = create_empty_sandbox();
+
+        for (name, content) in files {
+            sandbox.create_file(format!("dir/{name}"), content);
+        }
+
+        sandbox.create_file("dir/inner/file", "");
+
+        std::fs::set_permissions(
+            sandbox.path().join("dir"),
+            std::fs::Permissions::from_mode(mode),
+        )
+        .unwrap();
+
+        sandbox
+    }
+
+    fn load(sandbox: &Sandbox, is_owned: bool) -> Result<ProtoFileManager, ProtoConfigError> {
+        ProtoFileManager::load_with_owner_check(
+            sandbox.path().join("dir/inner"),
+            Some(sandbox.path()),
+            None,
+            |_| is_owned,
+        )
+    }
+
+    fn get_config<'a>(manager: &'a ProtoFileManager, sandbox: &Sandbox) -> &'a ProtoConfigFile {
+        manager
+            .entries
+            .iter()
+            .find(|entry| entry.path == sandbox.path().join("dir"))
+            .and_then(|entry| entry.configs.first())
+            .unwrap()
+    }
+
+    #[test]
+    fn ignores_configs_of_other_users_in_shared_dirs() {
+        let sandbox = create_sandbox(0o777, &[(".prototools", "invalid = [")]);
+
+        let manager = load(&sandbox, false).unwrap();
+
+        assert!(!get_config(&manager, &sandbox).exists);
+    }
+
+    #[test]
+    fn uses_configs_of_other_users_in_other_dirs() {
+        let sandbox = create_sandbox(0o755, &[(".prototools", "node = \"20\"")]);
+
+        let manager = load(&sandbox, false).unwrap();
+
+        assert!(get_config(&manager, &sandbox).exists);
+    }
+
+    #[test]
+    fn uses_own_configs_in_shared_dirs() {
+        let sandbox = create_sandbox(0o777, &[(".prototools", "invalid = [")]);
+
+        assert!(load(&sandbox, true).is_err());
+    }
+
+    #[test]
+    fn keeps_lockfiles_of_other_users_in_shared_dirs() {
+        let sandbox = create_sandbox(0o777, &[(".protolock", "")]);
+
+        load(&sandbox, false).unwrap();
+
+        assert!(sandbox.path().join("dir/.protolock").exists());
+
+        // While an own stale lockfile is removed
+        load(&sandbox, true).unwrap();
+
+        assert!(!sandbox.path().join("dir/.protolock").exists());
+    }
+
+    #[test]
+    fn ignores_lockfiles_of_other_users_for_own_configs() {
+        let sandbox = create_sandbox(
+            0o777,
+            &[
+                (".prototools", "[settings]\nlockfile = true"),
+                (".protolock", ""),
+            ],
+        );
+
+        let manager = ProtoFileManager::load_with_owner_check(
+            sandbox.path().join("dir/inner"),
+            Some(sandbox.path()),
+            None,
+            |path| !path.ends_with(".protolock"),
+        )
+        .unwrap();
+
+        assert!(!get_config(&manager, &sandbox).locked);
+        assert!(sandbox.path().join("dir/.protolock").exists());
+    }
+
+    #[test]
+    fn detects_shared_dirs() {
+        let sandbox = create_sandbox(0o777, &[]);
+
+        assert!(is_shared_dir(&sandbox.path().join("dir")));
+        assert!(!is_shared_dir(&sandbox.path().join("dir/inner")));
+    }
+
+    #[test]
+    fn owns_created_and_missing_files() {
+        let sandbox = create_sandbox(0o755, &[(".prototools", "")]);
+
+        assert!(is_owned_by_current_user(
+            &sandbox.path().join("dir/.prototools")
+        ));
+        assert!(is_owned_by_current_user(
+            &sandbox.path().join("dir/missing")
+        ));
     }
 }
