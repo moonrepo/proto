@@ -13,9 +13,8 @@ use proto_pdk_api::{
     RunHookResult,
 };
 use rustc_hash::FxHashMap;
-use starbase_args::parse as parse_args;
 use starbase_process::get_default_shell;
-use starbase_shell::{BoxedShell, ShellType, join_args};
+use starbase_shell::{BoxedShell, Quotable, ShellType};
 use starbase_utils::envx;
 use std::collections::VecDeque;
 use std::env;
@@ -27,6 +26,38 @@ use tracing::{instrument, trace};
 /// activation has injected into `PATH`.
 pub const ACTIVATE_START_MARKER: &str = "activate-start";
 pub const ACTIVATE_STOP_MARKER: &str = "activate-stop";
+
+/// Arguments that are passed to the shell as operators, instead of being quoted.
+/// They must be standalone arguments, and any other shell syntax requires `--raw`.
+const SHELL_OPERATORS: [&str; 10] = ["|", "||", "&&", ";", ">", ">>", "<", "2>", "2>>", "2>&1"];
+
+fn is_shell_operator(arg: &str) -> bool {
+    SHELL_OPERATORS.contains(&arg)
+}
+
+/// Quote an argument so that the shell passes it through literally. Plain words
+/// are left as-is, as some shells (like nushell and PowerShell) can't execute a
+/// quoted command name.
+fn quote_arg(shell: &BoxedShell, arg: &OsStr, out: &mut OsString) {
+    let bytes = arg.as_encoded_bytes();
+
+    if !bytes.is_empty()
+        && bytes
+            .iter()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-' | b'.' | b'/' | b':'))
+    {
+        out.push(arg);
+
+        return;
+    }
+
+    let quotable = match arg.to_str() {
+        Some(text) => Quotable::from(text),
+        None => Quotable::from(bytes),
+    };
+
+    out.push(shell.create_quoter(quotable).quote());
+}
 
 #[derive(Debug, Default)]
 pub struct ExecCommandOptions {
@@ -195,13 +226,27 @@ impl<'app> ExecWorkflow<'app> {
                 out.push(arg.as_ref());
             }
         } else {
-            out.push(join_args(shell, args, false));
+            for arg in args {
+                let arg = arg.as_ref();
+
+                if !out.is_empty() {
+                    out.push(OsStr::new(" "));
+                }
+
+                if arg.to_str().is_some_and(is_shell_operator) {
+                    out.push(arg);
+                } else {
+                    quote_arg(shell, arg, &mut out);
+                }
+            }
         }
 
         // These args are passed from plugins and should always be quoted
-        if !self.multiple && !self.args.is_empty() {
-            out.push(OsStr::new(" "));
-            out.push(join_args(shell, &self.args, true));
+        if !self.multiple {
+            for arg in &self.args {
+                out.push(OsStr::new(" "));
+                quote_arg(shell, OsStr::new(arg), &mut out);
+            }
         }
 
         out
@@ -220,13 +265,8 @@ impl<'app> ExecWorkflow<'app> {
             return self.create_command_with_shell(shell_type, args, options.raw_args);
         }
 
-        // We unfortunately need a shell to determine if the args must run in a shell!
-        if options.check_shell {
-            let shell_type = get_default_shell();
-
-            if self.requires_shell(&shell_type.build(), &args, options.raw_args) {
-                return self.create_command_with_shell(shell_type, args, options.raw_args);
-            }
+        if options.check_shell && self.requires_shell(&args, options.raw_args) {
+            return self.create_command_with_shell(get_default_shell(), args, options.raw_args);
         }
 
         self.create_command_without_shell(args.remove(0), args)
@@ -345,7 +385,7 @@ impl<'app> ExecWorkflow<'app> {
         convert_paths_for_shell(self.reset_paths(store_dir).iter(), shell_type)
     }
 
-    pub fn requires_shell(&self, shell: &BoxedShell, args: &[String], raw: bool) -> bool {
+    pub fn requires_shell(&self, args: &[String], raw: bool) -> bool {
         // If a Windows script, we must execute the command through PowerShell
         if let Some(exe) = args.first().map(|exe| exe.trim_end_matches(['"', '\'']))
             && (exe.ends_with(".ps1") || exe.ends_with(".cmd") || exe.ends_with(".bat"))
@@ -353,16 +393,11 @@ impl<'app> ExecWorkflow<'app> {
             return true;
         }
 
-        // We need to join the args and properly quote them for `parse_args` to
-        // parse the syntax correctly. Additionally, the arguments passed in are
-        // directly taken from `argv` and may be unquoted, so any arguments with
-        // spaces will be considered multiple arguments, which is not correct!
-        let script = self.create_command_line(shell, args, raw);
-
-        match parse_args(script.to_string_lossy()) {
-            Ok(command_line) => command_line.is_complex_command(),
-            Err(_) => true,
-        }
+        // A raw command is a script for the shell, while other commands only
+        // need one for an operator, as every other argument is quoted. Shell
+        // syntax within an argument is never interpreted, as the argument may
+        // come from an untrusted source, like a branch name.
+        raw || args.iter().any(|arg| is_shell_operator(arg))
     }
 }
 
@@ -1043,8 +1078,8 @@ mod tests {
                 Path::new(command.get_program()).file_name().unwrap(),
                 "bash"
             );
-            // Variables are left for the shell to expand
-            assert_eq!(command.get_args().last().unwrap(), "echo $'a b' $HOME");
+            // Variables are not expanded, use `--raw` for that
+            assert_eq!(command.get_args().last().unwrap(), "echo $'a b' $'$HOME'");
         }
 
         #[cfg(unix)]
@@ -1062,6 +1097,125 @@ mod tests {
                 "bash"
             );
             assert_eq!(command.get_args().last().unwrap(), "echo a && $HOME");
+        }
+
+        // Arguments that a shell would otherwise interpret
+        const SHELL_SYNTAX_ARGS: [&str; 16] = [
+            "x>created",
+            "a;echo${IFS}X",
+            "a|b",
+            "a&&b",
+            "$(echo INJECTED)",
+            "`echo INJECTED`",
+            "$HOME",
+            "*",
+            "~",
+            "!x",
+            "#x",
+            "%s\\n",
+            "a b",
+            "'single'",
+            "\"double\"",
+            "line\nbreak",
+        ];
+
+        #[test]
+        fn requires_shell_for_operators() {
+            let wf = make_workflow();
+
+            for operator in SHELL_OPERATORS {
+                let args = ["echo", "a", operator, "b"].map(String::from);
+
+                assert!(wf.requires_shell(&args, false), "{operator}");
+            }
+        }
+
+        #[test]
+        fn requires_shell_for_raw_commands() {
+            let wf = make_workflow();
+
+            assert!(wf.requires_shell(&["echo a".into()], true));
+        }
+
+        #[test]
+        fn requires_shell_for_windows_scripts() {
+            let wf = make_workflow();
+
+            assert!(wf.requires_shell(&["script.ps1".into()], false));
+        }
+
+        #[test]
+        fn doesnt_require_shell_for_syntax_within_args() {
+            let wf = make_workflow();
+
+            for arg in SHELL_SYNTAX_ARGS {
+                let args = ["printf".into(), "%s\\n".into(), arg.into()];
+
+                assert!(!wf.requires_shell(&args, false), "{arg}");
+            }
+        }
+
+        #[test]
+        fn keeps_operators_and_plain_words_unquoted() {
+            let wf = make_workflow();
+            let line = wf.create_command_line(
+                &ShellType::Bash.build(),
+                ["./bin/run", "--flag", "a.b:c", "|", "tr", "a-z", "A-Z"],
+                false,
+            );
+
+            assert_eq!(line, "./bin/run --flag a.b:c | tr a-z A-Z");
+        }
+
+        #[test]
+        fn quotes_plugin_args() {
+            let mut wf = make_workflow();
+            let mut item = make_item(vec![], vec![]);
+            item.add_args(vec!["plain".into(), "a;b".into()]);
+            wf.collect_item(item);
+
+            let line = wf.create_command_line(&ShellType::Bash.build(), ["echo"], false);
+
+            assert_eq!(line, "echo plain $'a;b'");
+        }
+
+        // Run the command line in a real shell, and check that every argument
+        // is passed through literally
+        #[cfg(unix)]
+        #[test]
+        fn passes_args_with_shell_syntax_literally() {
+            let wf = make_workflow();
+            let sandbox = starbase_sandbox::create_empty_sandbox();
+
+            // So that an unquoted `*` would expand
+            sandbox.create_file("file", "");
+
+            for shell_type in [ShellType::Bash, ShellType::Sh] {
+                let mut args = vec!["printf", "[%s]\\n"];
+                args.extend(SHELL_SYNTAX_ARGS);
+                args.push("");
+
+                let line = wf.create_command_line(&shell_type.build(), &args, false);
+                let output = std::process::Command::new(shell_type.to_string())
+                    .arg("-c")
+                    .arg(&line)
+                    .current_dir(sandbox.path())
+                    .output()
+                    .unwrap();
+
+                let expected = SHELL_SYNTAX_ARGS
+                    .iter()
+                    .chain([&""])
+                    .map(|arg| format!("[{arg}]\n"))
+                    .collect::<String>();
+
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout),
+                    expected,
+                    "{shell_type}: {line:?}"
+                );
+                assert!(!sandbox.path().join("created").exists());
+            }
         }
 
         #[cfg(windows)]
