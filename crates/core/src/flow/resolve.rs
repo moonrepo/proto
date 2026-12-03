@@ -299,7 +299,19 @@ impl<'tool> Resolver<'tool> {
                 .await;
         }
 
-        version.ok_or_else(|| ProtoResolveError::FailedVersionResolve {
+        if let Some(version) = version {
+            return Ok(version);
+        }
+
+        if let Some(cycle) = self.data.find_alias_cycle(&candidate) {
+            return Err(ProtoResolveError::AliasCycle {
+                tool: self.tool.get_name().to_owned(),
+                alias: candidate.to_string(),
+                cycle: cycle.join(" → "),
+            });
+        }
+
+        Err(ProtoResolveError::FailedVersionResolve {
             tool: self.tool.get_name().to_owned(),
             version: candidate.to_string(),
         })

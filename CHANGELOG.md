@@ -43,6 +43,7 @@
 - Fixed the MCP `install_tool` tool installing any tool. As a client may act on untrusted input, it now refuses `proto`, and refuses a backend package or a tool that isn't built in, unless a trusted config has configured it.
   - It no longer trusts the config it pins to, and honours `PROTO_IMMUTABLE_LOCKFILE`.
   - The MCP tools now declare whether they're read-only or destructive.
+- Fixed version aliases that refer back to themselves (like `a = "b"` and `b = "a"`) overflowing the stack, which crashed shims and every prompt with activation in a repository whose config defined them. They now fail with an error that names the aliases.
 
 ## 0.64.2
 

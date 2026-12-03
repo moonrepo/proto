@@ -1,6 +1,7 @@
 use crate::config::ProtoToolConfig;
 use crate::tool_manifest::ToolManifest;
 use proto_pdk_api::LoadVersionsOutput;
+use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
 use tracing::{debug, trace};
 use version_spec::*;
@@ -96,6 +97,39 @@ impl<'tool> VersionResolver<'tool> {
     ) -> Option<VersionSpec> {
         resolve_version(candidate, &self.versions, &self.aliases, None, self.config)
     }
+
+    /// If the provided candidate is an alias that refers back to itself, directly
+    /// or through other aliases, return the chain of aliases that were followed,
+    /// ending with the alias that was repeated (like `a`, `b`, `a`).
+    pub fn find_alias_cycle(&self, candidate: &UnresolvedVersionSpec) -> Option<Vec<String>> {
+        let mut chain: Vec<String> = vec![];
+        let mut visited = FxHashSet::default();
+        let mut current = candidate;
+
+        while let UnresolvedVersionSpec::Alias(alias) = current {
+            chain.push(alias.to_string());
+
+            if !visited.insert(alias.as_str()) {
+                return Some(chain);
+            }
+
+            current = get_alias_value(alias.as_str(), &self.aliases, self.config)?;
+        }
+
+        None
+    }
+}
+
+/// Return the value of an alias, preferring the config's aliases over the plugin's.
+fn get_alias_value<'a>(
+    alias: &str,
+    aliases: &'a BTreeMap<String, UnresolvedVersionSpec>,
+    config: Option<&'a ProtoToolConfig>,
+) -> Option<&'a UnresolvedVersionSpec> {
+    config
+        .and_then(|config| config.aliases.get(alias))
+        .map(|spec| &spec.req)
+        .or_else(|| aliases.get(alias))
 }
 
 pub fn match_highest_version<T: MatchesVersion>(
@@ -122,6 +156,25 @@ pub fn resolve_version(
     aliases: &BTreeMap<String, UnresolvedVersionSpec>,
     manifest: Option<&ToolManifest>,
     config: Option<&ProtoToolConfig>,
+) -> Option<VersionSpec> {
+    resolve_version_with_visited(
+        candidate,
+        versions,
+        aliases,
+        manifest,
+        config,
+        &mut FxHashSet::default(),
+    )
+}
+
+/// Like [`resolve_version`], but with the aliases that have been followed so far.
+fn resolve_version_with_visited<'a>(
+    candidate: &'a UnresolvedVersionSpec,
+    versions: &[VersionSpec],
+    aliases: &'a BTreeMap<String, UnresolvedVersionSpec>,
+    manifest: Option<&ToolManifest>,
+    config: Option<&'a ProtoToolConfig>,
+    visited: &mut FxHashSet<&'a str>,
 ) -> Option<VersionSpec> {
     let remote_versions = versions.iter().collect::<Vec<_>>();
     let installed_versions = if let Some(manifest) = manifest {
@@ -151,24 +204,24 @@ pub fn resolve_version(
         UnresolvedVersionSpec::Alias(alias) => {
             trace!(alias = alias.as_str(), "Found an alias, resolving further");
 
-            let mut alias_value = None;
+            // An alias that refers back to itself, directly or through
+            // other aliases, never resolves to a version
+            if !visited.insert(alias.as_str()) {
+                trace!(alias = alias.as_str(), "Alias refers back to itself");
 
-            if let Some(config) = config {
-                alias_value = config.aliases.get(alias.as_str()).map(|spec| &spec.req);
+                return None;
             }
 
-            if alias_value.is_none() {
-                alias_value = aliases.get(alias.as_str());
-            }
-
-            if let Some(value) = alias_value {
+            if let Some(value) = get_alias_value(alias.as_str(), aliases, config) {
                 trace!(
                     alias = alias.as_str(),
                     candidate = value.to_string(),
                     "Alias exists with a potential candidate"
                 );
 
-                return resolve_version(value, versions, aliases, manifest, config);
+                return resolve_version_with_visited(
+                    value, versions, aliases, manifest, config, visited,
+                );
             } else {
                 trace!(
                     alias = alias.as_str(),
