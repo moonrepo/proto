@@ -193,6 +193,8 @@ lockfile = true
                 r#"
 node = "20.0.0"
 "asdf:foo" = "1"
+"cargo:ripgrep" = "14.0.0"
+"npm:typescript" = "5.0.0"
 sometool = "latest"
 "#,
             );
@@ -208,8 +210,10 @@ sometool = "latest"
 
             assert_eq!(config.get("node").unwrap(), "20.0.0");
             assert!(config.get("asdf:foo").is_none());
+            assert!(config.get("cargo:ripgrep").is_none());
+            assert!(config.get("npm:typescript").is_none());
             assert!(config.get("sometool").is_none());
-            assert!(stderr.contains("asdf:foo, sometool"));
+            assert!(stderr.contains("asdf:foo, cargo:ripgrep, npm:typescript, sometool"));
         }
 
         #[test]
@@ -346,6 +350,33 @@ customtool = "file://./custom.wasm"
                 .stdout(predicate::str::contains("shell.aliases"));
 
             assert_trusted(&activate(&sandbox));
+        }
+
+        #[test]
+        fn keeps_pins_that_load_third_party_plugins() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                r#"
+"cargo:ripgrep" = "14.0.0"
+"npm:typescript" = "5.0.0"
+"#,
+            );
+
+            trust(&sandbox, &[]).success();
+
+            let assert = run(&sandbox, Path::new(""), &["debug", "config", "--json"], &[]);
+            let stdout = assert.stdout();
+            let stderr = assert.stderr();
+
+            assert.success();
+
+            let output: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            let config = output.get("config").unwrap();
+
+            assert_eq!(config.get("cargo:ripgrep").unwrap(), "14.0.0");
+            assert_eq!(config.get("npm:typescript").unwrap(), "5.0.0");
+            assert!(!stderr.contains(WARNING));
         }
 
         #[test]
