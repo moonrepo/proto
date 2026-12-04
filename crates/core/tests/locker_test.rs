@@ -5,6 +5,7 @@ use proto_core::{
 };
 use proto_pdk_api::Checksum;
 use starbase_sandbox::create_empty_sandbox;
+use std::collections::BTreeSet;
 use std::path::Path;
 use system_env::{SystemArch, SystemOS, SystemPlatform};
 use version_spec::{UnresolvedVersionSpec, VersionSpec};
@@ -514,6 +515,67 @@ mod locker {
                 .unwrap();
 
             assert_eq!(other.version, Some(VersionSpec::parse("18.0.0").unwrap()));
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn keeps_records_without_checksums_for_other_platforms() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let linux = SystemPlatform::new(SystemOS::Linux, SystemArch::X64);
+            let macos = SystemPlatform::new(SystemOS::MacOS, SystemArch::Arm64);
+
+            let mut lock = ProtoLock::default();
+
+            for platform in [linux, macos] {
+                let mut record = make_record("20.0.0", "^20", Some(platform));
+                record.checksum = Some(Checksum::sha256(format!("{platform}_hash")));
+
+                lock.tools.entry(Id::raw("node")).or_default().push(record);
+            }
+
+            lock.path = sandbox.path().join(".protolock");
+            lock.save().unwrap();
+
+            // Repin on macOS
+            let tool = create_tool_for_platform(sandbox.path(), macos).await;
+
+            Locker::new(&tool)
+                .update_spec_in_lockfile(
+                    &UnresolvedVersionSpec::parse("^20").unwrap(),
+                    &UnresolvedVersionSpec::parse("21.1.0").unwrap(),
+                    &VersionSpec::parse("21.1.0").unwrap(),
+                )
+                .unwrap();
+
+            // The platforms are still locked, so that `proto lock` records
+            // their checksums for the new version
+            assert_eq!(
+                Locker::new(&tool).get_locked_platforms().unwrap(),
+                BTreeSet::from([linux, macos])
+            );
+
+            // While an immutable install on Linux resolves the new version,
+            // but can't verify its download
+            let tool = create_tool_for_platform(sandbox.path(), linux).await;
+            let locker = Locker::new(&tool);
+
+            let mut spec = ToolSpec::parse("21.1.0").unwrap();
+            spec.immutable = true;
+            spec.version_locked = locker.resolve_locked_record(&spec).unwrap();
+
+            assert_eq!(
+                spec.version_locked.as_ref().unwrap().version,
+                Some(VersionSpec::parse("21.1.0").unwrap())
+            );
+
+            let mut install_record = make_record("21.1.0", "21.1.0", Some(linux));
+            install_record.checksum = Some(Checksum::sha256("linux_hash_21".into()));
+
+            assert!(matches!(
+                locker.verify_locked_record(&spec, &install_record),
+                Err(ProtoLockError::ImmutableMissingChecksum { .. })
+            ));
         }
 
         #[tokio::test(flavor = "multi_thread")]
@@ -1415,6 +1477,68 @@ mod locker {
 
             let result = locker.verify_locked_record(&spec, &install_record);
             assert!(result.is_err());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn passes_when_only_install_has_checksum() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "");
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+            let locker = Locker::new(&tool);
+
+            let mut spec = ToolSpec::parse("20.0.0").unwrap();
+            spec.version_locked = Some(LockRecord::default());
+
+            let install_record = LockRecord {
+                checksum: Some(Checksum::sha256("actual_hash".into())),
+                ..Default::default()
+            };
+
+            // The checksum is added to the record after installing
+            locker.verify_locked_record(&spec, &install_record).unwrap();
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn fails_when_immutable_and_only_install_has_checksum() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "");
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+            let locker = Locker::new(&tool);
+
+            let mut spec = ToolSpec::parse("20.0.0").unwrap();
+            spec.immutable = true;
+            spec.version_locked = Some(LockRecord::default());
+
+            let install_record = LockRecord {
+                checksum: Some(Checksum::sha256("actual_hash".into())),
+                ..Default::default()
+            };
+
+            assert!(matches!(
+                locker.verify_locked_record(&spec, &install_record),
+                Err(ProtoLockError::ImmutableMissingChecksum { .. })
+            ));
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn passes_when_immutable_and_neither_has_checksum() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "");
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+            let locker = Locker::new(&tool);
+
+            let mut spec = ToolSpec::parse("20.0.0").unwrap();
+            spec.immutable = true;
+            spec.version_locked = Some(LockRecord::default());
+
+            // Like a native install that doesn't produce a checksum,
+            // there's nothing to verify against
+            locker
+                .verify_locked_record(&spec, &LockRecord::default())
+                .unwrap();
         }
 
         #[tokio::test(flavor = "multi_thread")]
