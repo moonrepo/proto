@@ -2,6 +2,7 @@ use super::build::*;
 pub use super::build_error::ProtoBuildError;
 pub use super::install_error::ProtoInstallError;
 use crate::checksum::*;
+use crate::flow::locate::{Locator, ProtoLocateError};
 use crate::flow::lock::{LockOutcome, LockSkipReason, Locker, ProtoLockError};
 use crate::helpers::{is_archive_file, is_offline};
 use crate::lockfile::*;
@@ -13,10 +14,12 @@ use crate::utils::{archive, process};
 use proto_pdk_api::*;
 use starbase_archive::get_compression_extensions;
 use starbase_styles::color;
+use starbase_utils::fs::FsError;
 use starbase_utils::net::DownloadOptions;
 use starbase_utils::{fs, hash, net, path};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use system_env::{System, SystemPlatform};
 use tracing::{debug, instrument, warn};
 use warpgate::extract_file_name_from_url;
@@ -660,12 +663,20 @@ impl<'tool> Installer<'tool> {
             "Installing tool by downloading a pre-built archive"
         );
 
+        // Unpack into a staging directory within the (locked) temp directory,
+        // and move it into place once complete, so that the install directory
+        // never contains a partial tree (from a killed unpack), or stale files
+        // from a previous install (when forced)
+        let download_dir = self.temp_dir.join("in");
+        let staging_dir = self.temp_dir.join("out");
+        let previous_dir = self.temp_dir.join("old");
+
         let PreparedPrebuilt {
             download_file,
             download_name,
             output,
             record,
-        } = self.prepare_prebuilt(&self.temp_dir, &options).await?;
+        } = self.prepare_prebuilt(&download_dir, &options).await?;
 
         // Verify against the lockfile before anything is unpacked or executed,
         // as a download that matches its own (upstream) checksum may still
@@ -674,11 +685,16 @@ impl<'tool> Installer<'tool> {
 
         let proto = &self.tool.proto;
 
+        fs::remove_dir_all(&staging_dir)?;
+        fs::remove_dir_all(&previous_dir)?;
+        fs::create_dir_all(&staging_dir)?;
+
         // Attempt to unpack the archive
         debug!(
             tool = self.tool.context.as_str(),
             download_file = ?download_file,
             install_dir = ?self.product_dir,
+            staging_dir = ?staging_dir,
             "Attempting to unpack archive",
         );
 
@@ -703,7 +719,7 @@ impl<'tool> Installer<'tool> {
                         PluginFunction::UnpackArchive,
                         UnpackArchiveInput {
                             input_file: self.tool.to_virtual_path(&download_file),
-                            output_dir: self.tool.to_virtual_path(&self.product_dir),
+                            output_dir: self.tool.to_virtual_path(&staging_dir),
                             context: self.tool.create_plugin_context(self.spec),
                         },
                     )
@@ -722,7 +738,7 @@ impl<'tool> Installer<'tool> {
                 &self.tool.context,
                 "unpack_archive",
                 archive::unpack(
-                    &self.product_dir,
+                    &staging_dir,
                     &self.temp_dir,
                     &download_file,
                     output.archive_prefix.as_deref(),
@@ -738,7 +754,7 @@ impl<'tool> Installer<'tool> {
         }
         // Not an archive, assume a file and copy
         else {
-            let install_path = self.product_dir.join(path::exe_name(path::encode_component(
+            let install_path = staging_dir.join(path::exe_name(path::encode_component(
                 self.tool.get_file_name(),
             )));
 
@@ -750,8 +766,87 @@ impl<'tool> Installer<'tool> {
             )?;
         }
 
+        // Keep the existing install (when forced) until the new one is set up,
+        // so that it can be restored if the post-install script or verification fails
+        let has_previous = self
+            .replace_product_dir(&staging_dir, &previous_dir)
+            .await?;
+
+        if let Err(error) = self.finish_prebuilt(&output).await {
+            if has_previous && let Some(previous_dir) = Some(previous_dir) {
+                self.restore_product_dir(&previous_dir).await;
+            }
+
+            return Err(error);
+        }
+
+        fs::remove_dir_all(&staging_dir)?;
+        fs::remove_dir_all(&previous_dir)?;
+
+        Ok(record)
+    }
+
+    /// Move the staged install into the install directory, and move the existing
+    /// install directory (if any) aside first. Returns true if one was moved.
+    async fn replace_product_dir(
+        &self,
+        staging_dir: &Path,
+        previous_dir: &Path,
+    ) -> Result<bool, ProtoInstallError> {
+        let has_previous = self.product_dir.exists();
+
+        if has_previous {
+            debug!(
+                tool = self.tool.context.as_str(),
+                install_dir = ?self.product_dir,
+                "Moving the existing install aside",
+            );
+
+            move_dir(&self.product_dir, previous_dir).await?;
+        } else if let Some(parent) = self.product_dir.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        if let Err(error) = move_dir(staging_dir, &self.product_dir).await {
+            if has_previous && let Some(previous_dir) = Some(previous_dir) {
+                self.restore_product_dir(previous_dir).await;
+            }
+
+            return Err(error.into());
+        }
+
+        Ok(has_previous)
+    }
+
+    /// Remove the new install directory, and move the previous install back.
+    async fn restore_product_dir(&self, previous_dir: &Path) {
+        let _ = fs::remove_dir_all(&self.product_dir);
+
+        debug!(
+            tool = self.tool.context.as_str(),
+            install_dir = ?self.product_dir,
+            "Restoring the previous install",
+        );
+
+        if let Err(error) = move_dir(previous_dir, &self.product_dir).await {
+            warn!(
+                tool = self.tool.context.as_str(),
+                install_dir = ?self.product_dir,
+                "Failed to restore the previous install: {error}",
+            );
+        }
+    }
+
+    /// Run the post-install script, and verify that the primary executable
+    /// exists, once the pre-built has been moved into the install directory.
+    async fn finish_prebuilt(
+        &self,
+        output: &DownloadPrebuiltOutput,
+    ) -> Result<(), ProtoInstallError> {
+        let proto = &self.tool.proto;
+
         // Execute post install script
-        if let Some(rel_script) = output.post_script {
+        if let Some(rel_script) = &output.post_script {
             let abs_script = self.product_dir.join(rel_script);
 
             if !abs_script.exists() {
@@ -760,13 +855,13 @@ impl<'tool> Installer<'tool> {
                     script = ?abs_script,
                     "Post-install script does not exist",
                 );
-            } else if !fs::is_executable(&abs_script) {
-                warn!(
-                    tool = self.tool.context.as_str(),
-                    script = ?abs_script,
-                    "Post-install script is not executable",
-                );
             } else {
+                // The shell still requires the script to be executable on Unix,
+                // which archives (and plugins) don't always preserve
+                if cfg!(unix) && !fs::is_executable(&abs_script) {
+                    fs::update_perms(&abs_script, None)?;
+                }
+
                 debug!(
                     tool = self.tool.context.as_str(),
                     script = ?abs_script,
@@ -787,7 +882,34 @@ impl<'tool> Installer<'tool> {
             }
         }
 
-        Ok(record)
+        // Verify the primary executable exists before the install is recorded,
+        // as it may be missing when the archive's prefix didn't match
+        if self
+            .tool
+            .plugin
+            .has_func(PluginFunction::LocateExecutables)
+            .await
+        {
+            match Locator::new(self.tool, self.spec)
+                .try_locate_exe_file()
+                .await
+            {
+                Ok(_) => {}
+                Err(ProtoLocateError::MissingToolExecutable { tool, path }) => {
+                    return Err(match &output.archive_prefix {
+                        Some(prefix) => ProtoInstallError::MissingExecutableWithPrefix {
+                            tool,
+                            path,
+                            prefix: prefix.to_owned(),
+                        },
+                        None => ProtoLocateError::MissingToolExecutable { tool, path }.into(),
+                    });
+                }
+                Err(error) => return Err(error.into()),
+            };
+        }
+
+        Ok(())
     }
 
     /// Uninstall the tool by deleting the current install directory.
@@ -948,4 +1070,79 @@ pub fn is_insecure_url(url: &str) -> bool {
         Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
         None => true,
     }
+}
+
+/// Move a directory, retrying for a few seconds on Windows, where an antivirus
+/// scanning newly unpacked files briefly denies access to them. When the
+/// directories are on different devices, copy it instead.
+async fn move_dir(from: &Path, to: &Path) -> Result<(), FsError> {
+    use std::fs;
+    use std::io;
+
+    let mut attempt = 0;
+
+    loop {
+        let error = match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+
+        if error.kind() == io::ErrorKind::CrossesDevices {
+            return copy_dir_with_links(from, to)
+                .and_then(|_| fs::remove_dir_all(from))
+                .map_err(|error| FsError::Rename {
+                    from: from.to_path_buf(),
+                    to: to.to_path_buf(),
+                    error: Box::new(error),
+                });
+        }
+
+        if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied && attempt < 10 {
+            attempt += 1;
+
+            tokio::time::sleep(Duration::from_millis((50 << attempt).min(1000))).await;
+
+            continue;
+        }
+
+        return Err(FsError::Rename {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            error: Box::new(error),
+        });
+    }
+}
+
+/// Copy a directory recursively, recreating symlinks instead of following them.
+fn copy_dir_with_links(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::fs;
+
+    fs::create_dir_all(to)?;
+
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let from_path = entry.path();
+        let to_path = to.join(entry.file_name());
+        let file_type = entry.file_type()?;
+
+        if file_type.is_symlink() {
+            let target = fs::read_link(&from_path)?;
+
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, &to_path)?;
+
+            #[cfg(windows)]
+            if from_path.is_dir() {
+                std::os::windows::fs::symlink_dir(&target, &to_path)?;
+            } else {
+                std::os::windows::fs::symlink_file(&target, &to_path)?;
+            }
+        } else if file_type.is_dir() {
+            copy_dir_with_links(&from_path, &to_path)?;
+        } else {
+            fs::copy(&from_path, &to_path)?;
+        }
+    }
+
+    Ok(())
 }

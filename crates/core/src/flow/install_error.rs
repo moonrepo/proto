@@ -1,4 +1,5 @@
 use super::build_error::ProtoBuildError;
+use super::locate_error::ProtoLocateError;
 use super::lock_error::ProtoLockError;
 use crate::checksum::ProtoChecksumError;
 use crate::config_error::ProtoConfigError;
@@ -49,6 +50,10 @@ pub enum ProtoInstallError {
 
     #[diagnostic(transparent)]
     #[error(transparent)]
+    Locate(#[from] Box<ProtoLocateError>),
+
+    #[diagnostic(transparent)]
+    #[error(transparent)]
     Lock(#[from] Box<ProtoLockError>),
 
     #[diagnostic(transparent)]
@@ -72,6 +77,20 @@ pub enum ProtoInstallError {
         .dir.style(Style::Path)
     )]
     FailedInstallNoFiles { tool: String, dir: PathBuf },
+
+    #[diagnostic(
+        code(proto::install::missing_executable),
+        help = "The archive may not contain the {prefix} directory, which the plugin expects to be removed from the unpacked paths."
+    )]
+    #[error(
+        "Failed to install {tool}, as its executable {} does not exist after unpacking.",
+        .path.style(Style::Path),
+    )]
+    MissingExecutableWithPrefix {
+        tool: String,
+        path: PathBuf,
+        prefix: String,
+    },
 
     #[diagnostic(code(proto::install::failed_join))]
     #[error("Failed to verify a tool download in the background.")]
@@ -159,6 +178,12 @@ impl From<FsError> for ProtoInstallError {
 impl From<HashError> for ProtoInstallError {
     fn from(e: HashError) -> ProtoInstallError {
         ProtoInstallError::Hash(Box::new(e))
+    }
+}
+
+impl From<ProtoLocateError> for ProtoInstallError {
+    fn from(e: ProtoLocateError) -> ProtoInstallError {
+        ProtoInstallError::Locate(Box::new(e))
     }
 }
 

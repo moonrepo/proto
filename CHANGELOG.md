@@ -55,6 +55,10 @@
   - A version that only differed by a trailing `-` or `.` (like `20.11.0--`) used the directory of another version (like `20.11.0`). As shims and `proto run` use a pinned version without checking that it exists, a config that pinned `20.11.0--` with `auto-install` enabled installed into `20.11.0`, or removed it when the download failed. Every version now has a directory of its own, and typical versions keep their directory names.
   - A failed install now only removes the directory when it created it, so a failed `--force` reinstall keeps the existing install.
 - Fixed `--immutable-lockfile` installing a download that couldn't be verified, when its record in `.protolock` has no checksum. Repinning a version (with `proto pin` or `proto outdated --update`) removes the checksums of every platform's record, so a lockfile repinned on one machine installed unverified downloads in CI on others. These installs now fail, and `proto lock` records the missing checksums of every locked platform.
+- Fixed an install unpacking a pre-built over the files of an existing install.
+  - A forced reinstall (`--force`), or an install after one was killed while unpacking, kept files that the new version no longer has. Pre-builts are now unpacked into a temporary directory, and moved into place once complete. A failed forced reinstall restores the previous install.
+  - An install now fails when the tool's primary executable doesn't exist, like when the archive's directory doesn't match the plugin's `archive_prefix`, instead of succeeding with an install that can't run.
+  - A post-install script that isn't executable is now made executable and run, instead of being skipped. On Windows, every script that wasn't an `.exe` (like `.ps1` or `.cmd`) was skipped.
 
 ## 0.64.2
 
