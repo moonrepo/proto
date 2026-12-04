@@ -535,11 +535,12 @@ work = "~2.5"
             })
             .unwrap();
 
-            let mut manifest = ToolManifest::load(&manifest_file).unwrap();
-            manifest
-                .installed_versions
-                .insert(VersionSpec::parse("1.0.0").unwrap());
-            manifest.save().unwrap();
+            ToolManifest::update_at(&manifest_file, |manifest| {
+                manifest
+                    .installed_versions
+                    .insert(VersionSpec::parse("1.0.0").unwrap());
+            })
+            .unwrap();
 
             sandbox
                 .run_bin(|cmd| {
@@ -582,11 +583,12 @@ work = "~2.5"
             })
             .unwrap();
 
-            let mut manifest = ToolManifest::load(&manifest_file).unwrap();
-            manifest
-                .installed_versions
-                .insert(VersionSpec::parse("1.0.0").unwrap());
-            manifest.save().unwrap();
+            ToolManifest::update_at(&manifest_file, |manifest| {
+                manifest
+                    .installed_versions
+                    .insert(VersionSpec::parse("1.0.0").unwrap());
+            })
+            .unwrap();
 
             sandbox
                 .run_bin(|cmd| {
@@ -630,11 +632,12 @@ work = "~2.5"
             })
             .unwrap();
 
-            let mut manifest = ToolManifest::load(&manifest_file).unwrap();
-            manifest
-                .installed_versions
-                .insert(VersionSpec::parse("1.0.0").unwrap());
-            manifest.save().unwrap();
+            ToolManifest::update_at(&manifest_file, |manifest| {
+                manifest
+                    .installed_versions
+                    .insert(VersionSpec::parse("1.0.0").unwrap());
+            })
+            .unwrap();
 
             sandbox
                 .run_bin(|cmd| {

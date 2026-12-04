@@ -124,7 +124,7 @@ impl<'tool> Manager<'tool> {
         }
 
         // While we were waiting on the lock, another process may have
-        // installed this version, so merge the latest manifest from
+        // installed this version, so reload the latest manifest from
         // disk and check again
         if self.was_installed_concurrently(spec, &options).await? {
             return Ok(InstallOutcome::InstalledConcurrently);
@@ -183,16 +183,17 @@ impl<'tool> Manager<'tool> {
             // Add version to manifest and persist it *before* releasing the
             // lock, so that other processes waiting on the lock immediately
             // see the completed install once they acquire it
-            self.tool.inventory.manifest.add_version(
-                record.version.as_ref().unwrap(),
-                ToolManifestVersion {
-                    lock: Some(record.for_manifest()),
-                    suffix: self.tool.inventory.config.version_suffix.clone(),
-                    ..Default::default()
-                },
-            );
+            let version = record.version.as_ref().unwrap();
+            let entry = ToolManifestVersion {
+                lock: Some(record.for_manifest()),
+                suffix: self.tool.inventory.config.version_suffix.clone(),
+                ..Default::default()
+            };
 
-            self.tool.inventory.manifest.save()?;
+            self.tool
+                .inventory
+                .manifest
+                .update(|manifest| manifest.add_version(version, entry))?;
         }
 
         // Link all the things
@@ -246,7 +247,10 @@ impl<'tool> Manager<'tool> {
 
             // We must do this last because the location resolves above
             // require `installed_versions` to have values!
-            self.tool.inventory.manifest.remove_version(&version);
+            self.tool
+                .inventory
+                .manifest
+                .update(|manifest| manifest.remove_version(&version))?;
 
             Ok(true)
         }
@@ -294,7 +298,8 @@ impl<'tool> Manager<'tool> {
         Ok(())
     }
 
-    /// Sync the local tool manifest with changes from the plugin.
+    /// Sync the local tool manifest with changes from the plugin. Changes made
+    /// by proto itself (installs and uninstalls) are persisted as they happen.
     #[instrument(skip(self))]
     pub async fn sync_manifest(self) -> Result<(), ProtoManageError> {
         if !self
@@ -303,8 +308,6 @@ impl<'tool> Manager<'tool> {
             .has_func(PluginFunction::SyncManifest)
             .await
         {
-            self.tool.inventory.manifest.save()?;
-
             return Ok(());
         }
 
@@ -327,28 +330,23 @@ impl<'tool> Manager<'tool> {
         if !output.skip_sync
             && let Some(versions) = output.versions
         {
-            let mut entries = BTreeMap::default();
-            let mut installed = BTreeSet::default();
+            // The plugin's versions replace the manifest's, while keeping the
+            // metadata of versions that are still installed
+            self.tool.inventory.manifest.update(|manifest| {
+                let mut entries = BTreeMap::default();
+                let mut installed = BTreeSet::default();
 
-            for key in versions {
-                let value = self
-                    .tool
-                    .inventory
-                    .manifest
-                    .versions
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_default();
+                for key in versions {
+                    let value = manifest.versions.get(&key).cloned().unwrap_or_default();
 
-                installed.insert(key.clone());
-                entries.insert(key, value);
-            }
+                    installed.insert(key.clone());
+                    entries.insert(key, value);
+                }
 
-            self.tool.inventory.manifest.versions = entries;
-            self.tool.inventory.manifest.installed_versions = installed;
+                manifest.versions = entries;
+                manifest.installed_versions = installed;
+            })?;
         }
-
-        self.tool.inventory.manifest.save()?;
 
         Ok(())
     }

@@ -1,12 +1,8 @@
 use ai_env::AiNetworkPolicy;
 use regex::Regex;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use starbase_archive::is_supported_archive_extension;
 use starbase_utils::{
     envx::{self, bool_var},
-    fs,
-    json::{self, JsonError},
     net,
 };
 use std::env;
@@ -164,44 +160,6 @@ pub fn now() -> u128 {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0)
-}
-
-pub fn read_json_file_with_lock<T: DeserializeOwned>(
-    path: impl AsRef<Path>,
-) -> Result<T, JsonError> {
-    let path = path.as_ref();
-    let mut content = fs::read_file_with_lock(path)?;
-
-    // When multiple processes are ran in parallel, we may run into an issue where
-    // the file has been truncated, so JSON parsing fails. It's a rare race condition,
-    // and these file locks don't seem to catch it. If this happens, fallback to empty JSON.
-    // https://github.com/moonrepo/proto/issues/85
-    if content.is_empty() {
-        content = "{}".into();
-    }
-
-    let data: T = json::serde_json::from_str(&content).map_err(|error| JsonError::ReadFile {
-        path: path.to_path_buf(),
-        error: Box::new(error),
-    })?;
-
-    Ok(data)
-}
-
-pub fn write_json_file_with_lock<T: Serialize>(
-    path: impl AsRef<Path>,
-    data: &T,
-) -> Result<(), JsonError> {
-    let path = path.as_ref();
-
-    let data = json::serde_json::to_string_pretty(data).map_err(|error| JsonError::WriteFile {
-        path: path.to_path_buf(),
-        error: Box::new(error),
-    })?;
-
-    fs::write_file_with_lock(path, data)?;
-
-    Ok(())
 }
 
 /// Cloning an entire map, like `IndexMap`, is very costly as it clones the entire structure.
