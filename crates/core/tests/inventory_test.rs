@@ -1,5 +1,5 @@
-use proto_core::layout::Inventory;
-use proto_pdk_api::LoadVersionsOutput;
+use proto_core::layout::{Inventory, decode_product_dir_name, encode_product_dir_name};
+use proto_pdk_api::{LoadVersionsOutput, ToolInventoryOptions};
 use starbase_sandbox::create_empty_sandbox;
 use std::path::Path;
 use version_spec::VersionSpec;
@@ -275,6 +275,129 @@ mod inventory {
                     .unwrap()
                     .is_none()
             );
+        }
+    }
+
+    mod product_dir {
+        use super::*;
+        use std::collections::HashSet;
+
+        // Characters that `encode_component` dropped, replaced, or trimmed
+        const UNUSUAL: [&str; 12] = [
+            "1.0.0-", "1.0.0--", "1.0.0.", "1.0.0-a.", "-1.0.0", ".", "..", "lts/iron", "a\\b",
+            "100%", "a b", "\u{e9}",
+        ];
+
+        fn get_dir_name(inventory: &Inventory, version: &str) -> String {
+            fs_name(&inventory.get_product_dir(&VersionSpec::parse(version).unwrap()))
+        }
+
+        fn fs_name(path: &Path) -> String {
+            path.file_name().unwrap().to_string_lossy().to_string()
+        }
+
+        #[test]
+        fn keeps_the_name_of_typical_versions() {
+            let inventory = create_inventory(Path::new("/store"));
+
+            for version in [
+                "1.2.3",
+                "1.2.3.4",
+                "20.11.0-rc.1",
+                "2.0.0-RC1",
+                "1.0.6--canary.9",
+                "1.0.0+build.5",
+                "2024-01-15",
+                "nightly-2024-01-01",
+                "canary",
+                "latest",
+            ] {
+                assert_eq!(get_dir_name(&inventory, version), version);
+            }
+        }
+
+        #[test]
+        fn keeps_the_name_with_a_suffix() {
+            let mut inventory = create_inventory(Path::new("/store"));
+            inventory.config = ToolInventoryOptions {
+                version_suffix: Some("-aarch64-apple-darwin".into()),
+                ..Default::default()
+            };
+
+            assert_eq!(
+                get_dir_name(&inventory, "1.80.0"),
+                "1.80.0-aarch64-apple-darwin"
+            );
+        }
+
+        #[test]
+        fn doesnt_share_the_directory_of_another_version() {
+            let inventory = create_inventory(Path::new("/store"));
+
+            assert_eq!(get_dir_name(&inventory, "1.0.0"), "1.0.0");
+            assert_eq!(get_dir_name(&inventory, "1.0.0--"), "1.0.0--");
+            assert_eq!(get_dir_name(&inventory, "1.0.0-a"), "1.0.0-a");
+            assert_eq!(get_dir_name(&inventory, "1.0.0-a-"), "1.0.0-a-");
+            assert_eq!(get_dir_name(&inventory, "1.0.0-a."), "1.0.0-a%2E");
+        }
+
+        #[test]
+        fn encodes_unusual_characters() {
+            assert_eq!(encode_product_dir_name("1.0.0-"), "1.0.0-");
+            assert_eq!(encode_product_dir_name("-1.0.0"), "-1.0.0");
+            assert_eq!(encode_product_dir_name("1.0.0."), "1.0.0%2E");
+            assert_eq!(encode_product_dir_name("."), "%2E");
+            assert_eq!(encode_product_dir_name(".."), ".%2E");
+            assert_eq!(encode_product_dir_name("lts/iron"), "lts%2Firon");
+            assert_eq!(encode_product_dir_name("a\\b"), "a%5Cb");
+            assert_eq!(encode_product_dir_name("a:b@c*"), "a%3Ab%40c%2A");
+            assert_eq!(encode_product_dir_name("100%"), "100%25");
+            assert_eq!(encode_product_dir_name("a b"), "a%20b");
+            assert_eq!(encode_product_dir_name("\u{e9}"), "%C3%A9");
+            assert_eq!(encode_product_dir_name(""), "%");
+        }
+
+        #[test]
+        fn encodes_every_value_to_a_different_name() {
+            let values = ["1.0.0", "1.0.0-%2D", "lts-iron", ""]
+                .into_iter()
+                .chain(UNUSUAL)
+                .collect::<Vec<_>>();
+            let names = values
+                .iter()
+                .map(|value| encode_product_dir_name(value))
+                .collect::<HashSet<_>>();
+
+            assert_eq!(names.len(), values.len());
+        }
+
+        #[test]
+        fn decodes_what_it_encodes() {
+            for value in ["1.2.3", "1.0.0-%2D", ""].into_iter().chain(UNUSUAL) {
+                assert_eq!(
+                    decode_product_dir_name(&encode_product_dir_name(value)).as_deref(),
+                    Some(value)
+                );
+            }
+        }
+
+        #[test]
+        fn doesnt_decode_names_it_doesnt_encode() {
+            for name in [
+                ".",
+                "..",
+                "1.0.0-a.",
+                "a/b",
+                "1.0.0-%2d",
+                "%41",
+                "a%",
+                "a%2",
+                "a%G1",
+                "a%+1",
+                "%FF",
+            ] {
+                assert_eq!(decode_product_dir_name(name), None, "{name}");
+            }
         }
     }
 }
