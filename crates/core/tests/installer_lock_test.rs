@@ -531,3 +531,45 @@ mod installer_temp_dir {
         assert!(!tool.get_temp_dir().join("lock").exists());
     }
 }
+
+mod installer_verify {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_before_unpacking_when_checksum_doesnt_match_the_record() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let proto = create_proto(&sandbox);
+        let tool = load_tool(&proto, "x64-linux").await;
+        let mut spec = resolved_spec("1", "1.0.0");
+        spec.version_locked = Some(make_record("1.0.0", "x64-linux"));
+        let installer = Installer::new(&tool, &spec);
+
+        let error = installer
+            .install(InstallOptions::default())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("Checksum mismatch"), "{error}");
+
+        // Nothing was unpacked into the install directory, so a
+        // post-install script (which lives there) couldn't have run
+        assert!(!installer.product_dir.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_when_checksum_matches_the_record() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let proto = create_proto(&sandbox);
+        let tool = load_tool(&proto, "x64-linux").await;
+        let mut spec = resolved_spec("1", "1.0.0");
+        spec.version_locked = Some(unwrap_locked(lock(&tool, &spec).await.unwrap()));
+        let installer = Installer::new(&tool, &spec);
+
+        installer.install(InstallOptions::default()).await.unwrap();
+
+        assert!(installer.product_dir.exists());
+    }
+}

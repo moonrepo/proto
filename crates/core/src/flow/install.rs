@@ -194,9 +194,6 @@ impl<'tool> Installer<'tool> {
             }
         };
 
-        // Verify against lockfile
-        Locker::new(self.tool).verify_locked_record(self.spec, &record)?;
-
         debug!(
             tool = self.tool.context.as_str(),
             install_dir = ?self.product_dir,
@@ -435,6 +432,9 @@ impl<'tool> Installer<'tool> {
         .build(output)
         .await?;
 
+        // Verify against lockfile
+        Locker::new(self.tool).verify_locked_record(self.spec, &record)?;
+
         Ok(record)
     }
 
@@ -650,6 +650,11 @@ impl<'tool> Installer<'tool> {
             output,
             record,
         } = self.prepare_prebuilt(&self.temp_dir, &options).await?;
+
+        // Verify against the lockfile before anything is unpacked or executed,
+        // as a download that matches its own (upstream) checksum may still
+        // differ from the one that was locked
+        Locker::new(self.tool).verify_locked_record(self.spec, &record)?;
 
         let proto = &self.tool.proto;
 
