@@ -1,7 +1,6 @@
 use super::build_error::*;
 use super::install::{InstallPhase, OnPhaseFn};
 use crate::config::ProtoConfig;
-use crate::env::ProtoEnvironment;
 use crate::id::Id;
 use crate::lockfile::LockRecord;
 use crate::reporter::ProtoConsole;
@@ -23,7 +22,7 @@ use starbase_styles::{apply_style_tags, color, remove_style_tags};
 use starbase_utils::fs::LOCK_FILE;
 use starbase_utils::net::DownloadOptions;
 use starbase_utils::{envx::is_ci, fs, net, path};
-use std::env;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use system_env::{
@@ -55,11 +54,17 @@ pub struct Builder<'tool> {
     pub options: BuilderOptions<'tool>,
     errors: u8,
     tool: &'tool Tool,
+
+    // Environment variables for every command the build runs. They're not
+    // set on the process, as they would leak into the rest of the process,
+    // and into other builds running concurrently.
+    env: BTreeMap<String, String>,
 }
 
 impl<'tool> Builder<'tool> {
     pub fn new(tool: &'tool Tool, options: BuilderOptions<'tool>) -> Self {
         Builder {
+            env: BTreeMap::default(),
             errors: 0,
             options,
             tool,
@@ -76,7 +81,10 @@ impl<'tool> Builder<'tool> {
 
         // The build process may require using itself to build itself,
         // so allow proto to use any available version instead of failing
-        unsafe { std::env::set_var(format!("{}_VERSION", self.tool.get_env_var_prefix()), "*") };
+        self.env.insert(
+            format!("{}_VERSION", self.tool.get_env_var_prefix()),
+            "*".into(),
+        );
 
         // Step 0
         proto.create_metric().record_tool_install_step(
@@ -118,7 +126,7 @@ impl<'tool> Builder<'tool> {
         proto.create_metric().record_tool_install_step(
             context,
             "execute_instructions",
-            self.execute_instructions(&output, proto).await,
+            self.execute_instructions(&output).await,
         )?;
 
         Ok(record)
@@ -262,11 +270,23 @@ impl<'tool> Builder<'tool> {
         Ok(selected_index)
     }
 
+    // Inherit the build's environment variables, without overwriting
+    // the variables of the command itself
+    fn inherit_env(&self, command: &mut ProtoCommand) {
+        for (key, value) in &self.env {
+            if !command.contains_env(key) {
+                command.env(key, value);
+            }
+        }
+    }
+
     pub async fn exec_command(
         &mut self,
         command: &mut ProtoCommand,
         piped: bool,
     ) -> Result<Arc<ProcessResult>, ProtoProcessError> {
+        self.inherit_env(command);
+
         self.handle_process_result(if self.options.skip_ui || piped {
             process::exec_command_piped(command).await?
         } else {
@@ -280,6 +300,8 @@ impl<'tool> Builder<'tool> {
         elevated_program: Option<&str>,
         piped: bool,
     ) -> Result<Arc<ProcessResult>, ProtoProcessError> {
+        self.inherit_env(command);
+
         self.handle_process_result(if self.options.skip_ui || piped {
             process::exec_command_with_privileges_piped(command, elevated_program).await?
         } else {
@@ -328,18 +350,13 @@ impl<'tool> Builder<'tool> {
     }
 }
 
+// Clone the repository into an empty directory
 #[instrument(skip(builder))]
 async fn checkout_git_repo(
     git: &GitSource,
     cwd: &Path,
     builder: &mut Builder<'_>,
 ) -> Result<(), ProtoBuildError> {
-    if cwd.join(".git").exists() {
-        builder.exec_command(&mut git::new_pull(cwd), false).await?;
-
-        return Ok(());
-    }
-
     fs::create_dir_all(cwd)?;
 
     builder
@@ -908,7 +925,6 @@ impl Builder<'_> {
     async fn execute_instructions(
         &mut self,
         build: &BuildInstructionsOutput,
-        proto: &ProtoEnvironment,
     ) -> Result<(), ProtoBuildError> {
         if build.instructions.is_empty() {
             return Ok(());
@@ -945,7 +961,18 @@ impl Builder<'_> {
                         item.id, item.git.url
                     ))?;
 
-                    let builder_dir = proto.store.builders_dir.join(item.id.as_str());
+                    // Clone into the version's temporary directory, so that every
+                    // build has its own clone at the requested URL and reference,
+                    // which concurrent builds can't change, and which is removed
+                    // (with the directory's other contents) after installing.
+                    // Leftovers from an interrupted build are removed first.
+                    let builder_dir = self
+                        .options
+                        .temp_dir
+                        .join("builders")
+                        .join(item.id.as_str());
+
+                    fs::remove_dir_all(&builder_dir)?;
 
                     checkout_git_repo(&item.git, &builder_dir, self).await?;
 
@@ -1096,7 +1123,7 @@ impl Builder<'_> {
                         "{prefix} Setting environment variable <property>{key}</property> to <symbol>{value}</symbol>",
                     ))?;
 
-                    unsafe { env::set_var(key, value) };
+                    self.env.insert(key.to_owned(), value.to_owned());
                 }
             };
         }

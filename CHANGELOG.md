@@ -59,6 +59,9 @@
   - A forced reinstall (`--force`), or an install after one was killed while unpacking, kept files that the new version no longer has. Pre-builts are now unpacked into a temporary directory, and moved into place once complete. A failed forced reinstall restores the previous install.
   - An install now fails when the tool's primary executable doesn't exist, like when the archive's directory doesn't match the plugin's `archive_prefix`, instead of succeeding with an install that can't run.
   - A post-install script that isn't executable is now made executable and run, instead of being skipped. On Windows, every script that wasn't an `.exe` (like `.ps1` or `.cmd`) was skipped.
+- Fixed building from source with a builder (like Python's `python-build` or Ruby's `ruby-build`) reusing one clone in `~/.proto/builders` for every build.
+  - The clone was only ever updated with `git pull`, so a changed URL or reference was ignored, and two builds cloning it at once (like when installing two Python versions) failed. Every build now clones the builder into its own temporary directory, which is removed after installing. `~/.proto/builders` is no longer used, and can be deleted.
+  - Environment variables for a build (`PROTO_<TOOL>_VERSION=*`, and those set by the plugin's instructions) were set on the proto process, so they leaked into tools installed or run afterwards, and into other builds running at the same time. They're now only passed to the build's commands.
 
 ## 0.64.2
 

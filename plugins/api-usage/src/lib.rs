@@ -30,6 +30,8 @@ struct WasmTestConfig {
     prebuilt_post_script: Option<String>,
     // Relative path of the primary executable within the install directory
     primary_exe: Option<String>,
+    // Instructions returned when building from source
+    build_instructions: Vec<BuildInstruction>,
 }
 
 #[plugin_fn]
@@ -215,6 +217,19 @@ pub fn download_prebuilt(
         variant: config.prebuilt_variant,
         archive_prefix: config.prebuilt_archive_prefix,
         post_script: config.prebuilt_post_script.map(Into::into),
+        ..Default::default()
+    }))
+}
+
+// Builds run the instructions configured with the `build-instructions` setting
+#[plugin_fn]
+pub fn build_instructions(
+    Json(_): Json<BuildInstructionsInput>,
+) -> FnResult<Json<BuildInstructionsOutput>> {
+    let config = get_tool_config::<WasmTestConfig>()?;
+
+    Ok(Json(BuildInstructionsOutput {
+        instructions: config.build_instructions,
         ..Default::default()
     }))
 }
