@@ -1,7 +1,7 @@
 // Builders and build commands are shell scripts
 #![cfg(unix)]
 
-use proto_core::flow::install::{InstallOptions, Installer, ProtoInstallError};
+use proto_core::flow::install::{InstallOptions, Installer, ProtoBuildError, ProtoInstallError};
 use proto_core::utils::log::LogWriter;
 use proto_core::{ProtoEnvironment, Tool, ToolContext, ToolSpec, load_tool_from_locator};
 use proto_pdk_api::InstallStrategy;
@@ -288,5 +288,155 @@ mod env_vars {
         ] {
             assert!(std::env::var_os(name).is_none(), "{name} should not be set");
         }
+    }
+}
+
+mod insecure_urls {
+    use super::*;
+
+    // Every build first runs a command that creates a file in the sandbox,
+    // so that a test can tell whether the build started
+    fn write_insecure_config(sandbox: &Sandbox, instruction: &str, source: &str, settings: &str) {
+        sandbox.create_file(
+            ".prototools",
+            format!(
+                r#"
+[settings.http]
+retry-count = 0
+{settings}
+
+[tools.api-usage]
+build-instructions = [
+  {{ type = "run-command", instruction = {{ exe = "touch", args = ["{marker}"], builder = false }} }},
+  {instruction}
+]
+{source}
+"#,
+                marker = started_marker(sandbox).display(),
+            ),
+        );
+    }
+
+    fn started_marker(sandbox: &Sandbox) -> PathBuf {
+        sandbox.path().join("started.txt")
+    }
+
+    fn is_insecure_url_error(error: &ProtoInstallError, expected: &str) -> bool {
+        matches!(
+            error,
+            ProtoInstallError::Build(error)
+                if matches!(&**error, ProtoBuildError::InsecureUrl { url, .. } if url == expected)
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_an_insecure_request_script_url() {
+        let sandbox = create_empty_sandbox();
+
+        write_insecure_config(
+            &sandbox,
+            r#"{ type = "request-script", instruction = "http://example.invalid/script.sh" }"#,
+            "",
+            "",
+        );
+
+        let (_, result) = build(&sandbox, "1.0.0").await;
+        let error = result.unwrap_err();
+
+        assert!(
+            is_insecure_url_error(&error, "http://example.invalid/script.sh"),
+            "{error}"
+        );
+        assert!(!started_marker(&sandbox).exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_an_insecure_builder_url() {
+        let sandbox = create_empty_sandbox();
+
+        write_insecure_config(
+            &sandbox,
+            r#"{ type = "install-builder", instruction = { id = "test-builder", exe = "build.sh", git = { url = "http://example.invalid/builder.git" } } }"#,
+            "",
+            "",
+        );
+
+        let (_, result) = build(&sandbox, "1.0.0").await;
+        let error = result.unwrap_err();
+
+        assert!(
+            is_insecure_url_error(&error, "http://example.invalid/builder.git"),
+            "{error}"
+        );
+        assert!(!started_marker(&sandbox).exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_an_insecure_source_url() {
+        for (source, url) in [
+            (
+                r#"build-source = { type = "archive", url = "http://example.invalid/source.tar.gz" }"#,
+                "http://example.invalid/source.tar.gz",
+            ),
+            (
+                r#"build-source = { type = "git", url = "http://example.invalid/source.git" }"#,
+                "http://example.invalid/source.git",
+            ),
+        ] {
+            let sandbox = create_empty_sandbox();
+
+            write_insecure_config(&sandbox, "", source, "");
+
+            let (_, result) = build(&sandbox, "1.0.0").await;
+            let error = result.unwrap_err();
+
+            assert!(is_insecure_url_error(&error, url), "{error}");
+            assert!(!started_marker(&sandbox).exists());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_rewritten_to_an_insecure_url() {
+        let sandbox = create_empty_sandbox();
+
+        write_insecure_config(
+            &sandbox,
+            r#"{ type = "request-script", instruction = "https://example.invalid/script.sh" }"#,
+            r#"build-source = { type = "archive", url = "https://example.invalid/source.tar.gz" }"#,
+            r#"
+[settings.url-rewrites]
+"^https://example\\.invalid/script" = "http://mirror.invalid/script"
+"#,
+        );
+
+        let (_, result) = build(&sandbox, "1.0.0").await;
+        let error = result.unwrap_err();
+
+        assert!(
+            is_insecure_url_error(&error, "http://mirror.invalid/script.sh"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn builds_with_insecure_urls_when_allowed() {
+        let sandbox = create_empty_sandbox();
+
+        write_insecure_config(
+            &sandbox,
+            r#"{ type = "request-script", instruction = "http://example.invalid/script.sh" }"#,
+            "",
+            "allow-insecure-urls = true",
+        );
+
+        let (_, result) = build(&sandbox, "1.0.0").await;
+        let error = result.unwrap_err();
+
+        // The script is requested, but the host doesn't exist
+        assert!(
+            !is_insecure_url_error(&error, "http://example.invalid/script.sh"),
+            "{error}"
+        );
+        assert!(started_marker(&sandbox).exists());
     }
 }

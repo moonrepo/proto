@@ -43,6 +43,16 @@ pub enum ProtoToolError {
     #[error(transparent)]
     Process(#[from] Box<ProtoProcessError>),
 
+    #[diagnostic(
+        code(proto::tool::insecure_backend_url),
+        help = "Use an https:// URL, or allow insecure URLs with the http.allow-insecure-urls setting."
+    )]
+    #[error(
+        "Unable to acquire the backend for {tool} from {}, as it's an insecure http:// URL, which can be tampered with in transit.",
+        .url.style(Style::Url),
+    )]
+    InsecureBackendUrl { tool: String, url: String },
+
     #[diagnostic(code(proto::tool::minimum_version_requirement))]
     #[error(
         "Unable to use the {tool} plugin with identifier {}, as it requires a minimum proto version of {}, but found {} instead.",

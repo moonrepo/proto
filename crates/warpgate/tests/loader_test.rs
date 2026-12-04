@@ -6,8 +6,8 @@ use starbase_utils::{
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 use warpgate::{
-    DataLocator, FileLocator, GitHubLocator, Id, PluginLoader, PluginLocator, RegistryConfig,
-    RegistryLocator, UrlLocator,
+    DataLocator, FileLocator, GitHubLocator, HttpOptions, Id, PluginLoader, PluginLocator,
+    RegistryConfig, RegistryLocator, UrlLocator, WarpgateLoaderError,
 };
 
 // A pinned, stable .wasm release to use across URL-based tests.
@@ -377,6 +377,50 @@ mod loader {
                 )
                 .await
                 .unwrap();
+        }
+
+        // Locators only accept https:// URLs, but URL rewrites may change them
+        #[tokio::test]
+        async fn errors_for_an_insecure_url() {
+            let (_sandbox, loader) = create_loader();
+
+            let error = loader
+                .load_plugin(
+                    Id::raw("test"),
+                    make_locator("http://example.invalid/plugin.wasm"),
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, WarpgateLoaderError::InsecureUrl { .. }),
+                "{error}"
+            );
+        }
+
+        #[tokio::test]
+        async fn downloads_from_an_insecure_url_when_allowed() {
+            let (_sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+            loader.set_http_client_options(&HttpOptions {
+                allow_insecure_urls: true,
+                retry_count: Some(0),
+                ..Default::default()
+            });
+
+            let error = loader
+                .load_plugin(
+                    Id::raw("test"),
+                    make_locator("http://example.invalid/plugin.wasm"),
+                )
+                .await
+                .unwrap_err();
+
+            // The download is attempted, but the host doesn't exist
+            assert!(
+                matches!(error, WarpgateLoaderError::FailedDownload { .. }),
+                "{error}"
+            );
         }
 
         // -- Download basics --------------------------------------------------

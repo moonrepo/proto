@@ -1,10 +1,12 @@
 use super::WarpgateHttpClientError;
+use crate::helpers::is_insecure_url;
 use async_trait::async_trait;
 use core::ops::Deref;
 use http_cache_reqwest::CacheMode;
 use netrc::Netrc;
 use regex::Regex;
 use reqwest::header::HeaderValue;
+use reqwest::redirect::Policy;
 use reqwest::{Client, Response, Url};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, RequestBuilder, RequestInitialiser};
 use reqwest_retry::{
@@ -67,8 +69,10 @@ impl Downloader for HttpDownloader {
         }
 
         request.send().await.map_err(|error| match error {
+            // Include the error's causes, like why a redirect was refused,
+            // as the retry middleware wraps every error that it returns
             reqwest_middleware::Error::Middleware(inner) => NetError::HttpUnknown {
-                error: format!("{inner}"),
+                error: format!("{inner:#}"),
                 url: url_string,
             },
             reqwest_middleware::Error::Reqwest(inner) => NetError::Http {
@@ -124,7 +128,7 @@ impl HttpClient {
         match error {
             reqwest_middleware::Error::Middleware(inner) => {
                 WarpgateHttpClientError::HttpMiddleware {
-                    error: format!("{inner}"),
+                    error: format!("{inner:#}"),
                     url,
                 }
             }
@@ -163,8 +167,8 @@ pub struct HttpOptions {
     /// Allow invalid certificates. This is dangerous and should only be used as a last resort!
     pub allow_invalid_certs: bool,
 
-    /// Allow tools to be downloaded from insecure `http://` URLs, which are otherwise
-    /// rejected, excluding loopback hosts (like `localhost`). Only used by proto.
+    /// Allow downloads from, and redirects to, insecure `http://` URLs, which are
+    /// otherwise rejected, excluding loopback hosts (like `localhost`).
     pub allow_insecure_urls: bool,
 
     /// Absolute path to a directory in which to cache GET and HEAD requests.
@@ -197,6 +201,34 @@ fn parse_user_agent(user_agent: &str) -> Result<HeaderValue, WarpgateHttpClientE
         })
 }
 
+/// Return true if following a redirect to the next URL would downgrade a request
+/// to an insecure `http://` URL. A request that started at an insecure URL may
+/// redirect to another, as the request was already insecure.
+fn is_insecure_redirect(first: &Url, next: &Url) -> bool {
+    is_insecure_url(next.as_str()) && !is_insecure_url(first.as_str())
+}
+
+/// Follow redirects like the default policy (up to 10 times), but refuse to
+/// follow a redirect to an insecure `http://` URL.
+fn create_redirect_policy() -> Policy {
+    let default_policy = Policy::default();
+
+    Policy::custom(move |attempt| {
+        // The first URL is the original request, not a redirect
+        if attempt
+            .previous()
+            .first()
+            .is_some_and(|first| is_insecure_redirect(first, attempt.url()))
+        {
+            let url = attempt.url().to_string();
+
+            return attempt.error(WarpgateHttpClientError::InsecureRedirect { url });
+        }
+
+        default_policy.redirect(attempt)
+    })
+}
+
 /// Build a [`reqwest::ClientBuilder`] with the provided options.
 #[instrument]
 pub fn build_http_client(
@@ -218,6 +250,12 @@ pub fn build_http_client(
         client_builder = client_builder
             .read_timeout(Duration::from_mins(5))
             .connect_timeout(Duration::from_mins(1));
+    }
+
+    if options.allow_insecure_urls {
+        trace!("Allowing redirects to insecure URLs");
+    } else {
+        client_builder = client_builder.redirect(create_redirect_policy());
     }
 
     if options.allow_invalid_certs {
@@ -455,5 +493,50 @@ impl RequestInitialiser for NetrcMiddleware {
                 .unwrap_or(req),
             None => req,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_insecure(first: &str, next: &str) -> bool {
+        is_insecure_redirect(&Url::parse(first).unwrap(), &Url::parse(next).unwrap())
+    }
+
+    #[test]
+    fn refuses_a_redirect_from_a_secure_to_an_insecure_url() {
+        assert!(is_insecure(
+            "https://example.com/file",
+            "http://example.com/file"
+        ));
+        assert!(is_insecure(
+            "http://localhost/file",
+            "http://example.com/file"
+        ));
+    }
+
+    #[test]
+    fn allows_a_redirect_to_a_secure_or_loopback_url() {
+        assert!(!is_insecure(
+            "https://example.com/file",
+            "https://example.org/file"
+        ));
+        assert!(!is_insecure(
+            "https://example.com/file",
+            "http://127.0.0.1/file"
+        ));
+        assert!(!is_insecure(
+            "http://example.com/file",
+            "https://example.com/file"
+        ));
+    }
+
+    #[test]
+    fn allows_a_redirect_when_the_request_started_at_an_insecure_url() {
+        assert!(!is_insecure(
+            "http://example.com/file",
+            "http://example.org/file"
+        ));
     }
 }

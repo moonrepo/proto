@@ -27,7 +27,7 @@
 
 - All backends are now considered untrusted, which means `npm` and `cargo` backends in a config must now be trusted explicitly.
 - All configs are now only trusted in CI when the `CI` environment variable is set, and no longer when only a CI provider's variable is (like `VERCEL`, `BUILD_ID` or `JENKINS_URL`). A trusted config could set one through `[env]`, or a shell profile could, which trusted every directory entered afterwards. On a CI provider that doesn't set `CI` (like Jenkins), set `CI=true` or `PROTO_TRUSTED_PATHS`.
-- Tools are no longer downloaded from insecure `http://` URLs (the download and checksum URLs, after `url-rewrites` are applied), as a download and its checksum can be replaced in transit. Loopback hosts (like `localhost` and `127.0.0.1`) are still allowed. To allow insecure URLs (like for a mirror without TLS), set `allow-insecure-urls = true` in `[settings.http]`.
+- Tools are no longer downloaded from insecure `http://` URLs (the download and checksum URLs, after `url-rewrites` are applied), as a download and its checksum can be replaced in transit. The same applies to builds from source (source archives and repositories, builder repositories and request scripts, checked before the build starts), backend sources, plugin URLs rewritten to `http://`, and redirects from a secure URL to an insecure one. Loopback hosts (like `localhost` and `127.0.0.1`) are still allowed. To allow insecure URLs (like for a mirror without TLS), set `allow-insecure-urls = true` in `[settings.http]`.
 
 #### 🐞 Fixes
 
@@ -63,6 +63,7 @@
   - The clone was only ever updated with `git pull`, so a changed URL or reference was ignored, and two builds cloning it at once (like when installing two Python versions) failed. Every build now clones the builder into its own temporary directory, which is removed after installing. `~/.proto/builders` is no longer used, and can be deleted.
   - Environment variables for a build (`PROTO_<TOOL>_VERSION=*`, and those set by the plugin's instructions) were set on the proto process, so they leaked into tools installed or run afterwards, and into other builds running at the same time. They're now only passed to the build's commands.
 - Fixed a download or checksum file name from a plugin (`download_name` or `checksum_name`) with parent directories (`../`) or an absolute path being saved outside of proto's temporary directory. Names are now reduced to their file name, and an install fails when there's none (like `..`).
+- Fixed HTTP request errors only stating that a request failed (like "error sending request"), without the cause. They now include it, like a DNS or connection failure, or a redirect that was refused.
 
 ## 0.64.2
 

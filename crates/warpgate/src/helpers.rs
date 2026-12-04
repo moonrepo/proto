@@ -24,6 +24,30 @@ pub fn extract_file_name_from_url(base: &str) -> String {
     }
 }
 
+/// Return true if the URL downloads over an insecure connection (`http://`),
+/// excluding loopback hosts (like `localhost`), as the connection never
+/// leaves the machine.
+pub fn is_insecure_url(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else {
+        return false;
+    };
+
+    if url.scheme() != "http" {
+        return false;
+    }
+
+    match url.host() {
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.');
+
+            !(domain == "localhost" || domain.ends_with(".localhost"))
+        }
+        Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
+        None => true,
+    }
+}
+
 /// Download a file from the provided URL, with the provided HTTP(S)
 /// client, and save it to a destination location.
 #[instrument(skip(options))]

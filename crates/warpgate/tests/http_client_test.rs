@@ -375,3 +375,83 @@ mod retries {
         assert_eq!(*paths.lock().unwrap(), ["/file"]);
     }
 }
+
+mod redirects {
+    use super::*;
+    use std::error::Error;
+
+    // Download a file whose URL redirects to the provided location, and
+    // return the download's status (or its error chain) and requested paths.
+    async fn download(
+        options: HttpOptions,
+        location: &'static str,
+    ) -> (Result<u16, String>, Vec<String>) {
+        let (addr, paths) = spawn_routing_server(move |path| match path {
+            "/start" => build_response("302 Found", &format!("location: {location}\r\n"), ""),
+            _ => build_response("200 OK", "", ""),
+        });
+
+        let result = create_http_client_with_options(&HttpOptions {
+            retry_count: Some(0),
+            ..options
+        })
+        .unwrap()
+        .create_downloader()
+        .download(format!("http://{addr}/start").parse().unwrap())
+        .await
+        .map(|response| response.status().as_u16())
+        .map_err(|error| {
+            let mut chain = error.to_string();
+            let mut source = error.source();
+
+            while let Some(error) = source {
+                chain.push_str(&format!(": {error}"));
+                source = error.source();
+            }
+
+            chain
+        });
+
+        let paths = paths.lock().unwrap().clone();
+
+        (result, paths)
+    }
+
+    #[tokio::test]
+    async fn refuses_a_redirect_to_an_insecure_url() {
+        let (result, paths) =
+            download(HttpOptions::default(), "http://example.invalid/final").await;
+
+        let error = result.unwrap_err();
+
+        assert!(error.contains("Refused to follow a redirect"), "{error}");
+        assert_eq!(paths, ["/start"]);
+    }
+
+    #[tokio::test]
+    async fn follows_a_redirect_to_a_loopback_url() {
+        let (result, paths) = download(HttpOptions::default(), "/final").await;
+
+        assert_eq!(result.unwrap(), 200);
+        assert_eq!(paths, ["/start", "/final"]);
+    }
+
+    #[tokio::test]
+    async fn follows_a_redirect_to_an_insecure_url_when_allowed() {
+        let (result, _) = download(
+            HttpOptions {
+                allow_insecure_urls: true,
+                ..Default::default()
+            },
+            "http://example.invalid/final",
+        )
+        .await;
+
+        // The redirect is followed, but the host doesn't exist (errors are
+        // reported for the original URL)
+        let error = result.unwrap_err();
+
+        assert!(error.contains("(Connect)"), "{error}");
+        assert!(!error.contains("Refused to follow a redirect"), "{error}");
+    }
+}

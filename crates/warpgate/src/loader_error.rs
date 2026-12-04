@@ -46,6 +46,20 @@ pub enum WarpgateLoaderError {
 
     #[cfg_attr(
         feature = "miette",
+        diagnostic(
+            code(plugin::loader::insecure_url),
+            help = "Use an https:// URL, or allow insecure URLs with the allow-insecure-urls HTTP setting."
+        )
+    )]
+    #[error(
+        "Unable to download {} plugin from {}, as it's an insecure http:// URL, which can be tampered with in transit.",
+        .id.to_string().style(Style::Id),
+        .url.style(Style::Url),
+    )]
+    InsecureUrl { id: Id, url: String },
+
+    #[cfg_attr(
+        feature = "miette",
         diagnostic(code(plugin::loader::github::asset_missing))
     )]
     #[error(

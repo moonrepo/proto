@@ -577,7 +577,6 @@ mod installer_verify {
 
 mod installer_insecure_url {
     use super::*;
-    use proto_core::flow::install::is_insecure_url;
     use std::path::PathBuf;
 
     fn write_insecure_config(sandbox: &Sandbox, prebuilt_url: &str, extra: &str) {
@@ -613,35 +612,6 @@ prebuilt-url = "{prebuilt_url}"
             .unwrap_err();
 
         (installer.product_dir, error)
-    }
-
-    #[test]
-    fn detects_insecure_urls() {
-        for url in [
-            "http://example.com/tool.tar.gz",
-            "HTTP://example.com/tool.tar.gz",
-            "http://localhost.example.com/tool.tar.gz",
-            "http://192.168.1.10:8080/tool.tar.gz",
-            "http://[2001:db8::1]/tool.tar.gz",
-        ] {
-            assert!(is_insecure_url(url), "{url}");
-        }
-    }
-
-    #[test]
-    fn allows_secure_and_loopback_urls() {
-        for url in [
-            "https://example.com/tool.tar.gz",
-            "http://localhost:8080/tool.tar.gz",
-            "http://LOCALHOST/tool.tar.gz",
-            "http://localhost./tool.tar.gz",
-            "http://mirror.localhost/tool.tar.gz",
-            "http://127.0.0.1:8080/tool.tar.gz",
-            "http://127.1.2.3/tool.tar.gz",
-            "http://[::1]:8080/tool.tar.gz",
-        ] {
-            assert!(!is_insecure_url(url), "{url}");
-        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
