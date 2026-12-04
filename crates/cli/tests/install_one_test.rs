@@ -807,6 +807,61 @@ work = "~2.5"
         }
 
         #[test]
+        fn pins_to_arg_over_setting() {
+            let sandbox = create_empty_proto_sandbox();
+
+            // Local
+            ProtoConfig::update(sandbox.path(), |config| {
+                config.settings.get_or_insert_default().pin_latest = Some(PinLocation::Global);
+
+                config.versions.get_or_insert_default().insert(
+                    ToolContext::parse("protostar").unwrap(),
+                    UnresolvedVersionSpec::parse("1.0.0").unwrap().into(),
+                );
+            })
+            .unwrap();
+
+            // Global
+            ProtoConfig::update(sandbox.path().join(".proto"), |config| {
+                config.versions.get_or_insert_default().insert(
+                    ToolContext::parse("protostar").unwrap(),
+                    UnresolvedVersionSpec::parse("2.0.0").unwrap().into(),
+                );
+            })
+            .unwrap();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("latest")
+                        .arg("--pin")
+                        .arg("local");
+                })
+                .success();
+
+            let global_config = load_config(sandbox.path().join(".proto"));
+
+            assert_eq!(
+                global_config
+                    .versions
+                    .get(&ToolContext::parse("protostar").unwrap())
+                    .unwrap(),
+                &UnresolvedVersionSpec::parse("2.0.0").unwrap()
+            );
+
+            let local_config = load_config(sandbox.path());
+
+            assert_ne!(
+                local_config
+                    .versions
+                    .get(&ToolContext::parse("protostar").unwrap())
+                    .unwrap(),
+                &UnresolvedVersionSpec::parse("1.0.0").unwrap()
+            );
+        }
+
+        #[test]
         fn doesnt_pin_using_setting_if_not_latest() {
             let sandbox = create_empty_proto_sandbox();
 
