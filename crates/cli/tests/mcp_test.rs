@@ -96,7 +96,7 @@ mod mcp {
     fn mocked_plugin_config() -> String {
         let locator = proto_core::warpgate::find_debug_locator("proto_mocked_tool").unwrap();
 
-        format!("[plugins.tools]\nmytool = \"{locator}\"\n")
+        format!("[plugins.tools]\nmytool = '{locator}'\n")
     }
 
     fn load_manifest(sandbox: &Sandbox) -> ToolManifest {
@@ -199,7 +199,7 @@ mod mcp {
 
             for config in [
                 mocked_plugin_config(),
-                format!("[tools.mytool]\nplugin = \"{locator}\"\n"),
+                format!("[tools.mytool]\nplugin = '{locator}'\n"),
                 format!("mytool = \"1.0.0\"\n\n{}", mocked_plugin_config()),
             ] {
                 let sandbox = create_empty_proto_sandbox();
