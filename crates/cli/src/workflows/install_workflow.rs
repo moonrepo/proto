@@ -442,8 +442,9 @@ impl InstallWorkflow {
             pin = true;
         }
 
-        // via `pin-latest` setting
-        if spec.req.is_latest()
+        // via `pin-latest` setting, unless `--pin` chose the location
+        if params.pin_to.is_none()
+            && spec.req.is_latest()
             && let Some(custom_type) = &config.settings.pin_latest
         {
             pin_to = *custom_type;
