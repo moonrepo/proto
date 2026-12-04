@@ -513,8 +513,9 @@ mod installer_temp_dir {
 
         installer.install(InstallOptions::default()).await.unwrap();
 
+        // Downloads are staged in a directory of their own
         assert_eq!(installer.temp_dir, tool.get_version_temp_dir(&spec));
-        assert!(installer.temp_dir.join("download_prebuilt").exists());
+        assert!(installer.temp_dir.join("in/download_prebuilt").exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -708,6 +709,268 @@ prebuilt-url = "{prebuilt_url}"
         lock(&tool, &spec).await.unwrap();
 
         assert_eq!(server.requests(), 1);
+    }
+}
+
+mod installer_unpack {
+    use super::*;
+    use proto_core::flow::manage::{Manager, ProtoManageError};
+    use starbase_archive::Archiver;
+    use std::path::{Path, PathBuf};
+
+    // Serves the same body for every request
+    fn spawn_file_server(body: Vec<u8>) -> PrebuiltServer {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&requests);
+
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break;
+                };
+
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+
+                while let Ok(bytes) = stream.read(&mut buffer) {
+                    request.extend_from_slice(&buffer[..bytes]);
+
+                    if bytes == 0 || request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+
+                counter.fetch_add(1, Ordering::SeqCst);
+
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len(),
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+
+        PrebuiltServer {
+            requests,
+            url: format!("http://{addr}"),
+        }
+    }
+
+    // Packs the files into a `.tar.gz` archive, within the prefix directory
+    fn create_archive(dir: &Path, prefix: &str, files: &[(&str, &str)]) -> Vec<u8> {
+        let source_dir = dir.join("archive-source");
+        let archive_file = dir.join("archive.tar.gz");
+        let mut archiver = Archiver::new(&source_dir, &archive_file);
+
+        for (name, contents) in files {
+            let file = source_dir.join(name);
+
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, contents).unwrap();
+
+            archiver.add_source_file(name, None);
+        }
+
+        archiver.set_prefix(prefix);
+        archiver.pack_from_ext().unwrap();
+
+        std::fs::read(archive_file).unwrap()
+    }
+
+    fn create_tool_archive(dir: &Path) -> Vec<u8> {
+        create_archive(
+            dir,
+            "tool-1.0.0",
+            &[("bin/api-usage", "#!/bin/sh"), ("README.md", "")],
+        )
+    }
+
+    fn write_archive_config(sandbox: &Sandbox, server: &PrebuiltServer, extra: &str) {
+        sandbox.create_file(
+            ".prototools",
+            format!(
+                r#"
+api-usage = "1"
+
+[tools.api-usage]
+prebuilt-url = "{}"
+prebuilt-ext = "tar.gz"
+prebuilt-archive-prefix = "tool-1.0.0"
+primary-exe = "bin/api-usage"
+{extra}
+"#,
+                server.url
+            ),
+        );
+    }
+
+    async fn install(
+        sandbox: &Sandbox,
+        force: bool,
+    ) -> (PathBuf, PathBuf, Result<(), ProtoInstallError>) {
+        let proto = create_proto(sandbox);
+        let tool = load_tool_with_plugin(&proto, "api-usage", "proto_api_usage").await;
+        let spec = resolved_spec("1.0.0", "1.0.0");
+        let installer = Installer::new(&tool, &spec);
+        let result = installer
+            .install(InstallOptions {
+                force,
+                ..Default::default()
+            })
+            .await
+            .map(|_| ());
+
+        (installer.product_dir, installer.temp_dir, result)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unpacks_into_the_install_directory() {
+        let sandbox = create_empty_sandbox();
+        let server = spawn_file_server(create_tool_archive(sandbox.path()));
+        write_archive_config(&sandbox, &server, "");
+
+        let (product_dir, temp_dir, result) = install(&sandbox, false).await;
+
+        result.unwrap();
+
+        assert!(product_dir.join("bin/api-usage").exists());
+        assert!(product_dir.join("README.md").exists());
+        assert!(!temp_dir.join("out").exists());
+        assert!(!temp_dir.join("old").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_the_archive_prefix_doesnt_match() {
+        let sandbox = create_empty_sandbox();
+        let server = spawn_file_server(create_archive(
+            sandbox.path(),
+            "tool-v1.0.0",
+            &[("bin/api-usage", "#!/bin/sh")],
+        ));
+        write_archive_config(&sandbox, &server, "");
+
+        let proto = create_proto(&sandbox);
+        let mut tool = load_tool_with_plugin(&proto, "api-usage", "proto_api_usage").await;
+        let mut spec = resolved_spec("1.0.0", "1.0.0");
+        let product_dir = tool.get_product_dir(&spec);
+
+        // Through the manager, which cleans up the failed install
+        let error = Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                ProtoManageError::Install(error) if matches!(
+                    error.as_ref(),
+                    ProtoInstallError::MissingExecutableWithPrefix { prefix, .. } if prefix == "tool-1.0.0"
+                )
+            ),
+            "{error}"
+        );
+        assert!(
+            miette::Diagnostic::help(&error)
+                .unwrap()
+                .to_string()
+                .contains("the tool-1.0.0 directory")
+        );
+        assert!(!product_dir.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removes_files_of_the_previous_install_when_forced() {
+        let sandbox = create_empty_sandbox();
+        let server = spawn_file_server(create_tool_archive(sandbox.path()));
+        write_archive_config(&sandbox, &server, "");
+
+        let (product_dir, _, result) = install(&sandbox, false).await;
+
+        result.unwrap();
+        std::fs::write(product_dir.join("stale.txt"), "").unwrap();
+
+        let (_, temp_dir, result) = install(&sandbox, true).await;
+
+        result.unwrap();
+
+        assert!(product_dir.join("bin/api-usage").exists());
+        assert!(!product_dir.join("stale.txt").exists());
+        assert!(!temp_dir.join("old").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn restores_the_previous_install_when_forced_and_failing() {
+        let sandbox = create_empty_sandbox();
+        let server = spawn_file_server(create_tool_archive(sandbox.path()));
+        write_archive_config(&sandbox, &server, "");
+
+        let (product_dir, _, result) = install(&sandbox, false).await;
+
+        result.unwrap();
+        std::fs::write(product_dir.join("marker"), "").unwrap();
+
+        // The new install fails after it has been moved into place
+        let server = spawn_file_server(create_archive(
+            sandbox.path(),
+            "tool-1.0.0",
+            &[("bin/other", "")],
+        ));
+        write_archive_config(&sandbox, &server, "");
+
+        let (_, _, result) = install(&sandbox, true).await;
+
+        result.unwrap_err();
+
+        assert!(product_dir.join("marker").exists());
+        assert!(product_dir.join("bin/api-usage").exists());
+        assert!(!product_dir.join("bin/other").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ignores_files_from_a_killed_unpack() {
+        let sandbox = create_empty_sandbox();
+        let server = spawn_file_server(create_tool_archive(sandbox.path()));
+        write_archive_config(&sandbox, &server, "");
+
+        let proto = create_proto(&sandbox);
+        let tool = load_tool_with_plugin(&proto, "api-usage", "proto_api_usage").await;
+        let temp_dir = tool.get_version_temp_dir(&resolved_spec("1.0.0", "1.0.0"));
+
+        std::fs::create_dir_all(temp_dir.join("out")).unwrap();
+        std::fs::write(temp_dir.join("out/leftover.txt"), "").unwrap();
+
+        let (product_dir, _, result) = install(&sandbox, false).await;
+
+        result.unwrap();
+
+        assert!(product_dir.join("bin/api-usage").exists());
+        assert!(!product_dir.join("leftover.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn runs_a_post_install_script_that_isnt_executable() {
+        let sandbox = create_empty_sandbox();
+        let server = spawn_file_server(create_archive(
+            sandbox.path(),
+            "tool-1.0.0",
+            &[
+                ("bin/api-usage", "#!/bin/sh"),
+                ("post.sh", "#!/bin/sh\ntouch post-ran\n"),
+            ],
+        ));
+        write_archive_config(&sandbox, &server, r#"prebuilt-post-script = "post.sh""#);
+
+        let (product_dir, _, result) = install(&sandbox, false).await;
+
+        result.unwrap();
+
+        // Runs within the install directory, once moved into place
+        assert!(product_dir.join("post-ran").exists());
     }
 }
 

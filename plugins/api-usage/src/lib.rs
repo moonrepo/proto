@@ -24,6 +24,12 @@ struct WasmTestConfig {
     map: HashMap<String, usize>,
     prebuilt_url: String,
     prebuilt_variant: Option<String>,
+    // Extension of the downloaded file (defaults to `txt`), like `tar.gz` for an archive
+    prebuilt_ext: Option<String>,
+    prebuilt_archive_prefix: Option<String>,
+    prebuilt_post_script: Option<String>,
+    // Relative path of the primary executable within the install directory
+    primary_exe: Option<String>,
 }
 
 #[plugin_fn]
@@ -199,14 +205,34 @@ pub fn download_prebuilt(
         .map(|variant| format!("-{variant}"))
         .unwrap_or_default();
 
+    let ext = config.prebuilt_ext.as_deref().unwrap_or("txt");
+
     Ok(Json(DownloadPrebuiltOutput {
         download_url: format!(
-            "{}/{}/{}-{}-{}{variant_suffix}.txt",
+            "{}/{}/{}-{}-{}{variant_suffix}.{ext}",
             config.prebuilt_url, input.context.version, env.arch, env.os, env.libc
         ),
         variant: config.prebuilt_variant,
+        archive_prefix: config.prebuilt_archive_prefix,
+        post_script: config.prebuilt_post_script.map(Into::into),
         ..Default::default()
     }))
+}
+
+#[plugin_fn]
+pub fn locate_executables(
+    Json(_): Json<LocateExecutablesInput>,
+) -> FnResult<Json<LocateExecutablesOutput>> {
+    let config = get_tool_config::<WasmTestConfig>()?;
+    let mut output = LocateExecutablesOutput::default();
+
+    if let Some(exe) = config.primary_exe {
+        output
+            .exes
+            .insert("api-usage".into(), ExecutableConfig::new_primary(exe));
+    }
+
+    Ok(Json(output))
 }
 
 #[plugin_fn]
