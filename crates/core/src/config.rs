@@ -363,8 +363,20 @@ impl ProtoConfig {
 
         debug!(file = ?path, "Loading {}", PROTO_CONFIG_NAME);
 
+        // A config is rewritten in place within an exclusive lock (see
+        // `update_document`), so a shared lock waits for that to finish,
+        // instead of reading a truncated file. On file systems that don't
+        // support locking (like some network mounts), read it without a lock,
+        // instead of failing every command and shim
         let config_content = if with_lock {
-            fs::read_file_with_lock(path)?
+            match fs::read_file_with_lock(path) {
+                Err(FsError::Lock { error, .. }) => {
+                    debug!(file = ?path, "Unable to lock config, reading it without: {error}");
+
+                    fs::read_file(path)?
+                }
+                result => result?,
+            }
         } else {
             fs::read_file(path)?
         };

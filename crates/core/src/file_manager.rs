@@ -339,11 +339,13 @@ impl ProtoFileManager {
                 let lock_ignored = is_ignored(&lock_path);
 
                 // Extract the sensitive settings before paths are resolved,
-                // so that trust is based on what's written in the file
+                // so that trust is based on what's written in the file. Read
+                // within a lock, as a config read while it's being updated by
+                // another process would be empty, losing its settings
                 let config = if config_ignored {
                     PartialProtoConfig::default()
                 } else {
-                    ProtoConfig::parse(&config_path, false)?
+                    ProtoConfig::parse(&config_path, true)?
                 };
                 let sensitive = get_sensitive_fields(&config)?;
 
