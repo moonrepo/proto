@@ -511,8 +511,25 @@ impl<'tool> Installer<'tool> {
             }
         };
 
-        // Download the prebuilt
+        // Download the prebuilt, but only from secure URLs
         let download_url = config.rewrite_url(&output.download_url);
+        let checksum_url = output
+            .checksum_url
+            .as_ref()
+            .map(|url| config.rewrite_url(url));
+
+        for url in [Some(&download_url), checksum_url.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if !config.settings.http.allow_insecure_urls && is_insecure_url(url) {
+                return Err(ProtoInstallError::InsecureUrl {
+                    tool: self.tool.get_name().to_owned(),
+                    url: url.to_owned(),
+                });
+            }
+        }
+
         let download_name = output
             .download_name
             .clone()
@@ -548,8 +565,7 @@ impl<'tool> Installer<'tool> {
         )?;
 
         // Verify against a URL that contains the checksum
-        if let Some(checksum_url) = &output.checksum_url {
-            let checksum_url = config.rewrite_url(checksum_url);
+        if let Some(checksum_url) = checksum_url {
             let checksum_filename = output
                 .checksum_name
                 .clone()
@@ -907,5 +923,29 @@ impl<'tool> Installer<'tool> {
             checksum: checksum_file.to_path_buf(),
             download: download_file.to_path_buf(),
         })
+    }
+}
+
+/// Return true if the URL downloads over an insecure connection (`http://`),
+/// excluding loopback hosts (like `localhost`), as the connection never
+/// leaves the machine.
+pub fn is_insecure_url(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else {
+        return false;
+    };
+
+    if url.scheme() != "http" {
+        return false;
+    }
+
+    match url.host() {
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.');
+
+            !(domain == "localhost" || domain.ends_with(".localhost"))
+        }
+        Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
+        None => true,
     }
 }

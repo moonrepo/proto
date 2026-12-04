@@ -163,6 +163,10 @@ pub struct HttpOptions {
     /// Allow invalid certificates. This is dangerous and should only be used as a last resort!
     pub allow_invalid_certs: bool,
 
+    /// Allow tools to be downloaded from insecure `http://` URLs, which are otherwise
+    /// rejected, excluding loopback hosts (like `localhost`). Only used by proto.
+    pub allow_insecure_urls: bool,
+
     /// Absolute path to a directory in which to cache GET and HEAD requests.
     pub cache_dir: Option<PathBuf>,
 

@@ -108,6 +108,16 @@ pub enum ProtoInstallError {
     #[diagnostic(code(proto::offline))]
     #[error("Internet connection required, unable to download, install, or run tools.")]
     RequiredInternetConnection,
+
+    #[diagnostic(
+        code(proto::install::insecure_url),
+        help = "Use an https:// URL (for example with the url-rewrites setting), or allow insecure URLs with the http.allow-insecure-urls setting."
+    )]
+    #[error(
+        "Unable to download {} for {tool}, as it's an insecure http:// URL, which can be tampered with in transit.",
+        .url.style(Style::Url),
+    )]
+    InsecureUrl { tool: String, url: String },
 }
 
 impl From<ProtoArchiveError> for ProtoInstallError {

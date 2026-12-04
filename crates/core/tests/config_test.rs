@@ -398,6 +398,28 @@ user-agent = "acme-corp/1.2.3"
     }
 
     #[test]
+    fn parses_http_allow_insecure_urls() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".prototools",
+            r#"
+[settings.http]
+allow-insecure-urls = true
+"#,
+        );
+
+        let config = ProtoConfig::load_from(sandbox.path(), false).unwrap();
+
+        assert_eq!(
+            config.settings.unwrap().http.unwrap(),
+            HttpOptions {
+                allow_insecure_urls: true,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
     fn parses_plugins_table() {
         let sandbox = create_empty_sandbox();
         sandbox.create_file(

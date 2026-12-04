@@ -27,6 +27,7 @@
 
 - All backends are now considered untrusted, which means `npm` and `cargo` backends in a config must now be trusted explicitly.
 - All configs are now only trusted in CI when the `CI` environment variable is set, and no longer when only a CI provider's variable is (like `VERCEL`, `BUILD_ID` or `JENKINS_URL`). A trusted config could set one through `[env]`, or a shell profile could, which trusted every directory entered afterwards. On a CI provider that doesn't set `CI` (like Jenkins), set `CI=true` or `PROTO_TRUSTED_PATHS`.
+- Tools are no longer downloaded from insecure `http://` URLs (the download and checksum URLs, after `url-rewrites` are applied), as a download and its checksum can be replaced in transit. Loopback hosts (like `localhost` and `127.0.0.1`) are still allowed. To allow insecure URLs (like for a mirror without TLS), set `allow-insecure-urls = true` in `[settings.http]`.
 
 #### 🐞 Fixes
 
