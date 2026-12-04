@@ -91,4 +91,23 @@ builtin-tools = false
         assert!(!lock.tools.contains_key(&Id::raw("protostar")));
         assert!(lock.tools.contains_key(&Id::raw("moonbase")));
     }
+
+    mod disabled {
+        use super::*;
+
+        #[test]
+        fn removes_file_when_unpinning() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "4.0.0""#);
+            sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"4.0.0\"\n");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("unpin").arg("protostar");
+                })
+                .success();
+
+            assert!(!sandbox.path().join(".protolock").exists());
+        }
+    }
 }

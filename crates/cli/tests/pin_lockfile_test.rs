@@ -311,4 +311,39 @@ mod pin_lockfile {
             }));
         }
     }
+
+    mod disabled {
+        use super::*;
+
+        #[test]
+        fn removes_file_when_pinning() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "4.0.0""#);
+            sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"4.0.0\"\n");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("pin").arg("protostar").arg("5.0.0");
+                })
+                .success();
+
+            assert!(!sandbox.path().join(".protolock").exists());
+        }
+
+        #[test]
+        fn keeps_file_when_pinning_to_native_file() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "4.0.0""#);
+            sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"4.0.0\"\n");
+
+            sandbox.run_bin(|cmd| {
+                cmd.arg("pin")
+                    .arg("protostar")
+                    .arg("5.0.0")
+                    .arg("--tool-native");
+            });
+
+            assert!(sandbox.path().join(".protolock").exists());
+        }
+    }
 }

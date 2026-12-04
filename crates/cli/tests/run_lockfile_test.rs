@@ -217,4 +217,24 @@ mod run_lockfile {
             assert!(!assert.stderr().contains("Lockfile is immutable"));
         }
     }
+
+    mod disabled {
+        use super::*;
+
+        #[test]
+        fn keeps_file_when_auto_installing() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "5.10.0""#);
+            sandbox.create_file(".protolock", create_record("5.10.0", "5.10.0", None));
+
+            sandbox.run_bin(|cmd| {
+                cmd.arg("run")
+                    .arg("protostar")
+                    .env("PROTO_AUTO_INSTALL", "true");
+            });
+
+            assert!(is_installed(&sandbox, "5.10.0"));
+            assert!(sandbox.path().join(".protolock").exists());
+        }
+    }
 }

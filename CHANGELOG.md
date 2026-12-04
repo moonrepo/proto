@@ -75,6 +75,9 @@
   - A version being installed (or built from source) isn't in the manifest until the install finishes, so `proto clean` removed its directory as untracked, and the install was then recorded as installed with files missing. A stale version being reinstalled with `--force` could be removed too. `proto clean` and the MCP `uninstall_tool` tool now skip versions that are being installed.
   - `proto uninstall <tool>` removed every install directory and temporary file of the tool, including the lock and download of another install. It now fails while a version of the tool is being installed.
 - Fixed `proto uninstall <tool>` deleting the directory that a plugin installs versions into, when it isn't in `~/.proto` (like Rust's `~/.rustup/toolchains`), including everything proto didn't install there. `proto uninstall rust` deleted every rustup toolchain, even when Rust was never installed with proto. Only the versions proto tracks are now uninstalled, and the tool's directory in `~/.proto/tools` is deleted instead.
+- Fixed every command and shim deleting a `.protolock` whose config doesn't enable the lockfile.
+  - A shim that read `.prototools` while another command was rewriting it saw an empty config, and deleted the project's committed lockfile. In a read-only checkout (or when the lockfile belonged to another user), every command failed instead.
+  - A lockfile that isn't enabled is now only removed by `proto install` (not when auto-installing, or with `--immutable-lockfile`), `proto lock`, `proto pin`, `proto unpin`, and `proto uninstall`, and a lockfile that can't be removed is skipped.
 
 #### ⚙️ Internal
 

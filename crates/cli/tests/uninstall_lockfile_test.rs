@@ -343,4 +343,35 @@ unstable-lockfile = true
             assert!(!config.contains("protostar"));
         }
     }
+
+    mod disabled {
+        use super::*;
+
+        #[test]
+        fn removes_file_when_uninstalling() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "5.0.0""#);
+            sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"5.0.0\"\n");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("5.0.0");
+                })
+                .success();
+
+            // Installing removed it, so add it back
+            sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"5.0.0\"\n");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("uninstall")
+                        .arg("protostar")
+                        .arg("5.0.0")
+                        .arg("--yes");
+                })
+                .success();
+
+            assert!(!sandbox.path().join(".protolock").exists());
+        }
+    }
 }

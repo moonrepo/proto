@@ -264,6 +264,10 @@ pub struct ProtoFileManager {
     // Lockfiles keyed by the path of the config
     // in which they were enabled
     locks: BTreeMap<PathBuf, Arc<RwLock<ProtoLock>>>,
+
+    // Lockfiles that exist without their config enabling them,
+    // which only explicit flows that write lockfiles remove
+    disabled_locks: Vec<PathBuf>,
 }
 
 impl ProtoFileManager {
@@ -286,6 +290,7 @@ impl ProtoFileManager {
         let mut current_dir = Some(start_dir.as_ref());
         let mut entries = vec![];
         let mut locks = BTreeMap::default();
+        let mut disabled_locks = vec![];
 
         while let Some(dir) = current_dir {
             let is_end = end_dir.is_some_and(|end| end == dir);
@@ -365,7 +370,10 @@ impl ProtoFileManager {
 
                 inherited_lockfile = lockfile;
 
-                // An ignored lockfile is neither loaded nor removed
+                // An ignored lockfile is neither loaded nor removed. A disabled
+                // lockfile isn't removed here either, as loading happens on every
+                // command and shim (also in read-only checkouts), and a config
+                // read while it's being written would appear to disable it
                 if !lock_ignored
                     && location == PinLocation::Local
                     && file.exists
@@ -378,7 +386,7 @@ impl ProtoFileManager {
 
                     file.locked = true;
                 } else if !lock_ignored && lock_path.exists() {
-                    fs::remove_file(lock_path)?;
+                    disabled_locks.push(lock_path);
                 }
 
                 configs.push(file);
@@ -407,6 +415,7 @@ impl ProtoFileManager {
             global_config: Arc::new(OnceCell::new()),
             local_config: Arc::new(OnceCell::new()),
             locks,
+            disabled_locks,
         })
     }
 
@@ -472,6 +481,36 @@ impl ProtoFileManager {
                     .map_err(|_| ProtoConfigError::FailedLockfileLock)
             })
             .transpose()
+    }
+
+    /// Remove the lockfiles that exist without their config enabling them,
+    /// because the setting is off or missing, the config doesn't exist, or the
+    /// config is the user's. Lockfiles of other users in directories that
+    /// anyone can write to are kept. A lockfile that can't be removed (like in
+    /// a read-only checkout) is skipped.
+    ///
+    /// This should only be triggered from explicit flows that write lockfiles,
+    /// and never from loading. Returns the number of lockfiles removed.
+    pub fn remove_disabled_lockfiles(&self) -> usize {
+        let mut removed = 0;
+
+        for path in &self.disabled_locks {
+            match fs::remove_file(path) {
+                Ok(_) => {
+                    debug!(file = ?path, "Removed lockfile, as its config doesn't enable it");
+
+                    removed += 1;
+                }
+                Err(error) => {
+                    debug!(
+                        file = ?path,
+                        "Failed to remove lockfile that its config doesn't enable: {error}",
+                    );
+                }
+            };
+        }
+
+        removed
     }
 
     pub fn get_config_files(&self) -> Vec<&ProtoConfigFile> {
@@ -743,12 +782,16 @@ mod tests {
     fn keeps_lockfiles_of_other_users_in_shared_dirs() {
         let sandbox = create_sandbox(0o777, &[(".protolock", "")]);
 
-        load(&sandbox, false).unwrap();
+        load(&sandbox, false).unwrap().remove_disabled_lockfiles();
 
         assert!(sandbox.path().join("dir/.protolock").exists());
 
-        // While an own stale lockfile is removed
-        load(&sandbox, true).unwrap();
+        // While an own stale lockfile is removed (but only when requested)
+        let manager = load(&sandbox, true).unwrap();
+
+        assert!(sandbox.path().join("dir/.protolock").exists());
+
+        manager.remove_disabled_lockfiles();
 
         assert!(!sandbox.path().join("dir/.protolock").exists());
     }
@@ -772,6 +815,9 @@ mod tests {
         .unwrap();
 
         assert!(!get_config(&manager, &sandbox).locked);
+
+        manager.remove_disabled_lockfiles();
+
         assert!(sandbox.path().join("dir/.protolock").exists());
     }
 

@@ -162,4 +162,67 @@ mod debug_config_lockfile {
             assert!(predicate::str::contains(r#""spec": "5.0.0""#).eval(&output));
         }
     }
+
+    // Loading configs must never remove a lockfile, as it happens on every
+    // command and shim, also against read-only checkouts
+    mod disabled {
+        use super::*;
+
+        #[test]
+        fn keeps_file() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "4.0.0""#);
+            sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"4.0.0\"\n");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("debug").arg("config");
+                })
+                .success();
+
+            assert!(sandbox.path().join(".protolock").exists());
+        }
+
+        #[test]
+        fn keeps_file_if_config_is_empty() {
+            let sandbox = create_empty_proto_sandbox();
+            // What a reader sees while the config is being rewritten
+            sandbox.create_file(".prototools", "");
+            sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"4.0.0\"\n");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("debug").arg("config");
+                })
+                .success();
+
+            assert!(sandbox.path().join(".protolock").exists());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn doesnt_fail_in_read_only_dirs() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file("project/.prototools", r#"protostar = "4.0.0""#);
+            sandbox.create_file(
+                "project/.protolock",
+                "[[tools.protostar]]\nspec = \"4.0.0\"\n",
+            );
+
+            let project = sandbox.path().join("project");
+
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("debug").arg("config").current_dir(&project);
+            });
+
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            assert.success();
+            assert!(project.join(".protolock").exists());
+        }
+    }
 }

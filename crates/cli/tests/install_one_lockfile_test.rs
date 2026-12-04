@@ -1347,4 +1347,106 @@ version = "5.0.0"
                 .stderr(predicate::str::contains("cannot be used with"));
         }
     }
+
+    // A lockfile that the config doesn't enable is removed by explicit
+    // install flows only, and never when loading configs
+    mod disabled {
+        use super::*;
+
+        const STRAY_LOCKFILE: &str = "[[tools.protostar]]\nspec = \"5.0.0\"\nversion = \"5.0.0\"\n";
+
+        fn create_disabled_sandbox(dir: &str) -> ProtoSandbox {
+            let sandbox = create_empty_proto_sandbox();
+
+            // Like after removing `lockfile = true` from the config
+            sandbox.create_file(format!("{dir}/.prototools"), r#"protostar = "5.0.0""#);
+            sandbox.create_file(format!("{dir}/.protolock"), STRAY_LOCKFILE);
+
+            sandbox
+        }
+
+        #[test]
+        fn removes_file_when_installing() {
+            let sandbox = create_disabled_sandbox(".");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("5.0.0");
+                })
+                .success();
+
+            assert!(!sandbox.path().join(".protolock").exists());
+        }
+
+        #[test]
+        fn removes_file_when_installing_all() {
+            let sandbox = create_disabled_sandbox(".");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install");
+                })
+                .success();
+
+            assert!(!sandbox.path().join(".protolock").exists());
+        }
+
+        #[test]
+        fn keeps_file_when_immutable() {
+            let sandbox = create_disabled_sandbox(".");
+
+            // The install is verified against the lockfile of a nested project
+            sandbox.create_file(
+                "project/.prototools",
+                "protostar = \"5.0.0\"\n\n[settings]\nlockfile = true\n",
+            );
+            sandbox.create_file(
+                "project/.protolock",
+                format!(
+                    "[[tools.protostar]]\nos = \"{}\"\narch = \"{}\"\nspec = \"5.0.0\"\nversion = \"5.0.0\"\nchecksum = \"{}\"\n",
+                    SystemOS::default(),
+                    SystemArch::default(),
+                    mocked_tool_checksum("5.0.0")
+                ),
+            );
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("5.0.0")
+                        .arg("--immutable-lockfile")
+                        .current_dir(sandbox.path().join("project"));
+                })
+                .success();
+
+            assert_eq!(
+                std::fs::read_to_string(sandbox.path().join(".protolock")).unwrap(),
+                STRAY_LOCKFILE
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn doesnt_fail_if_file_cant_be_removed() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let sandbox = create_disabled_sandbox("project");
+            let project = sandbox.path().join("project");
+
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("install")
+                    .arg("protostar")
+                    .arg("5.0.0")
+                    .current_dir(&project);
+            });
+
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            assert.success();
+            assert!(project.join(".protolock").exists());
+        }
+    }
 }
