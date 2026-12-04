@@ -83,8 +83,11 @@ async fn try_uninstall_all(tool: &mut ToolRecord) -> miette::Result<()> {
 
     manager.sync_manifest().await?;
 
-    // Delete inventory
-    fs::remove_dir_all(tool.get_inventory_dir())?;
+    // Delete inventory. When the plugin overrides where versions are installed
+    // (like Rust's `~/.rustup/toolchains`), that directory is owned by another
+    // program and holds more than proto installed, so only the versions in the
+    // manifest have been removed (above), and our own directory is deleted
+    fs::remove_dir_all(tool.inventory.get_original_dir())?;
 
     // Delete temporary files, but not those of an install that has started
     // since, as that would remove its lock and in-flight download, and then
@@ -113,7 +116,9 @@ async fn uninstall_all(session: ProtoSession, args: UninstallArgs) -> SessionRes
     let skip_prompts = session.should_skip_prompts();
     let mut confirmed = false;
 
-    if !tool.get_inventory_dir().exists() {
+    // Not the inventory directory, as an overridden one may exist without
+    // proto having installed anything into it
+    if !tool.inventory.get_original_dir().exists() {
         if !args.quiet {
             session.console.notice(
                 Variant::Caution,

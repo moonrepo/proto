@@ -74,6 +74,7 @@
 - Fixed `proto clean` (and the `auto-clean` setting) and `proto uninstall <tool>` removing the files of an install that's in progress in another process.
   - A version being installed (or built from source) isn't in the manifest until the install finishes, so `proto clean` removed its directory as untracked, and the install was then recorded as installed with files missing. A stale version being reinstalled with `--force` could be removed too. `proto clean` and the MCP `uninstall_tool` tool now skip versions that are being installed.
   - `proto uninstall <tool>` removed every install directory and temporary file of the tool, including the lock and download of another install. It now fails while a version of the tool is being installed.
+- Fixed `proto uninstall <tool>` deleting the directory that a plugin installs versions into, when it isn't in `~/.proto` (like Rust's `~/.rustup/toolchains`), including everything proto didn't install there. `proto uninstall rust` deleted every rustup toolchain, even when Rust was never installed with proto. Only the versions proto tracks are now uninstalled, and the tool's directory in `~/.proto/tools` is deleted instead.
 
 #### ⚙️ Internal
 

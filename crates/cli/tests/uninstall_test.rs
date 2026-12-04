@@ -222,4 +222,96 @@ mod uninstall {
             assert!(!sandbox.path().join(".proto/shims/protostar").exists());
         }
     }
+
+    mod override_dir {
+        use super::*;
+        use proto_core::warpgate::{PluginLocator, find_debug_locator};
+        use proto_core::{ToolManifest, ToolManifestVersion, VersionSpec};
+
+        // Versions are installed into `~/toolchains` (like Rust's `~/.rustup/toolchains`),
+        // which also holds directories that proto doesn't manage
+        fn create_override_sandbox() -> ProtoSandbox {
+            let sandbox = create_empty_proto_sandbox();
+            let plugin = match find_debug_locator("proto_api_usage")
+                .expect("Test plugins not available. Run `just build-wasm` to build them!")
+            {
+                PluginLocator::File(file) => file.file.replace('\\', "/"),
+                _ => unreachable!(),
+            };
+
+            sandbox.create_file(
+                ".prototools",
+                format!(
+                    r#"
+[plugins.tools]
+api-usage = "{plugin}"
+
+[settings]
+builtin-backends = false
+builtin-tools = false
+
+[tools.api-usage]
+inventory-override-dir = "toolchains"
+"#
+                ),
+            );
+
+            sandbox.create_file(".home/toolchains/unmanaged/file", "");
+
+            sandbox
+        }
+
+        #[test]
+        fn only_removes_tracked_versions_and_the_original_dir() {
+            let sandbox = create_override_sandbox();
+
+            ToolManifest::update_at(
+                sandbox.path().join(".proto/tools/api-usage/manifest.json"),
+                |manifest| {
+                    manifest.add_version(
+                        &VersionSpec::parse("1.0.0").unwrap(),
+                        ToolManifestVersion::default(),
+                    );
+                },
+            )
+            .unwrap();
+
+            sandbox.create_file(".home/toolchains/1.0.0/file", "");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("uninstall").arg("api-usage").arg("--yes");
+                })
+                .success();
+
+            assert!(!sandbox.path().join(".home/toolchains/1.0.0").exists());
+            assert!(
+                sandbox
+                    .path()
+                    .join(".home/toolchains/unmanaged/file")
+                    .exists()
+            );
+            assert!(!sandbox.path().join(".proto/tools/api-usage").exists());
+        }
+
+        #[test]
+        fn doesnt_uninstall_if_not_installed() {
+            let sandbox = create_override_sandbox();
+
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("uninstall").arg("api-usage").arg("--yes");
+            });
+
+            assert
+                .failure()
+                .stderr(predicate::str::contains("has not been installed locally"));
+
+            assert!(
+                sandbox
+                    .path()
+                    .join(".home/toolchains/unmanaged/file")
+                    .exists()
+            );
+        }
+    }
 }
