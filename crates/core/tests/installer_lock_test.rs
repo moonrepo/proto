@@ -574,6 +574,143 @@ mod installer_verify {
     }
 }
 
+mod installer_insecure_url {
+    use super::*;
+    use proto_core::flow::install::is_insecure_url;
+    use std::path::PathBuf;
+
+    fn write_insecure_config(sandbox: &Sandbox, prebuilt_url: &str, extra: &str) {
+        sandbox.create_file(
+            ".prototools",
+            format!(
+                r#"
+api-usage = "1"
+
+[settings]
+lockfile = true
+
+[settings.http]
+retry-count = 0
+{extra}
+
+[tools.api-usage]
+prebuilt-url = "{prebuilt_url}"
+"#
+            ),
+        );
+    }
+
+    // Returns the product directory and the install's error
+    async fn install_insecure(sandbox: &Sandbox) -> (PathBuf, ProtoInstallError) {
+        let proto = create_proto(sandbox);
+        let tool = load_tool(&proto, "x64-linux").await;
+        let spec = resolved_spec("1", "1.0.0");
+        let installer = Installer::new(&tool, &spec);
+        let error = installer
+            .install(InstallOptions::default())
+            .await
+            .unwrap_err();
+
+        (installer.product_dir, error)
+    }
+
+    #[test]
+    fn detects_insecure_urls() {
+        for url in [
+            "http://example.com/tool.tar.gz",
+            "HTTP://example.com/tool.tar.gz",
+            "http://localhost.example.com/tool.tar.gz",
+            "http://192.168.1.10:8080/tool.tar.gz",
+            "http://[2001:db8::1]/tool.tar.gz",
+        ] {
+            assert!(is_insecure_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn allows_secure_and_loopback_urls() {
+        for url in [
+            "https://example.com/tool.tar.gz",
+            "http://localhost:8080/tool.tar.gz",
+            "http://LOCALHOST/tool.tar.gz",
+            "http://localhost./tool.tar.gz",
+            "http://mirror.localhost/tool.tar.gz",
+            "http://127.0.0.1:8080/tool.tar.gz",
+            "http://127.1.2.3/tool.tar.gz",
+            "http://[::1]:8080/tool.tar.gz",
+        ] {
+            assert!(!is_insecure_url(url), "{url}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_an_insecure_download_url() {
+        let sandbox = create_empty_sandbox();
+        write_insecure_config(&sandbox, "http://example.invalid", "");
+
+        let (product_dir, error) = install_insecure(&sandbox).await;
+
+        assert!(
+            matches!(&error, ProtoInstallError::InsecureUrl { url, .. } if url.starts_with("http://example.invalid/")),
+            "{error}"
+        );
+        assert!(!product_dir.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_rewritten_to_an_insecure_url() {
+        let sandbox = create_empty_sandbox();
+        write_insecure_config(
+            &sandbox,
+            "https://example.invalid",
+            r#"
+[settings.url-rewrites]
+"^https://example\\.invalid" = "http://mirror.invalid"
+"#,
+        );
+
+        let (_, error) = install_insecure(&sandbox).await;
+
+        assert!(
+            matches!(&error, ProtoInstallError::InsecureUrl { url, .. } if url.starts_with("http://mirror.invalid/")),
+            "{error}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn downloads_from_an_insecure_url_when_allowed() {
+        let sandbox = create_empty_sandbox();
+        write_insecure_config(
+            &sandbox,
+            "http://example.invalid",
+            "allow-insecure-urls = true",
+        );
+
+        let (_, error) = install_insecure(&sandbox).await;
+
+        // The download is attempted, but the host doesn't exist
+        assert!(
+            !matches!(error, ProtoInstallError::InsecureUrl { .. }),
+            "{error}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn downloads_from_a_loopback_url() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let proto = create_proto(&sandbox);
+        let tool = load_tool(&proto, "x64-linux").await;
+        let spec = resolved_spec("1", "1.0.0");
+
+        assert!(server.url.starts_with("http://127.0.0.1:"));
+
+        lock(&tool, &spec).await.unwrap();
+
+        assert_eq!(server.requests(), 1);
+    }
+}
+
 mod manager_install {
     use super::*;
     use proto_core::flow::manage::Manager;
