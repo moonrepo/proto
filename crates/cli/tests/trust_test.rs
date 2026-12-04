@@ -691,7 +691,7 @@ customtool = "file://./custom.wasm"
 
             sandbox.create_file(
                 ".prototools",
-                format!("[plugins.tools]\nmytool = \"{locator}\"\n"),
+                format!("[plugins.tools]\nmytool = '{locator}'\n"),
             );
             sandbox.create_file("repo/.prototools", repo_config);
 
