@@ -1108,6 +1108,44 @@ primary-exe = "bin/api-usage"
         // Runs within the install directory, once moved into place
         assert!(product_dir.join("post-ran").exists());
     }
+
+    // Another user could otherwise replace a tool's files
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn strips_group_and_other_write_access() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let sandbox = create_empty_sandbox();
+        let source_dir = sandbox.path().join("archive-source");
+        let archive_file = sandbox.path().join("archive.tar.gz");
+        let mut archiver = Archiver::new(&source_dir, &archive_file);
+
+        for (name, mode) in [("bin/api-usage", 0o777), ("share/data.txt", 0o666)] {
+            let file = source_dir.join(name);
+
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "#!/bin/sh").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+
+            archiver.add_source_file(name, None);
+        }
+
+        archiver.set_prefix("tool-1.0.0");
+        archiver.pack_from_ext().unwrap();
+
+        let server = spawn_file_server(std::fs::read(archive_file).unwrap());
+        write_archive_config(&sandbox, &server, "");
+
+        let (product_dir, _, result) = install(&sandbox, false).await;
+
+        result.unwrap();
+
+        for (name, mode) in [("bin/api-usage", 0o755), ("share/data.txt", 0o644)] {
+            let metadata = std::fs::metadata(product_dir.join(name)).unwrap();
+
+            assert_eq!(metadata.permissions().mode() & 0o777, mode, "{name}");
+        }
+    }
 }
 
 mod manager_install {

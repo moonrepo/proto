@@ -5233,9 +5233,9 @@ dependencies = [
 
 [[package]]
 name = "starbase_archive"
-version = "0.14.8"
+version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3c84b35e617a2c73d0164980403113f5f0bb174b272c51341faaaa8a91790bf"
+checksum = "2d4f0913af315b219833becfd790023b1b04b7c7b2e5f9fefce01c4799d1bdd0"
 dependencies = [
  "binstall-tar",
  "bzip2",
