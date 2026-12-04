@@ -49,6 +49,7 @@
 - Fixed configs and lockfiles created by another user in a directory that anyone can write to (like `/tmp`) applying to every directory below it. Their pins and aliases were used, an invalid config made every proto command and shim fail, and proto failed trying to remove such a lockfile. On Unix, these files are now ignored.
 - Fixed plugins (including TOML schema plugins) being able to name an executable `proto` or `proto-shim`, which replaced proto's own binary, or use `..` in a name to create files outside of `~/.proto/bin` and `~/.proto/shims`. Executable names must now be a single file name that isn't reserved by proto, and executable paths must be relative to, and within, the tool's install directory.
 - Fixed `proto install <tool> latest --pin <location>` pinning to the location from the `pin-latest` setting instead of the one passed to `--pin`. An explicit `--pin` now takes precedence.
+- Fixed a download being unpacked, and the plugin's post-install script run, before the download was compared against the checksum in `.protolock`. A host serving a different archive alongside a matching checksum file had its archive extracted and its script executed before the mismatch was reported, including with `--immutable-lockfile`. The download is now compared first.
 
 ## 0.64.2
 
