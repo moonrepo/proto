@@ -714,40 +714,63 @@ prebuilt-url = "{prebuilt_url}"
 
 mod installer_file_names {
     use super::*;
-    use proto_core::flow::install::get_download_file_name;
     use std::path::PathBuf;
 
-    #[test]
-    fn reduces_names_to_their_file_name() {
-        for (name, expected) in [
-            ("tool.tar.gz", "tool.tar.gz"),
-            ("dist/tool.tar.gz", "tool.tar.gz"),
-            ("../tool.tar.gz", "tool.tar.gz"),
-            ("../../../tool.tar.gz", "tool.tar.gz"),
-            ("/tmp/tool.tar.gz", "tool.tar.gz"),
-            ("./tool.tar.gz", "tool.tar.gz"),
-            ("tool.tar.gz/", "tool.tar.gz"),
-        ] {
-            assert_eq!(get_download_file_name(name), Some(expected), "{name}");
+    // Resolve the names that a plugin may give a download (or its checksum)
+    async fn resolve_file_names(names: &[&str]) -> Vec<Option<String>> {
+        let sandbox = create_empty_sandbox();
+        let proto = create_proto(&sandbox);
+        let tool = load_tool_with_plugin(&proto, "api-usage", "proto_api_usage").await;
+        let spec = resolved_spec("1", "1.0.0");
+        let installer = Installer::new(&tool, &spec);
+
+        names
+            .iter()
+            .map(|name| {
+                installer
+                    .resolve_file_name(Some(&name.to_string()), "https://example.com/unused")
+                    .ok()
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reduces_names_to_their_file_name() {
+        let names = [
+            "tool.tar.gz",
+            "dist/tool.tar.gz",
+            "../tool.tar.gz",
+            "../../../tool.tar.gz",
+            "/tmp/tool.tar.gz",
+            "./tool.tar.gz",
+            "tool.tar.gz/",
+        ];
+
+        for (name, resolved) in names.iter().zip(resolve_file_names(&names).await) {
+            assert_eq!(resolved.as_deref(), Some("tool.tar.gz"), "{name}");
         }
     }
 
     #[cfg(windows)]
-    #[test]
-    fn reduces_windows_names_to_their_file_name() {
-        for name in [
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reduces_windows_names_to_their_file_name() {
+        let names = [
             "C:\\Windows\\tool.zip",
             "..\\..\\tool.zip",
             "\\\\server\\share\\tool.zip",
-        ] {
-            assert_eq!(get_download_file_name(name), Some("tool.zip"), "{name}");
+        ];
+
+        for (name, resolved) in names.iter().zip(resolve_file_names(&names).await) {
+            assert_eq!(resolved.as_deref(), Some("tool.zip"), "{name}");
         }
     }
 
-    #[test]
-    fn returns_none_without_a_file_name() {
-        for name in ["", ".", "..", "/", "dist/..", "../.."] {
-            assert_eq!(get_download_file_name(name), None, "{name}");
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_without_a_file_name() {
+        let names = ["", ".", "..", "/", "dist/..", "../.."];
+
+        for (name, resolved) in names.iter().zip(resolve_file_names(&names).await) {
+            assert_eq!(resolved, None, "{name}");
         }
     }
 
