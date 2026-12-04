@@ -1404,4 +1404,103 @@ lockfile = true
             }
         }
     }
+
+    mod concurrency {
+        use super::*;
+        use std::io::{Seek, Write};
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::Duration;
+
+        // A config is rewritten in place (truncated, then written) while holding
+        // an exclusive lock, so loading must wait for it to never see it empty
+        #[test]
+        fn waits_for_a_config_being_written() {
+            let sandbox = create_empty_sandbox();
+            let config_path = sandbox.path().join(".prototools");
+            let content = "node = \"20.0.0\"\n\n[settings]\nlockfile = true\n";
+
+            sandbox.create_file(".prototools", content);
+            sandbox.create_file(".protolock", "[[tools.node]]\nspec = \"20.0.0\"\n");
+
+            let (locked_tx, locked_rx) = mpsc::channel();
+
+            let writer = thread::spawn({
+                let config_path = config_path.clone();
+
+                move || {
+                    let mut file = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&config_path)
+                        .unwrap();
+
+                    file.lock().unwrap();
+                    file.set_len(0).unwrap();
+                    file.rewind().unwrap();
+                    locked_tx.send(()).unwrap();
+
+                    thread::sleep(Duration::from_millis(250));
+
+                    file.write_all(content.as_bytes()).unwrap();
+                    file.unlock().unwrap();
+                }
+            });
+
+            locked_rx.recv().unwrap();
+
+            let manager = ProtoFileManager::load(
+                sandbox.path(),
+                Some(sandbox.path().parent().unwrap()),
+                None,
+            )
+            .unwrap();
+
+            writer.join().unwrap();
+
+            let file = &manager.entries[0].configs[0];
+
+            assert!(file.locked);
+            assert!(
+                file.config
+                    .versions
+                    .as_ref()
+                    .is_some_and(|versions| versions.contains_key("node"))
+            );
+            assert!(manager.get_lock(&config_path).unwrap().is_some());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn loads_read_only_configs() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let sandbox = create_empty_sandbox();
+            let project = sandbox.path().join("project");
+
+            sandbox.create_file("project/.prototools", "node = \"20.0.0\"");
+
+            std::fs::set_permissions(
+                project.join(".prototools"),
+                std::fs::Permissions::from_mode(0o444),
+            )
+            .unwrap();
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+            let result =
+                ProtoFileManager::load(&project, Some(sandbox.path().parent().unwrap()), None);
+
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            let manager = result.unwrap();
+
+            assert!(
+                manager.entries[0].configs[0]
+                    .config
+                    .versions
+                    .as_ref()
+                    .is_some_and(|versions| versions.contains_key("node"))
+            );
+        }
+    }
 }
