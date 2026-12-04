@@ -71,6 +71,9 @@
 - Fixed installs and uninstalls of a tool running at the same time (like installing two Node.js versions in different terminals) overwriting each other's changes to the tool's manifest (`~/.proto/tools/<tool>/manifest.json`).
   - A version installed while another install was downloading was dropped from the manifest, so proto no longer saw it as installed, and `proto clean` removed it. A version uninstalled during an install was added back, though its files were gone. Each change is now applied to the latest manifest on disk, while holding a lock.
   - An interrupted write could leave the manifest empty, which forgot every installed version (and `proto clean` then removed them all), or invalid, which made every command for the tool fail. The manifest is now replaced atomically.
+- Fixed `proto clean` (and the `auto-clean` setting) and `proto uninstall <tool>` removing the files of an install that's in progress in another process.
+  - A version being installed (or built from source) isn't in the manifest until the install finishes, so `proto clean` removed its directory as untracked, and the install was then recorded as installed with files missing. A stale version being reinstalled with `--force` could be removed too. `proto clean` and the MCP `uninstall_tool` tool now skip versions that are being installed.
+  - `proto uninstall <tool>` removed every install directory and temporary file of the tool, including the lock and download of another install. It now fails while a version of the tool is being installed.
 
 #### ⚙️ Internal
 

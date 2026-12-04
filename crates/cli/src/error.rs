@@ -212,6 +212,16 @@ pub enum ProtoCliError {
     )]
     ShellPowerShellNotSupported,
 
+    // UNINSTALL
+    #[diagnostic(
+        code(proto::commands::uninstall::install_in_progress),
+        help = "Try again once the install has finished."
+    )]
+    #[error(
+        "Unable to uninstall all versions of {tool}, as a version is currently being installed by another process."
+    )]
+    UninstallAllInstallInProgress { tool: String },
+
     // UPGRADE
     #[diagnostic(code(proto::commands::upgrade::failed))]
     #[error("Failed to upgrade proto, {} binary could not be located after download!", .bin.style(Style::Shell))]

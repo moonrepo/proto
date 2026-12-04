@@ -264,4 +264,78 @@ mod clean {
         );
         assert!(sandbox.path().join(".proto/tools/protostar/1.0.0").exists());
     }
+
+    #[test]
+    fn doesnt_clean_versions_being_installed() {
+        use starbase_utils::{fs as sfs, hash};
+
+        // Cleaning everything loads all tools, so share the plugin store
+        let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+
+        for version in ["1.0.0", "2.0.0"] {
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg(version)
+                        .timeout(Duration::from_mins(5));
+                })
+                .success();
+        }
+
+        let stale_time = SystemTime::now()
+            .checked_sub(Duration::from_secs(86400 * 2))
+            .unwrap()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+
+        // Stale versions, where 1.0.0 is being reinstalled (`--force`)
+        sandbox.create_file(
+            ".proto/tools/protostar/1.0.0/.last-used",
+            stale_time.to_string(),
+        );
+        sandbox.create_file(
+            ".proto/tools/protostar/2.0.0/.last-used",
+            stale_time.to_string(),
+        );
+
+        // Untracked versions, where 3.0.0 is being installed
+        sandbox.create_file(".proto/tools/protostar/3.0.0/file", "");
+        sandbox.create_file(".proto/tools/protostar/4.0.0/file", "");
+
+        // Installs hold a lock on the version's temp directory
+        let lock_version = |version: &str| {
+            sfs::lock_directory(
+                sandbox
+                    .path()
+                    .join(".proto/temp/protostar")
+                    .join(hash::base64::from_bytes(version)),
+            )
+            .unwrap()
+        };
+        let _lock1 = lock_version("1.0.0");
+        let _lock3 = lock_version("3.0.0");
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("clean")
+                    .arg("--yes")
+                    .arg("tools")
+                    .arg("--days")
+                    .arg("1")
+                    .timeout(Duration::from_mins(5));
+            })
+            .success();
+
+        assert!(sandbox.path().join(".proto/tools/protostar/1.0.0").exists());
+        assert!(!sandbox.path().join(".proto/tools/protostar/2.0.0").exists());
+        assert!(
+            sandbox
+                .path()
+                .join(".proto/tools/protostar/3.0.0/file")
+                .exists()
+        );
+        assert!(!sandbox.path().join(".proto/tools/protostar/4.0.0").exists());
+    }
 }

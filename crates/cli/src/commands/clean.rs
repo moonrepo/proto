@@ -120,6 +120,10 @@ pub async fn clean_tool(
 
             let version = parse_product_dir_name(dir_name)?;
 
+            if is_being_installed(&tool, &version) {
+                continue;
+            }
+
             if !tool.inventory.manifest.versions.contains_key(&version) {
                 debug!(
                     "Version {} not found in manifest, removing",
@@ -144,6 +148,10 @@ pub async fn clean_tool(
                 color::hash(version.to_string())
             );
 
+            continue;
+        }
+
+        if is_being_installed(&tool, version) {
             continue;
         }
 
@@ -204,19 +212,21 @@ pub async fn clean_tool(
         let mut manager = Manager::new(&mut tool);
 
         for (dir, version) in versions_to_clean {
-            cleaned.push(StaleTool {
-                dir,
-                id: tool_id.clone(),
-                version: version.clone(),
-            });
-
             // Cleaning stale versions is local housekeeping, so keep
             // records in the lockfile, as the version may still be
             // required by a config and used on other machines
-            let mut spec = ToolSpec::new_resolved(version);
+            let mut spec = ToolSpec::new_resolved(version.clone());
             spec.update_lockfile = false;
 
-            manager.uninstall(&mut spec).await?;
+            // Returns false when an install of the version has
+            // started since it was found (like during the prompt)
+            if manager.uninstall(&mut spec).await? {
+                cleaned.push(StaleTool {
+                    dir,
+                    id: tool_id.clone(),
+                    version,
+                });
+            }
         }
 
         manager.sync_manifest().await?;
@@ -225,6 +235,21 @@ pub async fn clean_tool(
     }
 
     Ok(cleaned)
+}
+
+// A version that another process is currently installing (or reinstalling)
+// isn't in the manifest yet, or is about to be replaced, so leave it alone
+fn is_being_installed(tool: &Tool, version: &VersionSpec) -> bool {
+    let installing = tool.is_installing(&ToolSpec::new_resolved(version.to_owned()));
+
+    if installing {
+        debug!(
+            "Version {} is currently being installed by another process, skipping",
+            color::hash(version.to_string())
+        );
+    }
+
+    installing
 }
 
 // Directory names are encoded versions (see `Inventory::get_product_dir`),

@@ -295,7 +295,7 @@ impl Tool {
         let installed = spec.version.as_ref().is_some_and(|v| {
             !v.is_latest() && self.inventory.manifest.installed_versions.contains(v)
         }) && dir.exists()
-            && (holds_install_lock || !fs::is_dir_locked(self.get_version_temp_dir(spec)));
+            && (holds_install_lock || !self.is_installing(spec));
 
         if installed {
             debug!(
@@ -308,6 +308,26 @@ impl Tool {
         }
 
         installed
+    }
+
+    /// Return true if another process is currently installing the version,
+    /// as it holds the install lock on the version's temp directory. This
+    /// *requires* the spec to have been resolved before hand. A process that
+    /// holds the lock itself also receives true.
+    pub fn is_installing(&self, spec: &ToolSpec) -> bool {
+        fs::is_dir_locked(self.get_version_temp_dir(spec))
+    }
+
+    /// Return true if another process is currently installing any version
+    /// of this tool. See [`Tool::is_installing`] for more information.
+    pub fn is_installing_any(&self) -> bool {
+        let Ok(entries) = fs::read_dir(self.get_temp_dir()) else {
+            return false;
+        };
+
+        entries
+            .iter()
+            .any(|entry| entry.path().is_dir() && fs::is_dir_locked(entry.path()))
     }
 
     /// Convert a virtual path to a real path.
