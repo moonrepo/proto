@@ -130,6 +130,12 @@ impl<'tool> Manager<'tool> {
             return Ok(InstallOutcome::InstalledConcurrently);
         }
 
+        // An existing directory may be a live install of this version (when
+        // forced), or of another version that shares its directory (one that
+        // only differs by case on a case-insensitive file system)
+        let product_dir = self.tool.get_product_dir(spec);
+        let product_dir_existed = product_dir.exists();
+
         let record = match Installer::new(self.tool, spec).install(options).await {
             // Update lock record with resolved spec information
             Ok(Some(mut record)) => {
@@ -142,18 +148,18 @@ impl<'tool> Manager<'tool> {
             Ok(None) => {
                 return Ok(InstallOutcome::AlreadyInstalled);
             }
-            // Clean up our partial install if it failed. This can never
-            // delete a live install: reaching the installer requires the
-            // version to not be installed, or `force` to be set, in which
-            // case the directory contents are already suspect
+            // Clean up our partial install if it failed, but only when this
+            // install created the directory, so that a live install is kept
             Err(error) => {
-                debug!(
-                    tool = self.tool.context.as_str(),
-                    install_dir = ?self.tool.get_product_dir(spec),
-                    "Failed to install tool, cleaning up",
-                );
+                if !product_dir_existed {
+                    debug!(
+                        tool = self.tool.context.as_str(),
+                        install_dir = ?product_dir,
+                        "Failed to install tool, cleaning up",
+                    );
 
-                let _ = fs::remove_dir_all(self.tool.get_product_dir(spec));
+                    let _ = fs::remove_dir_all(&product_dir);
+                }
 
                 return Err(error.into());
             }

@@ -4,6 +4,7 @@ use clap::{Args, ValueEnum};
 use iocraft::prelude::element;
 use proto_core::ToolSpec;
 use proto_core::flow::manage::Manager;
+use proto_core::layout::decode_product_dir_name;
 use proto_core::reporter::NoticeOutput;
 use proto_core::{PROTO_PLUGIN_KEY, Tool, VersionSpec, flow::resolve::ProtoResolveError};
 use proto_shim::get_exe_file_name;
@@ -117,12 +118,7 @@ pub async fn clean_tool(
                 continue;
             }
 
-            let version = VersionSpec::parse(&dir_name).map_err(|error| {
-                ProtoResolveError::InvalidVersionSpec {
-                    version: dir_name,
-                    error: Box::new(error),
-                }
-            })?;
+            let version = parse_product_dir_name(dir_name)?;
 
             if !tool.inventory.manifest.versions.contains_key(&version) {
                 debug!(
@@ -201,11 +197,15 @@ pub async fn clean_tool(
 
     if skip_prompts || confirmed {
         let tool_id = tool.get_id().to_string();
+        let versions_to_clean = versions_to_clean
+            .into_iter()
+            .map(|version| (tool.inventory.get_product_dir(&version), version))
+            .collect::<Vec<_>>();
         let mut manager = Manager::new(&mut tool);
 
-        for version in versions_to_clean {
+        for (dir, version) in versions_to_clean {
             cleaned.push(StaleTool {
-                dir: inventory_dir.join(version.to_string()),
+                dir,
                 id: tool_id.clone(),
                 version: version.clone(),
             });
@@ -227,6 +227,20 @@ pub async fn clean_tool(
     Ok(cleaned)
 }
 
+// Directory names are encoded versions (see `Inventory::get_product_dir`),
+// so decode them first. A name that isn't encoded fails to parse as-is
+fn parse_product_dir_name(dir_name: String) -> Result<VersionSpec, ProtoResolveError> {
+    VersionSpec::parse(
+        decode_product_dir_name(&dir_name)
+            .as_ref()
+            .unwrap_or(&dir_name),
+    )
+    .map_err(|error| ProtoResolveError::InvalidVersionSpec {
+        version: dir_name,
+        error: Box::new(error),
+    })
+}
+
 #[instrument(skip(session))]
 pub async fn clean_proto_tool(session: &ProtoSession, days: u64) -> miette::Result<Vec<StaleTool>> {
     let duration = Duration::from_secs(86400 * days);
@@ -243,12 +257,7 @@ pub async fn clean_proto_tool(session: &ProtoSession, days: u64) -> miette::Resu
         let proto_file = tool_dir.join(get_exe_file_name("proto"));
         let dir_name = fs::file_name(&tool_dir);
 
-        let version = VersionSpec::parse(&dir_name).map_err(|error| {
-            ProtoResolveError::InvalidVersionSpec {
-                version: dir_name,
-                error: Box::new(error),
-            }
-        })?;
+        let version = parse_product_dir_name(dir_name)?;
 
         let is_stale = if proto_file.exists() {
             fs::is_stale(proto_file, true, duration)?

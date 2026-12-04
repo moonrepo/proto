@@ -227,4 +227,41 @@ mod clean {
         assert!(!sandbox.path().join(".proto/tools/protostar/2.0.0").exists());
         assert!(sandbox.path().join(".proto/tools/protostar/3.0.0").exists());
     }
+
+    #[test]
+    fn cleans_untracked_versions_with_an_encoded_name() {
+        // Cleaning everything loads all tools, so share the plugin store
+        let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install")
+                    .arg("protostar")
+                    .arg("1.0.0")
+                    .timeout(Duration::from_mins(5));
+            })
+            .success();
+
+        // The directory of alias `lts/iron`, which isn't in the manifest
+        sandbox.create_file(".proto/tools/protostar/lts%2Firon/file", "");
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("clean")
+                    .arg("--yes")
+                    .arg("tools")
+                    .arg("--days")
+                    .arg("1")
+                    .timeout(Duration::from_mins(5));
+            })
+            .success();
+
+        assert!(
+            !sandbox
+                .path()
+                .join(".proto/tools/protostar/lts%2Firon")
+                .exists()
+        );
+        assert!(sandbox.path().join(".proto/tools/protostar/1.0.0").exists());
+    }
 }

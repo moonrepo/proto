@@ -50,6 +50,9 @@
 - Fixed plugins (including TOML schema plugins) being able to name an executable `proto` or `proto-shim`, which replaced proto's own binary, or use `..` in a name to create files outside of `~/.proto/bin` and `~/.proto/shims`. Executable names must now be a single file name that isn't reserved by proto, and executable paths must be relative to, and within, the tool's install directory.
 - Fixed `proto install <tool> latest --pin <location>` pinning to the location from the `pin-latest` setting instead of the one passed to `--pin`. An explicit `--pin` now takes precedence.
 - Fixed a download being unpacked, and the plugin's post-install script run, before the download was compared against the checksum in `.protolock`. A host serving a different archive alongside a matching checksum file had its archive extracted and its script executed before the mismatch was reported, including with `--immutable-lockfile`. The download is now compared first.
+- Fixed a failed install removing the directory of an existing install.
+  - A version that only differed by a trailing `-` or `.` (like `20.11.0--`) used the directory of another version (like `20.11.0`). As shims and `proto run` use a pinned version without checking that it exists, a config that pinned `20.11.0--` with `auto-install` enabled installed into `20.11.0`, or removed it when the download failed. Every version now has a directory of its own, and typical versions keep their directory names.
+  - A failed install now only removes the directory when it created it, so a failed `--force` reinstall keeps the existing install.
 
 ## 0.64.2
 

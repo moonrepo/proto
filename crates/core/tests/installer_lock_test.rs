@@ -573,3 +573,81 @@ mod installer_verify {
         assert!(installer.product_dir.exists());
     }
 }
+
+mod manager_install {
+    use super::*;
+    use proto_core::flow::manage::Manager;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failing_install_keeps_the_install_of_a_similar_version() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, false);
+        let proto = create_proto(&sandbox);
+        // Downloads for riscv64 are not found
+        let mut tool = load_tool(&proto, "riscv64-linux").await;
+
+        let existing_dir = tool.get_product_dir(&resolved_spec("1.0.0", "1.0.0"));
+
+        std::fs::create_dir_all(&existing_dir).unwrap();
+        std::fs::write(existing_dir.join("marker"), "").unwrap();
+
+        // Was previously encoded to the directory of 1.0.0
+        let mut spec = resolved_spec("1.0.0--", "1.0.0--");
+
+        assert_ne!(tool.get_product_dir(&spec), existing_dir);
+
+        Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap_err();
+
+        assert!(existing_dir.join("marker").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failing_forced_install_keeps_the_existing_install() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, false);
+        let proto = create_proto(&sandbox);
+        // Downloads for riscv64 are not found
+        let mut tool = load_tool(&proto, "riscv64-linux").await;
+        let mut spec = resolved_spec("1.0.0", "1.0.0");
+        let existing_dir = tool.get_product_dir(&spec);
+
+        std::fs::create_dir_all(&existing_dir).unwrap();
+        std::fs::write(existing_dir.join("marker"), "").unwrap();
+
+        Manager::new(&mut tool)
+            .install(
+                &mut spec,
+                InstallOptions {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert!(existing_dir.join("marker").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn failing_install_removes_the_directory_it_created() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, false);
+        let proto = create_proto(&sandbox);
+        let mut tool = load_tool_with_plugin(&proto, "protostar", "proto_mocked_tool").await;
+        // The plugin creates the directory and then errors for this version
+        let mut spec = resolved_spec("7.0.0", "7.0.0");
+        let product_dir = tool.get_product_dir(&spec);
+
+        let error = Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("Invalid version"), "{error}");
+        assert!(!product_dir.exists());
+    }
+}
