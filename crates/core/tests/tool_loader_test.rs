@@ -996,6 +996,105 @@ mod load_tool_from_locator {
             assert!(!requests.lock().unwrap()[0].contains("authorization"));
         }
     }
+
+    mod register_backend {
+        use super::*;
+        use proto_core::{ProtoLoaderError, ProtoToolError};
+
+        fn write_config(sandbox: &Sandbox, source: &str, http_settings: &str) {
+            sandbox.create_file(
+                ".prototools",
+                format!(
+                    r#"
+[settings.http]
+retry-count = 0
+{http_settings}
+
+[tools."test:api-usage"]
+backend-source = {source}
+"#
+                ),
+            );
+        }
+
+        async fn load_backend_tool(sandbox: &Sandbox) -> Result<Tool, ProtoLoaderError> {
+            load_tool_from_locator(
+                ToolContext::parse("test:api-usage").unwrap(),
+                create_proto(sandbox.path()),
+                warpgate::find_debug_locator("proto_api_usage")
+                    .expect("Test plugins not available. Run `just build-wasm` to build them!"),
+            )
+            .await
+        }
+
+        fn is_insecure_url_error(error: &ProtoLoaderError, expected: &str) -> bool {
+            matches!(
+                error,
+                ProtoLoaderError::Tool(error)
+                    if matches!(&**error, ProtoToolError::InsecureBackendUrl { url, .. } if url == expected)
+            )
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn errors_for_an_insecure_source_url() {
+            for (source, url) in [
+                (
+                    r#"{ type = "archive", url = "http://example.invalid/backend.tar.gz" }"#,
+                    "http://example.invalid/backend.tar.gz",
+                ),
+                (
+                    r#"{ type = "git", url = "http://example.invalid/backend.git" }"#,
+                    "http://example.invalid/backend.git",
+                ),
+            ] {
+                let sandbox = create_empty_sandbox();
+                write_config(&sandbox, source, "");
+
+                let error = load_backend_tool(&sandbox).await.err().unwrap();
+
+                assert!(is_insecure_url_error(&error, url), "{error}");
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn errors_when_rewritten_to_an_insecure_url() {
+            let sandbox = create_empty_sandbox();
+            write_config(
+                &sandbox,
+                r#"{ type = "archive", url = "https://example.invalid/backend.tar.gz" }"#,
+                r#"
+[settings.url-rewrites]
+"^https://example\\.invalid" = "http://mirror.invalid"
+"#,
+            );
+
+            let error = load_backend_tool(&sandbox).await.err().unwrap();
+
+            assert!(
+                is_insecure_url_error(&error, "http://mirror.invalid/backend.tar.gz"),
+                "{error}"
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn downloads_from_an_insecure_url_when_allowed() {
+            let sandbox = create_empty_sandbox();
+            write_config(
+                &sandbox,
+                r#"{ type = "archive", url = "http://example.invalid/backend.tar.gz" }"#,
+                "allow-insecure-urls = true",
+            );
+
+            let error = load_backend_tool(&sandbox).await.err().unwrap();
+
+            // The download is attempted, but the host doesn't exist
+            assert!(
+                !is_insecure_url_error(&error, "http://example.invalid/backend.tar.gz"),
+                "{error}"
+            );
+            assert!(error.to_string().contains("example.invalid"), "{error}");
+        }
+    }
 }
 
 mod load_schema_plugin {

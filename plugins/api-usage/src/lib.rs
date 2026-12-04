@@ -34,8 +34,11 @@ struct WasmTestConfig {
     prebuilt_checksum_url: Option<String>,
     // Relative path of the primary executable within the install directory
     primary_exe: Option<String>,
-    // Instructions returned when building from source
+    // Instructions and source returned when building from source
     build_instructions: Vec<BuildInstruction>,
+    build_source: Option<SourceLocation>,
+    // Source returned when registered as a backend (`<backend>:api-usage`)
+    backend_source: Option<SourceLocation>,
 }
 
 #[plugin_fn]
@@ -228,7 +231,8 @@ pub fn download_prebuilt(
     }))
 }
 
-// Builds run the instructions configured with the `build-instructions` setting
+// Builds run the instructions configured with the `build-instructions` setting,
+// in the source configured with the `build-source` setting
 #[plugin_fn]
 pub fn build_instructions(
     Json(_): Json<BuildInstructionsInput>,
@@ -237,6 +241,20 @@ pub fn build_instructions(
 
     Ok(Json(BuildInstructionsOutput {
         instructions: config.build_instructions,
+        source: config.build_source,
+        ..Default::default()
+    }))
+}
+
+#[plugin_fn]
+pub fn register_backend(
+    Json(input): Json<RegisterBackendInput>,
+) -> FnResult<Json<RegisterBackendOutput>> {
+    let config = get_tool_config::<WasmTestConfig>()?;
+
+    Ok(Json(RegisterBackendOutput {
+        backend_id: input.id,
+        source: config.backend_source,
         ..Default::default()
     }))
 }

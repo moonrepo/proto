@@ -1,5 +1,7 @@
 use crate::clients::*;
-use crate::helpers::{download_from_url_to_file, extract_file_name_from_url, move_or_unpack_file};
+use crate::helpers::{
+    download_from_url_to_file, extract_file_name_from_url, is_insecure_url, move_or_unpack_file,
+};
 use crate::loader_error::WarpgateLoaderError;
 use crate::protocols::{
     DataLoader, FileLoader, GitHubLoader, HttpLoader, LoadFrom, LoaderProtocol, OciLoader,
@@ -227,6 +229,14 @@ impl PluginLoader {
                 .await
             }
             PluginLocator::Url(url) => {
+                // Locators only accept https:// URLs, but URL rewrites may change them
+                if !self.http_options.allow_insecure_urls && is_insecure_url(&url.url) {
+                    return Err(WarpgateLoaderError::InsecureUrl {
+                        id: id.to_owned(),
+                        url: url.url.clone(),
+                    });
+                }
+
                 self.check_cache_or_save(id, &**url, hash::sha256::from_bytes(&url.url), || {
                     self.get_http_loader()
                 })

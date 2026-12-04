@@ -45,6 +45,16 @@ pub enum WarpgateHttpClientError {
 
     #[cfg_attr(
         feature = "miette",
+        diagnostic(code(plugin::http_client::insecure_redirect))
+    )]
+    #[error(
+        "Refused to follow a redirect to {}, as it's an insecure http:// URL, which can be tampered with in transit. Allow insecure URLs with the allow-insecure-urls HTTP setting.",
+        .url.style(Style::Url),
+    )]
+    InsecureRedirect { url: String },
+
+    #[cfg_attr(
+        feature = "miette",
         diagnostic(code(plugin::http_client::invalid_cert))
     )]
     #[error("Invalid certificate {}.", .path.style(Style::Path))]

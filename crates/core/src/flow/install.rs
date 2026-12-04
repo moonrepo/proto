@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use system_env::{System, SystemPlatform};
 use tracing::{debug, instrument, warn};
-use warpgate::extract_file_name_from_url;
+use warpgate::{extract_file_name_from_url, is_insecure_url};
 
 pub use starbase_utils::net::OnChunkFn;
 pub type OnPhaseFn = Arc<dyn Fn(InstallPhase) + Send + Sync>;
@@ -1059,30 +1059,6 @@ impl<'tool> Installer<'tool> {
                 tool: self.tool.get_name().to_owned(),
                 name,
             })
-    }
-}
-
-/// Return true if the URL downloads over an insecure connection (`http://`),
-/// excluding loopback hosts (like `localhost`), as the connection never
-/// leaves the machine.
-pub fn is_insecure_url(url: &str) -> bool {
-    let Ok(url) = url::Url::parse(url) else {
-        return false;
-    };
-
-    if url.scheme() != "http" {
-        return false;
-    }
-
-    match url.host() {
-        Some(url::Host::Domain(domain)) => {
-            let domain = domain.trim_end_matches('.');
-
-            !(domain == "localhost" || domain.ends_with(".localhost"))
-        }
-        Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
-        None => true,
     }
 }
 

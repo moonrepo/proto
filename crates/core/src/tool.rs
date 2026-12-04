@@ -22,7 +22,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use system_env::SystemPlatform;
 use tracing::{debug, instrument};
-use warpgate::{PluginContainer, PluginLocator, PluginManifest, VirtualPath, Wasm, host::HostData};
+use warpgate::{
+    PluginContainer, PluginLocator, PluginManifest, VirtualPath, Wasm, host::HostData,
+    is_insecure_url,
+};
 
 pub type ToolMetadata = RegisterToolOutput;
 
@@ -481,10 +484,23 @@ impl Tool {
             "Acquiring backend sources",
         );
 
+        let ensure_secure_url = |url: &str| {
+            if !config.settings.http.allow_insecure_urls && is_insecure_url(url) {
+                return Err(ProtoToolError::InsecureBackendUrl {
+                    tool: self.get_name().to_owned(),
+                    url: url.to_owned(),
+                });
+            }
+
+            Ok(())
+        };
+
         match source {
             SourceLocation::Archive(mut src) => {
                 if !backend_dir.exists() {
                     src.url = config.rewrite_url(src.url);
+
+                    ensure_secure_url(&src.url)?;
 
                     debug!(
                         tool = self.context.as_str(),
@@ -507,6 +523,8 @@ impl Tool {
                 }
             }
             SourceLocation::Git(src) => {
+                ensure_secure_url(&src.url)?;
+
                 debug!(
                     tool = self.context.as_str(),
                     url = &src.url,

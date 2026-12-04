@@ -32,7 +32,7 @@ use system_env::{
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{debug, error, instrument};
 use version_spec::{MatchesVersion, Requirement, Version, VersionSpec};
-use warpgate::{HttpClient, extract_file_name_from_url};
+use warpgate::{HttpClient, extract_file_name_from_url, is_insecure_url};
 
 static BUILD_LOCKS: OnceLock<scc::HashMap<String, Arc<Mutex<()>>>> = OnceLock::new();
 
@@ -86,6 +86,9 @@ impl<'tool> Builder<'tool> {
             "*".into(),
         );
 
+        // Fail before any step, instead of after it has run commands
+        self.check_urls(&output)?;
+
         // Step 0
         proto.create_metric().record_tool_install_step(
             context,
@@ -130,6 +133,39 @@ impl<'tool> Builder<'tool> {
         )?;
 
         Ok(record)
+    }
+
+    /// Ensure that every URL the build downloads from, or clones, is secure.
+    fn check_urls(&self, build: &BuildInstructionsOutput) -> Result<(), ProtoBuildError> {
+        let config = self.options.config;
+
+        if config.settings.http.allow_insecure_urls {
+            return Ok(());
+        }
+
+        let mut urls = vec![];
+
+        match &build.source {
+            Some(SourceLocation::Archive(archive)) => urls.push(config.rewrite_url(&archive.url)),
+            Some(SourceLocation::Git(git)) => urls.push(git.url.clone()),
+            None => {}
+        };
+
+        for instruction in &build.instructions {
+            match instruction {
+                BuildInstruction::InstallBuilder(item) => urls.push(item.git.url.clone()),
+                BuildInstruction::RequestScript(url) => urls.push(config.rewrite_url(url)),
+                _ => {}
+            };
+        }
+
+        match urls.into_iter().find(|url| is_insecure_url(url)) {
+            Some(url) => Err(ProtoBuildError::InsecureUrl {
+                tool: self.tool.get_name().to_owned(),
+                url,
+            }),
+            None => Ok(()),
+        }
     }
 
     pub fn get_system(&self) -> &System {

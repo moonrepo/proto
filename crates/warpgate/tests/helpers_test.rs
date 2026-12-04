@@ -4,7 +4,9 @@ use starbase_archive::tar::TarPacker;
 use starbase_sandbox::create_empty_sandbox;
 use starbase_utils::fs;
 use std::path::Path;
-use warpgate::{WarpgateLoaderError, extract_file_name_from_url, move_or_unpack_file};
+use warpgate::{
+    WarpgateLoaderError, extract_file_name_from_url, is_insecure_url, move_or_unpack_file,
+};
 
 // A WASM binary's first 4 bytes are the magic header `\0asm`. Used so the
 // file is treated as a real WASM (not an empty file) by anything that sniffs.
@@ -58,6 +60,39 @@ mod extract_file_name_from_url {
     fn returns_unknown_when_no_segments_or_slashes() {
         assert_eq!(extract_file_name_from_url(""), "unknown");
         assert_eq!(extract_file_name_from_url("just-a-string"), "unknown");
+    }
+}
+
+mod is_insecure_url {
+    use super::*;
+
+    #[test]
+    fn detects_insecure_urls() {
+        for url in [
+            "http://example.com/tool.tar.gz",
+            "HTTP://example.com/tool.tar.gz",
+            "http://localhost.example.com/tool.tar.gz",
+            "http://192.168.1.10:8080/tool.tar.gz",
+            "http://[2001:db8::1]/tool.tar.gz",
+        ] {
+            assert!(is_insecure_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn allows_secure_and_loopback_urls() {
+        for url in [
+            "https://example.com/tool.tar.gz",
+            "http://localhost:8080/tool.tar.gz",
+            "http://LOCALHOST/tool.tar.gz",
+            "http://localhost./tool.tar.gz",
+            "http://mirror.localhost/tool.tar.gz",
+            "http://127.0.0.1:8080/tool.tar.gz",
+            "http://127.1.2.3/tool.tar.gz",
+            "http://[::1]:8080/tool.tar.gz",
+        ] {
+            assert!(!is_insecure_url(url), "{url}");
+        }
     }
 }
 

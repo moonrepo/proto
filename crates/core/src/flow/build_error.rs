@@ -41,6 +41,16 @@ pub enum ProtoBuildError {
         error: Box<version_spec::SpecError>,
     },
 
+    #[diagnostic(
+        code(proto::install::build::insecure_url),
+        help = "Use an https:// URL, or allow insecure URLs with the http.allow-insecure-urls setting."
+    )]
+    #[error(
+        "Unable to build {tool}, as {} is an insecure http:// URL, which can be tampered with in transit.",
+        .url.style(Style::Url),
+    )]
+    InsecureUrl { tool: String, url: String },
+
     #[diagnostic(code(proto::install::build::missing_builder))]
     #[error("Builder {} has not been installed.", .id.as_str().to_string().style(Style::Id))]
     MissingBuilder { id: Id },
