@@ -712,6 +712,149 @@ prebuilt-url = "{prebuilt_url}"
     }
 }
 
+mod installer_file_names {
+    use super::*;
+    use proto_core::flow::install::get_download_file_name;
+    use std::path::PathBuf;
+
+    #[test]
+    fn reduces_names_to_their_file_name() {
+        for (name, expected) in [
+            ("tool.tar.gz", "tool.tar.gz"),
+            ("dist/tool.tar.gz", "tool.tar.gz"),
+            ("../tool.tar.gz", "tool.tar.gz"),
+            ("../../../tool.tar.gz", "tool.tar.gz"),
+            ("/tmp/tool.tar.gz", "tool.tar.gz"),
+            ("./tool.tar.gz", "tool.tar.gz"),
+            ("tool.tar.gz/", "tool.tar.gz"),
+        ] {
+            assert_eq!(get_download_file_name(name), Some(expected), "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reduces_windows_names_to_their_file_name() {
+        for name in [
+            "C:\\Windows\\tool.zip",
+            "..\\..\\tool.zip",
+            "\\\\server\\share\\tool.zip",
+        ] {
+            assert_eq!(get_download_file_name(name), Some("tool.zip"), "{name}");
+        }
+    }
+
+    #[test]
+    fn returns_none_without_a_file_name() {
+        for name in ["", ".", "..", "/", "dist/..", "../.."] {
+            assert_eq!(get_download_file_name(name), None, "{name}");
+        }
+    }
+
+    // Returns the temporary directory and the install's result
+    async fn install_named(
+        sandbox: &Sandbox,
+        extra: &str,
+    ) -> (PathBuf, Result<(), ProtoInstallError>) {
+        let server = spawn_prebuilt_server();
+
+        write_config(sandbox, &server, false, extra);
+
+        let proto = create_proto(sandbox);
+        let tool = load_tool_with_plugin(&proto, "api-usage", "proto_api_usage").await;
+        let spec = resolved_spec("1", "1.0.0");
+        let installer = Installer::new(&tool, &spec);
+        let result = installer
+            .install(InstallOptions::default())
+            .await
+            .map(|_| ());
+
+        (installer.temp_dir, result)
+    }
+
+    // The server responds with the URL's path, which isn't an archive, so
+    // unpacking fails and the download is kept where it was saved (a file
+    // that isn't an archive would be moved into the install directory)
+    #[tokio::test(flavor = "multi_thread")]
+    async fn saves_a_download_name_with_parent_dirs_within_the_temp_dir() {
+        let sandbox = create_empty_sandbox();
+
+        let (temp_dir, result) = install_named(
+            &sandbox,
+            r#"prebuilt-download-name = "../../escaped.tar.gz""#,
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(temp_dir.join("in/escaped.tar.gz").exists());
+        assert!(!temp_dir.join("escaped.tar.gz").exists());
+        assert!(!temp_dir.parent().unwrap().join("escaped.tar.gz").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn saves_an_absolute_download_name_within_the_temp_dir() {
+        let sandbox = create_empty_sandbox();
+        let outside = sandbox.path().join("outside/escaped.tar.gz");
+
+        let (temp_dir, result) = install_named(
+            &sandbox,
+            &format!("prebuilt-download-name = '{}'", outside.to_str().unwrap()),
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(temp_dir.join("in/escaped.tar.gz").exists());
+        assert!(!outside.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_with_a_reduced_download_name() {
+        let sandbox = create_empty_sandbox();
+
+        let (_, result) =
+            install_named(&sandbox, r#"prebuilt-download-name = "nested/tool.txt""#).await;
+
+        result.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn saves_a_checksum_name_with_parent_dirs_within_the_temp_dir() {
+        let sandbox = create_empty_sandbox();
+        let server = spawn_prebuilt_server();
+
+        // The checksum doesn't match (the server responds with the URL's path),
+        // but the file is saved before it's verified
+        let (temp_dir, result) = install_named(
+            &sandbox,
+            &format!(
+                r#"
+prebuilt-checksum-url = "{}/checksum.txt"
+prebuilt-checksum-name = "../../escaped.sha256"
+"#,
+                server.url
+            ),
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(temp_dir.join("in/escaped.sha256").exists());
+        assert!(!temp_dir.join("escaped.sha256").exists());
+        assert!(!temp_dir.parent().unwrap().join("escaped.sha256").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_a_download_name_without_a_file_name() {
+        let sandbox = create_empty_sandbox();
+
+        let (_, result) = install_named(&sandbox, r#"prebuilt-download-name = "..""#).await;
+
+        assert!(matches!(
+            result.unwrap_err(),
+            ProtoInstallError::InvalidFileName { .. }
+        ));
+    }
+}
+
 mod installer_unpack {
     use super::*;
     use proto_core::flow::manage::{Manager, ProtoManageError};

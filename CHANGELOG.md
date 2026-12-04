@@ -62,6 +62,7 @@
 - Fixed building from source with a builder (like Python's `python-build` or Ruby's `ruby-build`) reusing one clone in `~/.proto/builders` for every build.
   - The clone was only ever updated with `git pull`, so a changed URL or reference was ignored, and two builds cloning it at once (like when installing two Python versions) failed. Every build now clones the builder into its own temporary directory, which is removed after installing. `~/.proto/builders` is no longer used, and can be deleted.
   - Environment variables for a build (`PROTO_<TOOL>_VERSION=*`, and those set by the plugin's instructions) were set on the proto process, so they leaked into tools installed or run afterwards, and into other builds running at the same time. They're now only passed to the build's commands.
+- Fixed a download or checksum file name from a plugin (`download_name` or `checksum_name`) with parent directories (`../`) or an absolute path being saved outside of proto's temporary directory. Names are now reduced to their file name, and an install fails when there's none (like `..`).
 
 ## 0.64.2
 
