@@ -39,6 +39,9 @@ struct WasmTestConfig {
     build_source: Option<SourceLocation>,
     // Source returned when registered as a backend (`<backend>:api-usage`)
     backend_source: Option<SourceLocation>,
+    // Directory (relative to the home directory) to install versions into,
+    // instead of proto's inventory
+    inventory_override_dir: Option<String>,
 }
 
 #[plugin_fn]
@@ -291,9 +294,17 @@ pub fn register_tool(_: ()) -> FnResult<Json<RegisterToolOutput>> {
     host_log!("Config = {:?}", config);
     tracing::debug!("Config = {:?}", config);
 
+    let env = get_host_environment()?;
+
     Ok(Json(RegisterToolOutput {
         name: "WASM API Usage".into(),
         type_of: PluginType::CommandLine,
+        inventory_options: ToolInventoryOptions {
+            override_dir: config
+                .inventory_override_dir
+                .map(|dir| env.home_dir.join(dir)),
+            ..Default::default()
+        },
         ..RegisterToolOutput::default()
     }))
 }

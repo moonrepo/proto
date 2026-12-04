@@ -6,7 +6,7 @@ use crate::tool_manifest::ToolManifest;
 use proto_pdk_api::{LoadVersionsOutput, ToolInventoryOptions};
 use starbase_utils::path::encode_component;
 use starbase_utils::{fs, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tracing::instrument;
 use version_spec::VersionSpec;
@@ -110,14 +110,18 @@ impl Inventory {
         Ok(())
     }
 
+    /// Return the inventory directory within proto's store, which holds the
+    /// manifest and caches. This is the product directory's parent, unless
+    /// the plugin overrides where versions are installed.
+    pub fn get_original_dir(&self) -> &Path {
+        self.dir_original.as_deref().unwrap_or(&self.dir)
+    }
+
     fn get_remote_versions_cache_path(&self, scope: Option<&str>) -> PathBuf {
-        self.dir_original
-            .as_ref()
-            .unwrap_or(&self.dir)
-            .join(match scope {
-                Some(scope) => format!("remote-versions-{}.json", encode_component(scope)),
-                None => "remote-versions.json".to_string(),
-            })
+        self.get_original_dir().join(match scope {
+            Some(scope) => format!("remote-versions-{}.json", encode_component(scope)),
+            None => "remote-versions.json".to_string(),
+        })
     }
 }
 
