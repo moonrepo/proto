@@ -2,6 +2,7 @@ pub use super::link_error::ProtoLinkError;
 use crate::flow::locate::Locator;
 use crate::layout::{BinManager, Shim, ShimRegistry};
 use crate::tool::Tool;
+use crate::tool_manifest::ToolManifest;
 use crate::tool_spec::ToolSpec;
 use proto_pdk_api::*;
 use proto_shim::*;
@@ -156,9 +157,11 @@ impl<'tool> Linker<'tool> {
                 );
             }
 
-            let mut manifest = self.tool.inventory.manifest.clone();
-            manifest.shim_version = SHIM_VERSION;
-            manifest.save()?;
+            // Only the shim version is changed, as other processes may
+            // have changed the manifest since this one loaded it
+            ToolManifest::update_at(&self.tool.inventory.manifest.path, |manifest| {
+                manifest.shim_version = SHIM_VERSION;
+            })?;
         }
 
         self.shim_registry.save()?;

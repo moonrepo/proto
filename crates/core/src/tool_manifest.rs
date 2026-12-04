@@ -1,8 +1,8 @@
-use crate::helpers::{now, read_json_file_with_lock, write_json_file_with_lock};
+use crate::helpers::now;
 use crate::lockfile::LockRecord;
 use serde::{Deserialize, Serialize};
-use starbase_utils::envx;
-use starbase_utils::json::JsonError;
+use starbase_utils::json::{self, JsonError};
+use starbase_utils::{envx, fs};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
     fmt::Debug,
@@ -12,6 +12,7 @@ use tracing::{debug, instrument};
 use version_spec::*;
 
 pub const MANIFEST_NAME: &str = "manifest.json";
+pub const MANIFEST_LOCK_NAME: &str = "manifest.lock";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -60,49 +61,60 @@ impl ToolManifest {
 
         debug!(file = ?path, "Loading {}", MANIFEST_NAME);
 
-        let mut manifest: ToolManifest = if path.exists() {
-            read_json_file_with_lock(path)?
-        } else {
-            ToolManifest::default()
-        };
+        let mut manifest = read_manifest(path)?;
 
         path.clone_into(&mut manifest.path);
 
         Ok(manifest)
     }
 
-    #[instrument(name = "save_tool_manifest", skip(self))]
-    pub fn save(&self) -> Result<(), JsonError> {
-        debug!(file = ?self.path, "Saving manifest");
-
-        write_json_file_with_lock(&self.path, self)?;
+    /// Apply a change to the manifest on disk, and replace this instance
+    /// with the result. See [`ToolManifest::update_at`] for more information.
+    pub fn update<F: FnOnce(&mut ToolManifest)>(&mut self, op: F) -> Result<(), JsonError> {
+        *self = Self::update_at(&self.path, op)?;
 
         Ok(())
     }
 
-    /// Reload the manifest from disk and merge its contents into this
-    /// instance, without discarding unsaved in-memory changes (on conflict,
-    /// the in-memory entry wins). Versions removed from disk by another
-    /// process are *not* removed here.
-    ///
-    /// This exists to observe installs completed by other processes after
-    /// this manifest was first loaded, e.g. while waiting on an install lock.
+    /// Apply a change to the manifest at the provided path, and return the
+    /// updated manifest. The change is applied to a fresh read of the file,
+    /// within an exclusive lock, so that changes from other processes made
+    /// since this process loaded the manifest are kept. The file is then
+    /// replaced atomically, so it's never observed (or left) partially written.
+    #[instrument(name = "update_tool_manifest", skip(op))]
+    pub fn update_at<P: AsRef<Path> + Debug, F: FnOnce(&mut ToolManifest)>(
+        path: P,
+        op: F,
+    ) -> Result<Self, JsonError> {
+        let path = path.as_ref();
+
+        debug!(file = ?path, "Updating {}", MANIFEST_NAME);
+
+        // Installs of different versions (and uninstalls) run concurrently, and
+        // each changes the manifest, so the read-modify-write cycle must be
+        // serialized. The lock is a separate file, as the manifest itself is
+        // replaced on write, which would discard a lock held on it.
+        let _lock = fs::lock_file(path.with_file_name(MANIFEST_LOCK_NAME))?;
+
+        let mut manifest = read_manifest(path)?;
+
+        op(&mut manifest);
+
+        fs::write_file_atomic(path, json::format(&manifest, true)?)?;
+
+        path.clone_into(&mut manifest.path);
+
+        Ok(manifest)
+    }
+
+    /// Reload the manifest from disk and replace this instance with it, to
+    /// observe changes made by other processes since it was loaded, like
+    /// an install completed while waiting on an install lock.
     #[instrument(skip(self))]
     pub fn reload_from_disk(&mut self) -> Result<(), JsonError> {
-        if !self.path.exists() {
-            return Ok(());
-        }
+        debug!(file = ?self.path, "Reloading latest {} from disk", MANIFEST_NAME);
 
-        debug!(file = ?self.path, "Reloading and merging latest {} from disk", MANIFEST_NAME);
-
-        let disk = Self::load(&self.path)?;
-
-        self.shim_version = self.shim_version.max(disk.shim_version);
-        self.installed_versions.extend(disk.installed_versions);
-
-        for (version, meta) in disk.versions {
-            self.versions.entry(version).or_insert(meta);
-        }
+        *self = Self::load(&self.path)?;
 
         Ok(())
     }
@@ -120,4 +132,28 @@ impl ToolManifest {
     pub fn is_only_version(&self, version: &VersionSpec) -> bool {
         self.installed_versions.len() == 1 && self.installed_versions.contains(version)
     }
+}
+
+/// Read the manifest at the provided path, or return an empty manifest if it
+/// doesn't exist. The shared lock taken here doesn't guard the read-modify-write
+/// cycle (see [`ToolManifest::update_at`] for that), it only serializes against
+/// older proto binaries that still truncate the file in place while holding an
+/// exclusive lock on it.
+fn read_manifest(path: &Path) -> Result<ToolManifest, JsonError> {
+    if !path.exists() {
+        return Ok(ToolManifest::default());
+    }
+
+    let content = fs::read_file_with_lock(path)?;
+
+    // An empty file can be left behind when a process is killed mid-write
+    // by an older proto binary (truncate-then-write)
+    if content.is_empty() {
+        return Ok(ToolManifest::default());
+    }
+
+    json::serde_json::from_str(&content).map_err(|error| JsonError::ReadFile {
+        path: path.to_path_buf(),
+        error: Box::new(error),
+    })
 }

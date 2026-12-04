@@ -96,3 +96,210 @@ mod install_concurrent {
         );
     }
 }
+
+// Installs of different versions take different locks, so they run in
+// parallel and both record themselves in the tool's manifest. These tests
+// hold one install mid-download (through a gated download server) while
+// other commands change the manifest, so that the held install writes
+// its manifest last.
+mod install_concurrent_manifest {
+    use super::*;
+    use proto_core::ToolManifest;
+    use proto_core::warpgate::{PluginLocator, find_debug_locator};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+
+    struct GatedServer {
+        // Receives the path of a gated request once it has arrived
+        arrived: mpsc::Receiver<String>,
+        // Gated requests are answered once this is opened
+        gate: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        url: String,
+    }
+
+    impl GatedServer {
+        fn wait_for_gated_request(&self) -> String {
+            self.arrived
+                .recv_timeout(Duration::from_secs(60))
+                .expect("gated download was never requested")
+        }
+
+        fn open_gate(&self) {
+            let (open, cvar) = &*self.gate;
+            *open.lock().unwrap() = true;
+            cvar.notify_all();
+        }
+    }
+
+    // Serve each request with its path as the body, but hold requests
+    // whose path contains `gated` until the gate is opened.
+    fn spawn_gated_server(gated: &'static str) -> GatedServer {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let server_gate = Arc::clone(&gate);
+
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    break;
+                };
+                let tx = tx.clone();
+                let gate = Arc::clone(&server_gate);
+
+                thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 1024];
+
+                    while let Ok(bytes) = stream.read(&mut buffer) {
+                        request.extend_from_slice(&buffer[..bytes]);
+
+                        if bytes == 0 || request.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+
+                    let request = String::from_utf8_lossy(&request);
+                    let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+
+                    if path.contains(gated) {
+                        let _ = tx.send(path.clone());
+
+                        let (open, cvar) = &*gate;
+                        let mut open = open.lock().unwrap();
+
+                        while !*open {
+                            open = cvar.wait(open).unwrap();
+                        }
+                    }
+
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{path}",
+                        path.len(),
+                    );
+                });
+            }
+        });
+
+        GatedServer {
+            arrived: rx,
+            gate,
+            url: format!("http://{addr}"),
+        }
+    }
+
+    fn create_sandbox(server: &GatedServer) -> ProtoSandbox {
+        let sandbox = create_empty_proto_sandbox();
+        let plugin = match find_debug_locator("proto_api_usage")
+            .expect("Test plugins not available. Run `just build-wasm` to build them!")
+        {
+            PluginLocator::File(file) => file.file.replace('\\', "/"),
+            _ => unreachable!(),
+        };
+
+        sandbox.create_file(
+            ".prototools",
+            format!(
+                r#"
+[plugins.tools]
+api-usage = "{plugin}"
+
+[settings]
+builtin-backends = false
+builtin-tools = false
+
+[tools.api-usage]
+prebuilt-url = "{}"
+"#,
+                server.url,
+            ),
+        );
+
+        sandbox
+    }
+
+    fn spawn_command(sandbox: &ProtoSandbox, args: &[&str]) -> thread::JoinHandle<Output> {
+        let mut cmd = create_command_with_name(sandbox.path(), "proto", &sandbox.settings);
+        cmd.args(args);
+
+        thread::spawn(move || cmd.output().unwrap())
+    }
+
+    fn run_command(sandbox: &ProtoSandbox, args: &[&str]) {
+        let output = spawn_command(sandbox, args).join().unwrap();
+
+        assert!(
+            output.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn join_command(handle: thread::JoinHandle<Output>) {
+        let output = handle.join().unwrap();
+
+        assert!(
+            output.status.success(),
+            "held command failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn load_versions(sandbox: &ProtoSandbox) -> Vec<String> {
+        ToolManifest::load_from(sandbox.path().join(".proto/tools/api-usage"))
+            .unwrap()
+            .installed_versions
+            .iter()
+            .map(|version| version.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn keeps_both_versions_when_installing_different_versions_in_parallel() {
+        let server = spawn_gated_server("/1.0.0/");
+        let sandbox = create_sandbox(&server);
+
+        let held = spawn_command(&sandbox, &["install", "api-usage", "1.0.0"]);
+
+        server.wait_for_gated_request();
+
+        // Install another version while the first is downloading
+        run_command(&sandbox, &["install", "api-usage", "1.1.0"]);
+
+        assert_eq!(load_versions(&sandbox), ["1.1.0"]);
+
+        server.open_gate();
+        join_command(held);
+
+        assert_eq!(load_versions(&sandbox), ["1.0.0", "1.1.0"]);
+        assert!(sandbox.path().join(".proto/tools/api-usage/1.0.0").exists());
+        assert!(sandbox.path().join(".proto/tools/api-usage/1.1.0").exists());
+    }
+
+    #[test]
+    fn doesnt_restore_a_version_uninstalled_during_an_install() {
+        let server = spawn_gated_server("/1.0.0/");
+        let sandbox = create_sandbox(&server);
+
+        run_command(&sandbox, &["install", "api-usage", "1.1.0"]);
+
+        let held = spawn_command(&sandbox, &["install", "api-usage", "1.0.0"]);
+
+        server.wait_for_gated_request();
+
+        // Uninstall the other version while the first is downloading
+        run_command(&sandbox, &["uninstall", "api-usage", "1.1.0", "--yes"]);
+
+        assert!(load_versions(&sandbox).is_empty());
+
+        server.open_gate();
+        join_command(held);
+
+        assert_eq!(load_versions(&sandbox), ["1.0.0"]);
+        assert!(!sandbox.path().join(".proto/tools/api-usage/1.1.0").exists());
+    }
+}

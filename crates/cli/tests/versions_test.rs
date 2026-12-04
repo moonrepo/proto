@@ -128,18 +128,18 @@ work = "~2.1"
         let sandbox = create_empty_proto_sandbox();
         let versions = vec!["1.0.0", "2.0.0", "3.0.0"];
 
-        let mut manifest =
-            ToolManifest::load(sandbox.path().join(".proto/tools/protostar/manifest.json"))
-                .unwrap();
-
-        for version in &versions {
-            manifest.versions.insert(
-                VersionSpec::parse(version).unwrap(),
-                ToolManifestVersion::default(),
-            );
-        }
-
-        manifest.save().unwrap();
+        ToolManifest::update_at(
+            sandbox.path().join(".proto/tools/protostar/manifest.json"),
+            |manifest| {
+                for version in &versions {
+                    manifest.versions.insert(
+                        VersionSpec::parse(version).unwrap(),
+                        ToolManifestVersion::default(),
+                    );
+                }
+            },
+        )
+        .unwrap();
 
         let assert = sandbox.run_bin(|cmd| {
             cmd.arg("versions").arg("protostar");
@@ -166,18 +166,18 @@ work = "~2.1"
         let sandbox = create_empty_proto_sandbox();
         let versions = vec!["1.0.0", "2.0.0", "3.0.0"];
 
-        let mut manifest =
-            ToolManifest::load(sandbox.path().join(".proto/tools/protostar/manifest.json"))
-                .unwrap();
-
-        for version in &versions {
-            manifest.versions.insert(
-                VersionSpec::parse(version).unwrap(),
-                ToolManifestVersion::default(),
-            );
-        }
-
-        manifest.save().unwrap();
+        ToolManifest::update_at(
+            sandbox.path().join(".proto/tools/protostar/manifest.json"),
+            |manifest| {
+                for version in &versions {
+                    manifest.versions.insert(
+                        VersionSpec::parse(version).unwrap(),
+                        ToolManifestVersion::default(),
+                    );
+                }
+            },
+        )
+        .unwrap();
 
         let assert = sandbox.run_bin(|cmd| {
             cmd.arg("versions").arg("protostar").arg("--installed");

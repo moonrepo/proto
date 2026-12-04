@@ -68,6 +68,9 @@
   - Group and other write access was kept, so a file stored as `0777` was installed world-writable, and another user could replace a tool's executables. It's now removed.
   - Symlinks that point outside of the unpacked directory (an absolute path, or one that climbs above it with `..`) are now skipped. Symlinks in zip archives are now created on Unix, instead of being dropped.
   - Hard links in tar archives were resolved against proto's current directory, so an archive could link any file on the same file system into an install, and archives with ordinary hard links failed to unpack. They're now only created to files within the unpacked directory.
+- Fixed installs and uninstalls of a tool running at the same time (like installing two Node.js versions in different terminals) overwriting each other's changes to the tool's manifest (`~/.proto/tools/<tool>/manifest.json`).
+  - A version installed while another install was downloading was dropped from the manifest, so proto no longer saw it as installed, and `proto clean` removed it. A version uninstalled during an install was added back, though its files were gone. Each change is now applied to the latest manifest on disk, while holding a lock.
+  - An interrupted write could leave the manifest empty, which forgot every installed version (and `proto clean` then removed them all), or invalid, which made every command for the tool fail. The manifest is now replaced atomically.
 
 #### ⚙️ Internal
 
