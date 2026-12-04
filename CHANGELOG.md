@@ -64,6 +64,14 @@
   - Environment variables for a build (`PROTO_<TOOL>_VERSION=*`, and those set by the plugin's instructions) were set on the proto process, so they leaked into tools installed or run afterwards, and into other builds running at the same time. They're now only passed to the build's commands.
 - Fixed a download or checksum file name from a plugin (`download_name` or `checksum_name`) with parent directories (`../`) or an absolute path being saved outside of proto's temporary directory. Names are now reduced to their file name, and an install fails when there's none (like `..`).
 - Fixed HTTP request errors only stating that a request failed (like "error sending request"), without the cause. They now include it, like a DNS or connection failure, or a redirect that was refused.
+- Fixed archives (of tools, build sources, backends and plugins) being unpacked with the permissions and links they store.
+  - Group and other write access was kept, so a file stored as `0777` was installed world-writable, and another user could replace a tool's executables. It's now removed.
+  - Symlinks that point outside of the unpacked directory (an absolute path, or one that climbs above it with `..`) are now skipped. Symlinks in zip archives are now created on Unix, instead of being dropped.
+  - Hard links in tar archives were resolved against proto's current directory, so an archive could link any file on the same file system into an install, and archives with ordinary hard links failed to unpack. They're now only created to files within the unpacked directory.
+
+#### ⚙️ Internal
+
+- Updated `starbase_archive` to v0.14.9.
 
 ## 0.64.2
 
