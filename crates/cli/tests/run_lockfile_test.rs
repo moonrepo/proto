@@ -96,7 +96,10 @@ mod run_lockfile {
         #[test]
         fn installs_from_locked_record_without_modifying_lockfile() {
             let sandbox = create_proto_sandbox("lockfile");
-            sandbox.create_file(".protolock", create_record("^5.10", "5.10.10", None));
+            sandbox.create_file(
+                ".protolock",
+                create_record("^5.10", "5.10.10", Some(&mocked_tool_checksum("5.10.10"))),
+            );
 
             let assert = sandbox.run_bin(|cmd| {
                 // 5.10.15 is the latest, but the record pins 5.10.10
@@ -114,7 +117,35 @@ mod run_lockfile {
             let records = lockfile.tools.get("protostar").unwrap();
 
             assert_eq!(records.len(), 1);
-            assert!(records[0].checksum.is_none());
+            assert_eq!(records[0].spec.as_ref().unwrap().to_string(), "^5.10");
+            assert_eq!(
+                records[0].checksum.as_ref().unwrap().to_string(),
+                mocked_tool_checksum("5.10.10")
+            );
+        }
+
+        #[test]
+        fn errors_when_record_has_no_checksum() {
+            let sandbox = create_proto_sandbox("lockfile");
+            let record = create_record("^5.10", "5.10.10", None);
+            sandbox.create_file(".protolock", &record);
+
+            let assert = sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("run")
+                        .arg("protostar")
+                        .arg("^5.10")
+                        .env("PROTO_AUTO_INSTALL", "true")
+                        .env("PROTO_IMMUTABLE_LOCKFILE", "true");
+                })
+                .failure();
+
+            assert.stderr(predicate::str::contains("has no checksum"));
+            assert!(!is_installed(&sandbox, "5.10.10"));
+            assert_eq!(
+                std::fs::read_to_string(sandbox.path().join(".protolock")).unwrap(),
+                record
+            );
         }
 
         #[test]

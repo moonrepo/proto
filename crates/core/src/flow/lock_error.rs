@@ -90,6 +90,22 @@ pub enum ProtoLockError {
         variant: String,
     },
 
+    #[diagnostic(
+        code(proto::install::immutable_lockfile),
+        help = "Run `proto lock`, or `proto install` without `--immutable-lockfile` on this platform, to record its checksum, then commit the changes."
+    )]
+    #[error(
+        "Lockfile is immutable, but the record for {} {} on {} has no checksum, so the download cannot be verified.",
+        .tool.style(Style::Id),
+        .spec.style(Style::Hash),
+        .platform,
+    )]
+    ImmutableMissingChecksum {
+        tool: String,
+        spec: String,
+        platform: String,
+    },
+
     #[diagnostic(code(proto::install::mismatched_arch))]
     #[error(
         "System architecture mismatch! Received {} but expected {}.",

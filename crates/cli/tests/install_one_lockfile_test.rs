@@ -1080,6 +1080,7 @@ version = "1.0.0"
     mod immutable {
         use super::*;
 
+        // The checksum is required to verify the install
         fn create_record(spec: &str, version: &str) -> String {
             format!(
                 r#"
@@ -1088,9 +1089,11 @@ os = "{}"
 arch = "{}"
 spec = "{spec}"
 version = "{version}"
+checksum = "{}"
 "#,
                 SystemOS::default(),
-                SystemArch::default()
+                SystemArch::default(),
+                mocked_tool_checksum(version)
             )
         }
 
@@ -1126,14 +1129,47 @@ version = "{version}"
                 "protostar 5.0.0 has been installed",
             ));
 
-            // The lockfile is authoritative and read-only, so no checksum
-            // was written back for the installed version
+            // The lockfile is authoritative and read-only, so it was left as-is
             let lockfile = ProtoLock::load(sandbox.path().join(".protolock")).unwrap();
             let records = lockfile.tools.get("protostar").unwrap();
 
             assert_eq!(records.len(), 1);
             assert_record!(records[0], "5.0.0");
-            assert!(records[0].checksum.is_none());
+        }
+
+        #[test]
+        fn errors_when_record_has_no_checksum() {
+            let sandbox = create_proto_sandbox("lockfile");
+
+            // Like a record of another platform after repinning on this one
+            let record = format!(
+                r#"
+[[tools.protostar]]
+os = "{}"
+arch = "{}"
+spec = "5.0.0"
+version = "5.0.0"
+"#,
+                SystemOS::default(),
+                SystemArch::default()
+            );
+            sandbox.create_file(".protolock", &record);
+
+            let assert = sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("5.0.0")
+                        .arg("--immutable-lockfile");
+                })
+                .failure();
+
+            assert.stderr(predicate::str::contains("has no checksum"));
+            assert!(!sandbox.path().join(".proto/tools/protostar/5.0.0").exists());
+            assert_eq!(
+                std::fs::read_to_string(sandbox.path().join(".protolock")).unwrap(),
+                record
+            );
         }
 
         #[test]

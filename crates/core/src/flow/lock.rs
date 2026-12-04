@@ -711,6 +711,17 @@ impl<'tool> Locker<'tool> {
             (None, Some(lr)) if install_record.source == locked_record.source => {
                 return Err(make_error("(missing)".into(), lr.to_string()));
             }
+            // Only the install has a checksum, as the record was created without
+            // one (like when repinning). It's added to the record after installing,
+            // unless the lockfile is immutable, in which case the download must
+            // be verified against a checksum that was already locked
+            (Some(_), None) if spec.immutable => {
+                return Err(ProtoLockError::ImmutableMissingChecksum {
+                    tool: self.tool.get_name().to_owned(),
+                    spec: spec.req.to_string(),
+                    platform: self.tool.get_platform().to_string(),
+                });
+            }
             _ => {}
         };
 

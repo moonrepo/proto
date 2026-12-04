@@ -157,6 +157,15 @@ pub fn host_libc() -> Option<SystemLibc> {
     get_lockable_libc(ProtoEnvironment::default().get_host_platform())
 }
 
+/// The checksum of the mocked tool's install (its native install hashes
+/// the version), for a lockfile record that verifies it.
+pub fn mocked_tool_checksum(version: &str) -> String {
+    format!(
+        "sha256:{}",
+        starbase_utils::hash::sha256::from_bytes(version)
+    )
+}
+
 pub fn load_config<T: AsRef<Path>>(dir: T) -> ProtoConfig {
     let manager = ProtoFileManager::load(dir, None, None).unwrap();
     let config = manager.get_merged_config().unwrap();

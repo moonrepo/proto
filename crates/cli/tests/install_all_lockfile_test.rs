@@ -341,14 +341,18 @@ builtin-tools = false
             sandbox
         }
 
-        // protoform ignores os/arch, so its records must omit them to match
+        // protoform ignores os/arch, so its records must omit them to match.
+        // The checksum is required to verify the install
         fn record(tool: &str, spec: &str, version: &str) -> String {
+            let checksum = mocked_tool_checksum(version);
+
             if tool == "protoform" {
                 format!(
                     r#"
 [[tools.{tool}]]
 spec = "{spec}"
 version = "{version}"
+checksum = "{checksum}"
 "#
                 )
             } else {
@@ -359,6 +363,7 @@ os = "{}"
 arch = "{}"
 spec = "{spec}"
 version = "{version}"
+checksum = "{checksum}"
 "#,
                     SystemOS::default(),
                     SystemArch::default()
@@ -384,18 +389,24 @@ version = "{version}"
                 })
                 .success();
 
-            // The lockfile is read-only, so no checksums were written back
+            // The lockfile is read-only, so it was left as-is
             let lockfile = ProtoLock::load(sandbox.path().join(".protolock")).unwrap();
 
             let protostar = lockfile.tools.get("protostar").unwrap();
 
             assert_eq!(protostar.len(), 1);
-            assert!(protostar[0].checksum.is_none());
+            assert_eq!(
+                protostar[0].checksum.as_ref().unwrap().to_string(),
+                mocked_tool_checksum("1.10.15")
+            );
 
             let protoform = lockfile.tools.get("protoform").unwrap();
 
             assert_eq!(protoform.len(), 1);
-            assert!(protoform[0].checksum.is_none());
+            assert_eq!(
+                protoform[0].checksum.as_ref().unwrap().to_string(),
+                mocked_tool_checksum("2.1.15")
+            );
         }
 
         #[test]
