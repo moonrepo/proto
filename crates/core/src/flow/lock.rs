@@ -758,6 +758,19 @@ impl<'tool> Locker<'tool> {
         Ok(())
     }
 
+    /// Remove the lockfiles that their config doesn't enable, after reloading
+    /// the configs (see [`crate::ProtoFileManager::remove_disabled_lockfiles`]).
+    ///
+    /// This should only be triggered from explicit flows that modify a config
+    /// or lockfile, like pinning, and never from loading.
+    #[instrument(skip(proto))]
+    pub fn remove_disabled_lockfiles(proto: &ProtoEnvironment) -> Result<usize, ProtoLockError> {
+        Ok(proto
+            .reload()
+            .load_file_manager()?
+            .remove_disabled_lockfiles())
+    }
+
     /// Remove orphaned records from every lockfile that has been loaded. A record
     /// is orphaned when its tool has a version defined in the config that owns the
     /// lockfile, but the record's spec no longer matches any of that config's
@@ -768,8 +781,11 @@ impl<'tool> Locker<'tool> {
     /// Specs that are currently being installed can be provided, so that records
     /// the running command depends on are never pruned.
     ///
-    /// This should only be triggered from explicit install and uninstall flows,
-    /// as all other flows should not modify the lockfile.
+    /// Lockfiles that their config doesn't enable are also removed (see
+    /// [`crate::ProtoFileManager::remove_disabled_lockfiles`]).
+    ///
+    /// This should only be triggered from explicit install, lock, and uninstall
+    /// flows, as all other flows should not modify the lockfile.
     ///
     /// Returns the number of records that were removed.
     #[instrument(skip(proto))]
@@ -779,6 +795,8 @@ impl<'tool> Locker<'tool> {
         let proto = proto.reload();
         let manager = proto.load_file_manager()?;
         let mut pruned = 0;
+
+        manager.remove_disabled_lockfiles();
 
         for file in manager.get_config_files() {
             if !file.locked {

@@ -192,6 +192,8 @@ pub async fn pin(session: ProtoSession, args: PinArgs) -> SessionResult {
         }
     } else {
         config_path = internal_pin(&tool, &spec, args.to, None, true).await?;
+
+        Locker::remove_disabled_lockfiles(&session.env)?;
     }
 
     session.console.notice(

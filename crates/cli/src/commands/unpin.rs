@@ -95,6 +95,8 @@ pub async fn unpin(session: ProtoSession, args: UnpinArgs) -> SessionResult {
         if let Some(removed) = removed_spec {
             Locker::for_config(&tool, &config_path).remove_spec_from_lockfile(&removed.req)?;
         }
+
+        Locker::remove_disabled_lockfiles(&session.env)?;
     }
 
     let Some(value) = value else {

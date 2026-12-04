@@ -681,7 +681,7 @@ spec = "1.2.3"
         }
 
         #[test]
-        fn deletes_file_if_not_enabled() {
+        fn keeps_file_if_not_enabled() {
             let sandbox = create_empty_sandbox();
 
             sandbox.create_file(
@@ -715,7 +715,100 @@ spec = "7.8.9"
                     .unwrap()
                     .is_none()
             );
+            assert!(sandbox.path().join(".protolock").exists());
+        }
+
+        #[test]
+        fn keeps_file_if_config_is_empty() {
+            let sandbox = create_empty_sandbox();
+
+            // What a reader sees while the config is being rewritten
+            sandbox.create_file(".prototools", "");
+            sandbox.create_file(
+                ".protolock",
+                r#"
+[[tools.node]]
+spec = "7.8.9"
+"#,
+            );
+
+            ProtoFileManager::load(sandbox.path(), Some(sandbox.path().parent().unwrap()), None)
+                .unwrap();
+
+            assert!(sandbox.path().join(".protolock").exists());
+        }
+
+        #[test]
+        fn removes_disabled_files_when_requested() {
+            let sandbox = create_empty_sandbox();
+
+            // Setting disabled
+            sandbox.create_file(".prototools", "[settings]\nlockfile = false");
+            sandbox.create_file(".protolock", "");
+            // Setting missing
+            sandbox.create_file("one/.prototools", r#"node = "7.8.9""#);
+            sandbox.create_file("one/.protolock", "");
+            // Config missing
+            sandbox.create_file("one/two/.protolock", "");
+            // Enabled
+            sandbox.create_file("one/two/three/.prototools", "[settings]\nlockfile = true");
+            sandbox.create_file("one/two/three/.protolock", "");
+
+            let manager = ProtoFileManager::load(
+                sandbox.path().join("one/two/three"),
+                Some(sandbox.path().parent().unwrap()),
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(manager.remove_disabled_lockfiles(), 3);
             assert!(!sandbox.path().join(".protolock").exists());
+            assert!(!sandbox.path().join("one/.protolock").exists());
+            assert!(!sandbox.path().join("one/two/.protolock").exists());
+            assert!(sandbox.path().join("one/two/three/.protolock").exists());
+        }
+
+        #[test]
+        fn removes_disabled_user_file_when_requested() {
+            let sandbox = create_empty_sandbox();
+
+            sandbox.create_file(".home/.prototools", "[settings]\nlockfile = true");
+            sandbox.create_file(".home/.protolock", "");
+
+            let manager = ProtoFileManager::load(
+                sandbox.path().join(".home/project"),
+                Some(&sandbox.path().join(".home")),
+                None,
+            )
+            .unwrap();
+
+            assert!(sandbox.path().join(".home/.protolock").exists());
+            assert_eq!(manager.remove_disabled_lockfiles(), 1);
+            assert!(!sandbox.path().join(".home/.protolock").exists());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn skips_disabled_files_that_cant_be_removed() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let sandbox = create_empty_sandbox();
+
+            sandbox.create_file("project/.prototools", r#"node = "7.8.9""#);
+            sandbox.create_file("project/.protolock", "");
+
+            let project = sandbox.path().join("project");
+
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+            let removed =
+                ProtoFileManager::load(&project, Some(sandbox.path().parent().unwrap()), None)
+                    .map(|manager| manager.remove_disabled_lockfiles());
+
+            std::fs::set_permissions(&project, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            assert_eq!(removed.unwrap(), 0);
+            assert!(project.join(".protolock").exists());
         }
 
         mod env_mode {
@@ -989,13 +1082,17 @@ spec = "7.8.9"
                 )
                 .unwrap();
 
-                // The env lockfile is disabled and removed
+                // The env lockfile is disabled, and removed when requested
                 assert!(
                     manager
                         .get_lock(&sandbox.path().join(".prototools.production"))
                         .unwrap()
                         .is_none()
                 );
+                assert!(sandbox.path().join(".protolock.production").exists());
+
+                manager.remove_disabled_lockfiles();
+
                 assert!(!sandbox.path().join(".protolock.production").exists());
 
                 // But the base lockfile is untouched
@@ -1061,13 +1158,17 @@ spec = "7.8.9"
                 );
 
                 // The base config didn't enable the setting,
-                // so its lockfile is removed
+                // so its lockfile is removed when requested
                 assert!(
                     manager
                         .get_lock(&sandbox.path().join(".prototools"))
                         .unwrap()
                         .is_none()
                 );
+                assert!(sandbox.path().join(".protolock").exists());
+
+                manager.remove_disabled_lockfiles();
+
                 assert!(!sandbox.path().join(".protolock").exists());
 
                 assert_eq!(
@@ -1200,7 +1301,7 @@ lockfile = true
             }
 
             #[test]
-            fn deletes_env_lockfile_if_config_doesnt_exist() {
+            fn disables_env_lockfile_if_config_doesnt_exist() {
                 let sandbox = create_empty_sandbox();
 
                 sandbox.create_file(
@@ -1234,6 +1335,10 @@ lockfile = true
                         .unwrap()
                         .is_none()
                 );
+                assert!(sandbox.path().join(".protolock.production").exists());
+
+                manager.remove_disabled_lockfiles();
+
                 assert!(!sandbox.path().join(".protolock.production").exists());
 
                 // Not defined in the env config, so it falls through

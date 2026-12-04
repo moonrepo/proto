@@ -432,4 +432,55 @@ builtin-tools = false
         assert_eq!(items[0]["status"], "skipped");
         assert_eq!(items[0]["reason"], "native-install");
     }
+
+    #[test]
+    fn removes_lockfiles_that_arent_enabled() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+        sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"1.0.0\"\n");
+        sandbox.create_file(
+            "project/.prototools",
+            format!(
+                r#"
+protostar = "1.0.0"
+
+[plugins.tools]
+protostar = "{}"
+
+[settings]
+lockfile = true
+builtin-backends = false
+builtin-tools = false
+"#,
+                get_plugin_file("proto_mocked_tool")
+            ),
+        );
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("lock").current_dir(sandbox.path().join("project"));
+            })
+            .success();
+
+        assert!(!sandbox.path().join(".protolock").exists());
+    }
+
+    #[test]
+    fn keeps_lockfiles_that_arent_enabled_when_none_are() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file(
+            ".prototools",
+            "protostar = \"1.0.0\"\n\n[settings]\nbuiltin-backends = false\nbuiltin-tools = false\n",
+        );
+        sandbox.create_file(".protolock", "[[tools.protostar]]\nspec = \"1.0.0\"\n");
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("lock");
+            })
+            .failure()
+            .stderr(predicate::str::contains("a lockfile has not been enabled"));
+
+        assert!(sandbox.path().join(".protolock").exists());
+    }
 }
