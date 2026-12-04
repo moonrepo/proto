@@ -533,10 +533,7 @@ impl<'tool> Installer<'tool> {
             }
         }
 
-        let download_name = output
-            .download_name
-            .clone()
-            .unwrap_or_else(|| extract_file_name_from_url(&download_url));
+        let download_name = self.resolve_file_name(output.download_name.as_ref(), &download_url)?;
         let download_file = temp_dir.join(&download_name);
 
         record.source = Some(download_url.clone());
@@ -569,10 +566,8 @@ impl<'tool> Installer<'tool> {
 
         // Verify against a URL that contains the checksum
         if let Some(checksum_url) = checksum_url {
-            let checksum_filename = output
-                .checksum_name
-                .clone()
-                .unwrap_or_else(|| extract_file_name_from_url(&checksum_url));
+            let checksum_filename =
+                self.resolve_file_name(output.checksum_name.as_ref(), &checksum_url)?;
             let checksum_file = temp_dir.join(&checksum_filename);
 
             options.on_phase_change.as_ref().inspect(|func| {
@@ -1045,6 +1040,25 @@ impl<'tool> Installer<'tool> {
             checksum: checksum_file.to_path_buf(),
             download: download_file.to_path_buf(),
         })
+    }
+
+    pub fn resolve_file_name(
+        &self,
+        name: Option<&String>,
+        url: &str,
+    ) -> Result<String, ProtoInstallError> {
+        let name = name
+            .cloned()
+            .unwrap_or_else(|| extract_file_name_from_url(url));
+
+        Path::new(&name)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.to_string())
+            .ok_or_else(|| ProtoInstallError::InvalidFileName {
+                tool: self.tool.get_name().to_owned(),
+                name,
+            })
     }
 }
 

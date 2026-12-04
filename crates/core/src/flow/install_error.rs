@@ -116,6 +116,13 @@ pub enum ProtoInstallError {
         download: PathBuf,
     },
 
+    #[diagnostic(code(proto::install::invalid_file_name))]
+    #[error(
+        "Unable to download a file for {tool}, as its name {} doesn't end with a file name.",
+        .name.style(Style::File),
+    )]
+    InvalidFileName { tool: String, name: String },
+
     #[diagnostic(code(proto::install::prebuilt_unsupported))]
     #[error("Downloading a pre-built is not supported for {tool}. Try building from source by passing {}.", "--build".style(Style::Shell))]
     UnsupportedDownloadPrebuilt { tool: String },

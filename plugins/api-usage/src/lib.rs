@@ -28,6 +28,10 @@ struct WasmTestConfig {
     prebuilt_ext: Option<String>,
     prebuilt_archive_prefix: Option<String>,
     prebuilt_post_script: Option<String>,
+    // Names to save the download and checksum as, instead of from their URLs
+    prebuilt_download_name: Option<String>,
+    prebuilt_checksum_name: Option<String>,
+    prebuilt_checksum_url: Option<String>,
     // Relative path of the primary executable within the install directory
     primary_exe: Option<String>,
     // Instructions returned when building from source
@@ -217,6 +221,9 @@ pub fn download_prebuilt(
         variant: config.prebuilt_variant,
         archive_prefix: config.prebuilt_archive_prefix,
         post_script: config.prebuilt_post_script.map(Into::into),
+        download_name: config.prebuilt_download_name,
+        checksum_name: config.prebuilt_checksum_name,
+        checksum_url: config.prebuilt_checksum_url,
         ..Default::default()
     }))
 }
