@@ -418,6 +418,38 @@ mod mcp {
         }
 
         #[test]
+        fn returns_false_if_being_installed() {
+            use starbase_utils::{fs as sfs, hash};
+
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("1.0.0");
+                })
+                .success();
+
+            // A reinstall (`--force`) holds a lock on the version's temp directory
+            let _lock = sfs::lock_directory(
+                sandbox
+                    .path()
+                    .join(".proto/temp/protostar")
+                    .join(hash::base64::from_bytes("1.0.0")),
+            )
+            .unwrap();
+
+            let result = call_tool(
+                &sandbox,
+                "uninstall_tool",
+                json!({ "tool": "protostar", "spec": "1.0.0" }),
+            );
+
+            assert_eq!(result, json!({ "uninstalled": false, "spec": "1.0.0" }));
+            assert!(sandbox.path().join(".proto/tools/protostar/1.0.0").exists());
+            assert_eq!(load_manifest(&sandbox).installed_versions.len(), 1);
+        }
+
+        #[test]
         fn returns_false_if_not_installed() {
             let sandbox = create_empty_proto_sandbox();
 

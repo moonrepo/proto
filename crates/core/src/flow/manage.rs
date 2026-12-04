@@ -215,6 +215,19 @@ impl<'tool> Manager<'tool> {
             let version = Resolver::resolve(self.tool, spec, false).await?;
             cache = cache_status(self.tool.is_installed(spec));
 
+            // Removing the install directory while another process is
+            // (re)installing the version would break that install, and
+            // it would then be recorded as installed regardless
+            if self.tool.is_installing(spec) {
+                debug!(
+                    tool = self.tool.context.as_str(),
+                    version = %version,
+                    "Version is currently being installed by another process, skipping uninstall"
+                );
+
+                return Ok(false);
+            }
+
             if !Installer::new(self.tool, spec).uninstall().await? {
                 return Ok(false);
             }

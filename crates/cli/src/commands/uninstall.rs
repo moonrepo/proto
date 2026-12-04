@@ -85,7 +85,13 @@ async fn try_uninstall_all(tool: &mut ToolRecord) -> miette::Result<()> {
 
     // Delete inventory
     fs::remove_dir_all(tool.get_inventory_dir())?;
-    fs::remove_dir_all(tool.get_temp_dir())?;
+
+    // Delete temporary files, but not those of an install that has started
+    // since, as that would remove its lock and in-flight download, and then
+    // the directory itself when that leaves it empty
+    Manager::new(&mut tool.tool).cleanup().await?;
+
+    let _ = std::fs::remove_dir(tool.get_temp_dir());
 
     // Remove from all lockfiles, as the tool is unpinned from all configs.
     // Orphan pruning can't cover this, as an unpinned tool is indistinguishable
@@ -116,6 +122,15 @@ async fn uninstall_all(session: ProtoSession, args: UninstallArgs) -> SessionRes
         }
 
         return Ok(Some(1));
+    }
+
+    // Deleting the inventory would break an install in progress, which would
+    // then be recorded as installed regardless (or fail), so refuse instead
+    if tool.is_installing_any() {
+        return Err(ProtoCliError::UninstallAllInstallInProgress {
+            tool: tool.get_name().to_owned(),
+        }
+        .into());
     }
 
     if !skip_prompts {

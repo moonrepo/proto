@@ -49,6 +49,53 @@ mod uninstall {
     }
 
     #[test]
+    fn doesnt_uninstall_all_while_a_version_is_being_installed() {
+        use starbase_utils::{fs, hash};
+
+        let sandbox = create_empty_proto_sandbox();
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install").arg("protostar").arg("1.0.0");
+            })
+            .success();
+
+        // An install of 2.0.0 holds a lock on its temp directory,
+        // where it stages its download
+        let temp_dir = sandbox
+            .path()
+            .join(".proto/temp/protostar")
+            .join(hash::base64::from_bytes("2.0.0"));
+        let mut lock = fs::lock_directory(&temp_dir).unwrap();
+
+        fs::write_file(temp_dir.join("in/download"), "").unwrap();
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.arg("uninstall").arg("protostar").arg("--yes");
+        });
+
+        assert.failure().stderr(predicate::str::contains(
+            "Unable to uninstall all versions of protostar",
+        ));
+
+        assert!(sandbox.path().join(".proto/tools/protostar/1.0.0").exists());
+        assert!(temp_dir.join(".lock").exists());
+        assert!(temp_dir.join("in/download").exists());
+
+        // Once the install has finished
+        lock.unlock().unwrap();
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("uninstall").arg("protostar").arg("--yes");
+            })
+            .success();
+
+        assert!(!sandbox.path().join(".proto/tools/protostar").exists());
+        assert!(!sandbox.path().join(".proto/temp/protostar").exists());
+    }
+
+    #[test]
     fn doesnt_uninstall_all_if_doesnt_exist() {
         let sandbox = create_empty_proto_sandbox();
 
