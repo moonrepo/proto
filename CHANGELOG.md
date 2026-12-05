@@ -79,6 +79,10 @@
   - A shim that read `.prototools` while another command was rewriting it saw an empty config, and deleted the project's committed lockfile. In a read-only checkout (or when the lockfile belonged to another user), every command failed instead.
   - A lockfile that isn't enabled is now only removed by `proto install` (not when auto-installing, or with `--immutable-lockfile`), `proto lock`, `proto pin`, `proto unpin`, and `proto uninstall`, and a lockfile that can't be removed is skipped.
 - Fixed commands and shims reading a `.prototools` while another command (like `proto pin` or `proto install --pin`) was rewriting it, which made them see an empty config, and use another version of a tool (or none), or ignore its settings. Configs are now read within a shared lock, which waits for the rewrite to finish.
+- Fixed changes to a `.protolock` being lost, or read half-written.
+  - Each command wrote back the copy it loaded when it started, so installs running at the same time in a project dropped each other's records, and the MCP server undid changes made since it started. Each change is now applied to the latest lockfile on disk, while holding a lock.
+  - A command reading the lockfile while it was being written could see it partially written, and fail. It's now replaced atomically.
+  - A lockfile that's a symbolic link was written through, which created or replaced the file that it points to. Writing one now fails instead.
 
 #### ⚙️ Internal
 

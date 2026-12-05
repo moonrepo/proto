@@ -302,4 +302,46 @@ prebuilt-url = "{}"
         assert_eq!(load_versions(&sandbox), ["1.0.0"]);
         assert!(!sandbox.path().join(".proto/tools/api-usage/1.1.0").exists());
     }
+
+    fn load_locked_specs(sandbox: &ProtoSandbox) -> Vec<String> {
+        proto_core::ProtoLock::load(sandbox.path().join(".protolock"))
+            .unwrap()
+            .tools
+            .get("api-usage")
+            .map(|records| {
+                records
+                    .iter()
+                    .map(|record| record.spec.as_ref().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn keeps_both_lockfile_records_when_installing_different_versions_in_parallel() {
+        let server = spawn_gated_server("/1.0.0/");
+        let sandbox = create_sandbox(&server);
+
+        let config = std::fs::read_to_string(sandbox.path().join(".prototools")).unwrap();
+
+        sandbox.create_file(
+            ".prototools",
+            config.replace("[settings]\n", "[settings]\nlockfile = true\n"),
+        );
+
+        let held = spawn_command(&sandbox, &["install", "api-usage", "1.0.0"]);
+
+        server.wait_for_gated_request();
+
+        // Install another version while the first is downloading, after the
+        // first loaded the lockfile
+        run_command(&sandbox, &["install", "api-usage", "1.1.0"]);
+
+        assert_eq!(load_locked_specs(&sandbox), ["1.1.0"]);
+
+        server.open_gate();
+        join_command(held);
+
+        assert_eq!(load_locked_specs(&sandbox), ["1.0.0", "1.1.0"]);
+    }
 }

@@ -900,4 +900,194 @@ mod lockfile {
             assert_eq!(lock.tools.get("node").unwrap().len(), 1);
         }
     }
+
+    mod update {
+        use super::*;
+        use std::path::Path;
+
+        fn record(spec: &str) -> LockRecord {
+            LockRecord {
+                spec: Some(UnresolvedVersionSpec::parse(spec).unwrap()),
+                version: Some(VersionSpec::parse(spec).unwrap()),
+                ..Default::default()
+            }
+        }
+
+        fn insert(lock: &mut ProtoLock, id: &str, spec: &str) -> bool {
+            lock.update(|lockfile| {
+                lockfile
+                    .tools
+                    .entry(Id::raw(id))
+                    .or_default()
+                    .push(record(spec));
+                true
+            })
+            .unwrap()
+        }
+
+        fn list_files(dir: &Path) -> Vec<String> {
+            let mut files = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+                .collect::<Vec<_>>();
+            files.sort();
+            files
+        }
+
+        #[test]
+        fn applies_changes_to_the_file_on_disk() {
+            let sandbox = create_empty_sandbox();
+            let path = sandbox.path().join(".protolock");
+
+            // Like two processes that loaded the lockfile before either changed it
+            let mut a = ProtoLock::load(&path).unwrap();
+            let mut b = ProtoLock::load(&path).unwrap();
+
+            insert(&mut a, "node", "20.0.0");
+            insert(&mut b, "bun", "1.0.0");
+
+            // The instance is replaced with what was written
+            assert!(b.tools.contains_key("node"));
+            assert!(b.tools.contains_key("bun"));
+
+            let lock = ProtoLock::load(&path).unwrap();
+
+            assert!(lock.tools.contains_key("node"));
+            assert!(lock.tools.contains_key("bun"));
+        }
+
+        #[test]
+        fn doesnt_write_if_unchanged() {
+            let sandbox = create_empty_sandbox();
+            let path = sandbox.path().join(".protolock");
+
+            sandbox.create_file(".protolock", "# Written by hand\n");
+
+            let mut lock = ProtoLock::load(&path).unwrap();
+
+            assert!(!lock.update(|_| false).unwrap());
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "# Written by hand\n"
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn doesnt_lock_if_unchanged() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let sandbox = create_empty_sandbox();
+            let dir = sandbox.path().join("project");
+            let path = dir.join(".protolock");
+
+            sandbox.create_file("project/.protolock", "[[tools.node]]\nspec = \"20.0.0\"\n");
+
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+            let mut lock = ProtoLock::load(&path).unwrap();
+
+            // Like a read-only checkout, where nothing can be locked or written
+            let unchanged = lock.update(|lockfile| lockfile.tools.remove("bun").is_some());
+            let changed = lock.update(|lockfile| lockfile.tools.remove("node").is_some());
+
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            assert!(!unchanged.unwrap());
+            assert!(changed.is_err());
+            assert!(lock.tools.contains_key("node"));
+        }
+
+        #[test]
+        fn removes_file_if_no_records_left() {
+            let sandbox = create_empty_sandbox();
+            let path = sandbox.path().join(".protolock");
+            let mut lock = ProtoLock::load(&path).unwrap();
+
+            insert(&mut lock, "node", "20.0.0");
+
+            assert!(path.exists());
+
+            lock.update(|lockfile| lockfile.tools.remove("node").is_some())
+                .unwrap();
+
+            assert!(!path.exists());
+        }
+
+        #[test]
+        fn only_leaves_the_lockfile() {
+            let sandbox = create_empty_sandbox();
+            let path = sandbox.path().join(".protolock.production");
+            let mut lock = ProtoLock::load(&path).unwrap();
+
+            insert(&mut lock, "node", "20.0.0");
+            insert(&mut lock, "bun", "1.0.0");
+
+            assert_eq!(list_files(sandbox.path()), [".protolock.production"]);
+        }
+
+        #[test]
+        fn serializes_concurrent_updates() {
+            let sandbox = create_empty_sandbox();
+            let path = sandbox.path().join(".protolock");
+
+            let handles = (0..8)
+                .map(|index| {
+                    let path = path.clone();
+
+                    std::thread::spawn(move || {
+                        let mut lock = ProtoLock::load(&path).unwrap();
+
+                        for version in 0..5 {
+                            insert(
+                                &mut lock,
+                                &format!("tool-{index}"),
+                                &format!("{version}.0.0"),
+                            );
+                        }
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            for handle in handles {
+                handle.join().unwrap();
+            }
+
+            let lock = ProtoLock::load(&path).unwrap();
+
+            assert_eq!(lock.tools.len(), 8);
+            assert!(lock.tools.values().all(|records| records.len() == 5));
+            assert_eq!(list_files(sandbox.path()), [".protolock"]);
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn refuses_to_write_through_a_symlink() {
+            let sandbox = create_empty_sandbox();
+            let path = sandbox.path().join(".protolock");
+            let target = sandbox.path().join("elsewhere");
+
+            // Dangling, so a write would create the target
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+
+            let mut lock = ProtoLock::load(&path).unwrap();
+            let error = lock
+                .update(|lockfile| {
+                    lockfile
+                        .tools
+                        .insert(Id::raw("node"), vec![record("20.0.0")]);
+                    true
+                })
+                .unwrap_err();
+
+            assert!(error.to_string().contains("symbolic link"));
+            assert!(!target.exists());
+            assert!(path.symlink_metadata().unwrap().is_symlink());
+
+            lock.tools.insert(Id::raw("node"), vec![record("20.0.0")]);
+
+            assert!(lock.save().is_err());
+            assert!(!target.exists());
+        }
+    }
 }

@@ -2,7 +2,9 @@
 
 use crate::config_error::ProtoConfigError;
 use starbase_styles::{Style, Stylize};
+use starbase_utils::fs::FsError;
 use starbase_utils::toml::TomlError;
+use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Error, Debug, miette::Diagnostic)]
@@ -13,7 +15,21 @@ pub enum ProtoLockError {
 
     #[diagnostic(transparent)]
     #[error(transparent)]
+    Fs(#[from] Box<FsError>),
+
+    #[diagnostic(transparent)]
+    #[error(transparent)]
     Toml(#[from] Box<TomlError>),
+
+    #[diagnostic(
+        code(proto::lock::symlink),
+        help = "Replace the symbolic link with a copy of the file it points to."
+    )]
+    #[error(
+        "Unable to write lockfile {}, as it's a symbolic link.",
+        .path.style(Style::Path),
+    )]
+    SymlinkedLockfile { path: PathBuf },
 
     #[diagnostic(
         code(proto::install::mismatched_checksum),
@@ -134,6 +150,12 @@ pub enum ProtoLockError {
 impl From<ProtoConfigError> for ProtoLockError {
     fn from(e: ProtoConfigError) -> ProtoLockError {
         ProtoLockError::Config(Box::new(e))
+    }
+}
+
+impl From<FsError> for ProtoLockError {
+    fn from(e: FsError) -> ProtoLockError {
+        ProtoLockError::Fs(Box::new(e))
     }
 }
 
