@@ -97,6 +97,7 @@
   - A version whose last used time is in the future (written before the clock was moved back) was removed as the least recently used, and debug builds panicked. It now counts as just used.
   - Plugins were removed when their file hadn't been accessed recently, but loading a plugin doesn't reliably update that, as macOS (APFS) only does when it's older than the file's modified time, and `noatime` mounts never do. A plugin used every day was removed about 30 days after it was downloaded, and downloaded again. Loading a plugin from the cache now updates its access time.
   - A proto version was removed when its binary hadn't been accessed recently, for the same reason, even when run through `proto run proto`. It's now kept when either it or its binary was used recently.
+- Fixed a tool's executables in `~/.proto/bin` being missing while they were relinked (like when installing or uninstalling a version), so a command run in another terminal at the same time failed or ran another version from `PATH`. Relinking an executable at the same time as another process (like 2 installs of a tool) also failed the install. Executables are now replaced atomically.
 
 #### ⚙️ Internal
 
