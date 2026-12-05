@@ -40,6 +40,18 @@ impl<'tool> Resolver<'tool> {
         &mut self,
         initial_version: &UnresolvedVersionSpec,
     ) -> Result<(), ProtoResolveError> {
+        let versions = self.load_available_versions(initial_version).await?;
+
+        self.create_resolver(versions)
+    }
+
+    /// Load the available versions from the cache, or from the plugin, falling
+    /// back to an expired cache when the plugin fails. Errors when offline or
+    /// when the plugin fails, and there's no cache.
+    async fn load_available_versions(
+        &self,
+        initial_version: &UnresolvedVersionSpec,
+    ) -> Result<LoadVersionsOutput, ProtoResolveError> {
         debug!(
             tool = self.tool.context.as_str(),
             "Loading available versions"
@@ -127,7 +139,12 @@ impl<'tool> Resolver<'tool> {
             }
         }
 
-        // Cache the results and create a resolver
+        Ok(versions)
+    }
+
+    /// Create a resolver for the available versions, which also resolves to
+    /// installed versions, and the aliases in the tool's config.
+    fn create_resolver(&mut self, versions: LoadVersionsOutput) -> Result<(), ProtoResolveError> {
         let mut resolver = VersionResolver::from_output(versions);
 
         resolver.with_manifest(&self.tool.inventory.manifest);
@@ -281,7 +298,21 @@ impl<'tool> Resolver<'tool> {
         }
 
         if version.is_none() {
-            self.load_versions(&candidate).await?;
+            // Without the available versions (offline or the plugin failed,
+            // and there's no cache), the installed versions are all that
+            // can be used, so resolve against them instead of failing
+            let unavailable = match self.load_available_versions(&candidate).await {
+                Ok(versions) => {
+                    self.create_resolver(versions)?;
+
+                    None
+                }
+                Err(error) => {
+                    self.create_resolver(LoadVersionsOutput::default())?;
+
+                    Some(error)
+                }
+            };
 
             if let Some(alias) = self.is_scoped_req_an_alias(&candidate) {
                 debug!(
@@ -294,9 +325,13 @@ impl<'tool> Resolver<'tool> {
                 candidate = UnresolvedVersionSpec::Alias(alias.into());
             }
 
-            version = self
-                .resolve_version_from_list(&candidate, resolve_from_manifest)
-                .await;
+            version = match unavailable {
+                Some(error) => Some(self.resolve_without_available_versions(&candidate, error)?),
+                None => {
+                    self.resolve_version_from_list(&candidate, resolve_from_manifest)
+                        .await
+                }
+            };
         }
 
         if let Some(version) = version {
@@ -330,6 +365,41 @@ impl<'tool> Resolver<'tool> {
         } else {
             self.data.resolve_without_manifest(candidate)
         }
+    }
+
+    /// Resolve the candidate against the installed versions (and config
+    /// aliases) only, as the available versions couldn't be loaded, and
+    /// return the error that occurred when nothing installed satisfies it.
+    fn resolve_without_available_versions(
+        &self,
+        candidate: &UnresolvedVersionSpec,
+        error: ProtoResolveError,
+    ) -> Result<VersionSpec, ProtoResolveError> {
+        let Some(version) = self.data.resolve(candidate) else {
+            return Err(error);
+        };
+
+        if matches!(
+            error,
+            ProtoResolveError::RequiredInternetConnectionForVersion { .. }
+        ) {
+            debug!(
+                tool = self.tool.context.as_str(),
+                spec = candidate.to_string(),
+                "Unable to load available versions while offline, resolved to installed version {}",
+                version
+            );
+        } else {
+            warn!(
+                tool = self.tool.context.as_str(),
+                "Failed to load available versions, resolved {} to installed version {}: {}",
+                candidate,
+                version,
+                error.to_string(),
+            );
+        }
+
+        Ok(version)
     }
 
     // Some requirements like `next-12` are actually aliases for a specific version,

@@ -1015,6 +1015,107 @@ mod resolver {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn replaces_an_invalid_cache_with_the_loaded_versions() {
+            let sandbox = create_empty_sandbox();
+            let tool = create_mocked_tool(sandbox.path()).await;
+
+            seed_remote_versions(&tool, None, "");
+
+            let result = Resolver::new(&tool)
+                .resolve_version_candidate(
+                    &UnresolvedVersionSpec::parse("5").unwrap(),
+                    false,
+                    false,
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(result, VersionSpec::parse("5.10.15").unwrap());
+            assert!(
+                tool.inventory
+                    .load_remote_versions(false, None)
+                    .unwrap()
+                    .is_some_and(|data| !data.versions.is_empty())
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn falls_back_to_installed_versions_when_there_is_no_cache() {
+            let sandbox = create_empty_sandbox();
+            let mut tool = create_mocked_tool(sandbox.path()).await;
+
+            tool.inventory.manifest.installed_versions.extend([
+                VersionSpec::parse("unreachable-1.2.0").unwrap(),
+                VersionSpec::parse("unreachable-1.4.0").unwrap(),
+                VersionSpec::parse("unreachable-2.0.0").unwrap(),
+            ]);
+
+            // Also when the manifest isn't preferred (like installs)
+            let result = Resolver::new(&tool)
+                .resolve_version_candidate(
+                    &UnresolvedVersionSpec::parse("unreachable-1").unwrap(),
+                    false,
+                    false,
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(result, VersionSpec::parse("unreachable-1.4.0").unwrap());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn errors_when_no_installed_version_satisfies() {
+            let sandbox = create_empty_sandbox();
+            let mut tool = create_mocked_tool(sandbox.path()).await;
+
+            tool.inventory
+                .manifest
+                .installed_versions
+                .insert(VersionSpec::parse("unreachable-2.0.0").unwrap());
+
+            let result = Resolver::new(&tool)
+                .resolve_version_candidate(
+                    &UnresolvedVersionSpec::parse("unreachable-1").unwrap(),
+                    false,
+                    false,
+                )
+                .await;
+
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Failed to call protostar plugin function load_versions"),
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn ignores_an_invalid_expired_cache() {
+            let sandbox = create_empty_sandbox();
+            let mut tool = create_mocked_tool(sandbox.path()).await;
+
+            tool.inventory
+                .manifest
+                .installed_versions
+                .insert(VersionSpec::parse("unreachable-1.2.0").unwrap());
+
+            seed_remote_versions(&tool, Some("unreachable"), r#"{"versions": ["unre"#);
+            expire_remote_versions(&tool, Some("unreachable"));
+
+            let result = Resolver::new(&tool)
+                .resolve_version_candidate(
+                    &UnresolvedVersionSpec::parse("unreachable-1").unwrap(),
+                    false,
+                    false,
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(result, VersionSpec::parse("unreachable-1.2.0").unwrap());
+            assert!(!remote_versions_path(&tool, Some("unreachable")).exists());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn does_not_use_the_expired_cache_when_loading_succeeds() {
             let sandbox = create_empty_sandbox();
             let tool = create_mocked_tool(sandbox.path()).await;
