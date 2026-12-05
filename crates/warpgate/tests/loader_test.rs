@@ -143,6 +143,84 @@ mod loader {
             );
         }
 
+        fn set_cache_file_times(
+            path: &std::path::Path,
+            modified: SystemTime,
+            accessed: SystemTime,
+        ) {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(
+                    std::fs::FileTimes::new()
+                        .set_modified(modified)
+                        .set_accessed(accessed),
+                )
+                .unwrap();
+        }
+
+        // Reading the file doesn't reliably update its access time (APFS only does
+        // when it's older than the modified time), which `clean` relies on, while
+        // the modified time determines when the cache expires.
+        #[tokio::test]
+        async fn marks_cache_file_as_used_on_a_cache_hit() {
+            let (_sandbox, loader) = create_loader();
+            let fixture = locate_fixture("loader");
+            let wasm = fs::read_file_bytes(fixture.join("test.wasm")).unwrap();
+
+            let path = loader
+                .load_plugin(Id::raw("test"), make_locator(&wasm))
+                .await
+                .unwrap();
+
+            let modified = SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 40);
+            let accessed = SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 35);
+
+            set_cache_file_times(&path, modified, accessed);
+
+            let result = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&wasm))
+                .await
+                .unwrap();
+
+            assert!(result.cached);
+
+            let metadata = path.metadata().unwrap();
+
+            assert!(
+                metadata.accessed().unwrap() > SystemTime::now() - Duration::from_secs(60 * 60),
+            );
+            assert_eq!(metadata.modified().unwrap(), modified);
+        }
+
+        #[tokio::test]
+        async fn doesnt_mark_cache_file_used_within_the_last_day() {
+            let (_sandbox, loader) = create_loader();
+            let fixture = locate_fixture("loader");
+            let wasm = fs::read_file_bytes(fixture.join("test.wasm")).unwrap();
+
+            let path = loader
+                .load_plugin(Id::raw("test"), make_locator(&wasm))
+                .await
+                .unwrap();
+
+            let modified = SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 40);
+            let accessed = SystemTime::now() - Duration::from_secs(60 * 60 * 12);
+
+            set_cache_file_times(&path, modified, accessed);
+
+            loader
+                .load_plugin(Id::raw("test"), make_locator(&wasm))
+                .await
+                .unwrap();
+
+            let metadata = path.metadata().unwrap();
+
+            assert_eq!(metadata.accessed().unwrap(), accessed);
+            assert_eq!(metadata.modified().unwrap(), modified);
+        }
+
         // Concurrent calls with the same blob data must all resolve to the same
         // path without errors, and the in-process lock must prevent duplicate writes.
         #[tokio::test]

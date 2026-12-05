@@ -5,7 +5,6 @@ use crate::helpers::now;
 use proto_pdk_api::GitSource;
 use starbase_utils::fs;
 use std::path::Path;
-use std::time::SystemTime;
 
 pub fn new_clone(git: &GitSource, cwd: &Path) -> ProtoCommand {
     let mut cmd = new_command("git");
@@ -38,6 +37,15 @@ pub fn new_pull(cwd: &Path) -> ProtoCommand {
     cmd
 }
 
+/// Whether a repository that was last pulled at the provided time (in
+/// milliseconds) is due to be pulled, which is every 7 days. A time in the
+/// future (when the clock has been changed since it was written) is due, so
+/// that it's replaced, instead of skipping pulls until the clock catches up.
+fn is_pull_due(now: u128, last_pull: u128) -> bool {
+    now.checked_sub(last_pull)
+        .is_none_or(|age| age >= 7 * 24 * 60 * 60 * 1000)
+}
+
 pub async fn clone_or_pull_repo(
     src: &GitSource,
     target_dir: &Path,
@@ -55,15 +63,7 @@ pub async fn clone_or_pull_repo(
                 .ok()
                 .and_then(|value| value.parse::<u128>().ok())
         {
-            let now_millis = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_millis();
-
-            // Every 7 days
-            if (now_millis - last_timestamp) < (7 * 24 * 60 * 60 * 1000) {
-                should_pull = false;
-            }
+            should_pull = is_pull_due(now(), last_timestamp);
         }
 
         if should_pull {
@@ -111,6 +111,26 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
 
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    const DAY: u128 = 24 * 60 * 60 * 1000;
+
+    #[test]
+    fn pulls_every_7_days() {
+        let now = 100 * DAY;
+
+        assert!(!is_pull_due(now, now));
+        assert!(!is_pull_due(now, now - 7 * DAY + 1));
+        assert!(is_pull_due(now, now - 7 * DAY));
+        assert!(is_pull_due(now, 0));
+    }
+
+    #[test]
+    fn pulls_when_last_pull_is_in_the_future() {
+        let now = 100 * DAY;
+
+        assert!(is_pull_due(now, now + 1));
+        assert!(is_pull_due(now, u128::MAX));
     }
 
     #[tokio::test(flavor = "multi_thread")]
