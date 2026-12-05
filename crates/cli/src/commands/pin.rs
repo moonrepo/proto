@@ -100,7 +100,7 @@ pub async fn internal_pin_config(
     // The install record was tracked by the config that previously defined
     // the tool (if any), which may not be the config we just pinned to
     if let Some(record) = install_record {
-        locker.insert_record_into_lockfile(record)?;
+        locker.insert_install_record(spec, record)?;
     }
 
     match &spec.version {

@@ -83,6 +83,11 @@
   - Each command wrote back the copy it loaded when it started, so installs running at the same time in a project dropped each other's records, and the MCP server undid changes made since it started. Each change is now applied to the latest lockfile on disk, while holding a lock.
   - A command reading the lockfile while it was being written could see it partially written, and fail. It's now replaced atomically.
   - A lockfile that's a symbolic link was written through, which created or replaced the file that it points to. Writing one now fails instead.
+- Fixed `.protolock` records being missing, outdated, or removed.
+  - `proto install` didn't record a version that was already installed (before the lockfile was enabled, or by another project), and `--update-lockfile` didn't update a record to a version that was already installed. These are now recorded with the checksum that was verified when the version was installed, without downloading it again.
+  - `proto install --update-lockfile` didn't update a record to a lower version, like when the locked version was removed from the tool's releases, which left the lockfile pinned to a version that can't be installed.
+  - `proto uninstall <tool>` (all versions) removed the tool's records of every backend, like those of `node` when uninstalling `asdf:node`. Only the records of the uninstalled backend are now removed.
+  - A lockfile containing a setting that proto doesn't know (like one written by a newer version) failed to load, while unknown fields in records were ignored. Both are now ignored.
 
 #### ⚙️ Internal
 

@@ -71,6 +71,42 @@ mod uninstall_lockfile {
         assert_eq!(records.len(), 2);
     }
 
+    #[test]
+    fn keeps_records_of_other_backends_when_uninstalling_all() {
+        let sandbox = create_proto_sandbox("lockfile");
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install").arg("protostar").arg("5.10.0");
+            })
+            .success();
+
+        let lockfile_path = sandbox.path().join(".protolock");
+        let contents = fs::read_to_string(&lockfile_path).unwrap();
+
+        fs::write(
+            &lockfile_path,
+            format!(
+                "{contents}\n[[tools.protostar]]\nos = \"{}\"\narch = \"{}\"\nbackend = \"asdf\"\nspec = \"^5.10\"\nversion = \"5.10.0\"\n",
+                SystemOS::default(),
+                SystemArch::default()
+            ),
+        )
+        .unwrap();
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("uninstall").arg("protostar").arg("--yes");
+            })
+            .success();
+
+        let lockfile = ProtoLock::load(lockfile_path).unwrap();
+        let records = lockfile.tools.get("protostar").unwrap();
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].backend.as_ref().unwrap().as_str(), "asdf");
+    }
+
     fn create_prune_sandbox() -> ProtoSandbox {
         let sandbox = create_empty_proto_sandbox();
 
