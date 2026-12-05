@@ -160,43 +160,50 @@ impl<'tool> Locker<'tool> {
         };
 
         let record = record.for_lockfile();
-        let records = lock.tools.entry(self.tool.get_id().to_owned()).or_default();
 
-        // Find an existing record with the same spec
-        match records
-            .iter_mut()
-            .find(|existing| existing.is_match(&record, &self.tool.metadata.lock_options))
-        {
-            Some(existing) => {
-                // If the new record has a higher version,
-                // we should replace the existing record with it
-                if let (Some(record_version), Some(existing_version)) =
-                    (&record.version, &existing.version)
-                    && record_version >= existing_version
-                {
-                    *existing = record;
+        lock.update(|lockfile| {
+            let records = lockfile
+                .tools
+                .entry(self.tool.get_id().to_owned())
+                .or_default();
+
+            // Find an existing record with the same spec
+            match records
+                .iter_mut()
+                .find(|existing| existing.is_match(&record, &self.tool.metadata.lock_options))
+            {
+                Some(existing) => {
+                    // If the new record has a higher version,
+                    // we should replace the existing record with it
+                    if let (Some(record_version), Some(existing_version)) =
+                        (&record.version, &existing.version)
+                        && record_version >= existing_version
+                    {
+                        *existing = record.clone();
+                    }
+
+                    // Backwards compatibility for records without an os/arch/libc
+                    if self.tool.metadata.lock_options.ignore_os_arch {
+                        existing.os = None;
+                        existing.arch = None;
+                        existing.libc = None;
+                    } else {
+                        let platform = self.tool.get_platform();
+
+                        existing.os.get_or_insert(platform.os);
+                        existing.arch.get_or_insert(platform.arch);
+                        existing.libc = existing.libc.or(get_lockable_libc(platform));
+                    }
                 }
-
-                // Backwards compatibility for records without an os/arch/libc
-                if self.tool.metadata.lock_options.ignore_os_arch {
-                    existing.os = None;
-                    existing.arch = None;
-                    existing.libc = None;
-                } else {
-                    let platform = self.tool.get_platform();
-
-                    existing.os.get_or_insert(platform.os);
-                    existing.arch.get_or_insert(platform.arch);
-                    existing.libc = existing.libc.or(get_lockable_libc(platform));
+                None => {
+                    records.push(record.clone());
                 }
-            }
-            None => {
-                records.push(record);
-            }
-        };
+            };
 
-        lock.sort_records();
-        lock.save()?;
+            lockfile.sort_records();
+
+            true
+        })?;
 
         Ok(())
     }
@@ -275,13 +282,20 @@ impl<'tool> Locker<'tool> {
         };
 
         let record = record.for_lockfile();
-        let records = lock.tools.entry(self.tool.get_id().to_owned()).or_default();
 
-        records.retain(|existing| !existing.is_match(&record, options));
-        records.push(record);
+        lock.update(|lockfile| {
+            let records = lockfile
+                .tools
+                .entry(self.tool.get_id().to_owned())
+                .or_default();
 
-        lock.sort_records();
-        lock.save()?;
+            records.retain(|existing| !existing.is_match(&record, options));
+            records.push(record.clone());
+
+            lockfile.sort_records();
+
+            true
+        })?;
 
         Ok(())
     }
@@ -292,11 +306,7 @@ impl<'tool> Locker<'tool> {
         };
 
         // Nothing was removed, so avoid saving
-        if lock.tools.remove(self.tool.get_id()).is_none() {
-            return Ok(());
-        }
-
-        lock.save()?;
+        lock.update(|lockfile| lockfile.tools.remove(self.tool.get_id()).is_some())?;
 
         Ok(())
     }
@@ -311,35 +321,39 @@ impl<'tool> Locker<'tool> {
             return Ok(());
         };
 
-        let Some(records) = lock.tools.get_mut(self.tool.get_id()) else {
-            return Ok(());
-        };
-
         let spec = version.to_unresolved_spec();
-        let count = records.len();
 
-        records.retain(|record| {
-            let matched = record.is_match_with(
-                self.tool.context.backend.as_ref(),
-                Some(&spec),
-                platform,
-                &self.tool.metadata.lock_options,
-            );
+        lock.update(|lockfile| {
+            let Some(records) = lockfile.tools.get_mut(self.tool.get_id()) else {
+                return false;
+            };
 
-            !(matched && record.version.as_ref().is_some_and(|ver| ver == version))
-        });
+            let count = records.len();
 
-        // Nothing was removed, so avoid saving
-        if records.len() == count && !records.is_empty() {
-            return Ok(());
-        }
+            records.retain(|record| {
+                let matched = record.is_match_with(
+                    self.tool.context.backend.as_ref(),
+                    Some(&spec),
+                    platform,
+                    &self.tool.metadata.lock_options,
+                );
 
-        if records.is_empty() {
-            lock.tools.remove(self.tool.get_id());
-        }
+                !(matched && record.version.as_ref().is_some_and(|ver| ver == version))
+            });
 
-        lock.sort_records();
-        lock.save()?;
+            // Nothing was removed, so avoid saving
+            if records.len() == count && !records.is_empty() {
+                return false;
+            }
+
+            if records.is_empty() {
+                lockfile.tools.remove(self.tool.get_id());
+            }
+
+            lockfile.sort_records();
+
+            true
+        })?;
 
         Ok(())
     }
@@ -367,65 +381,69 @@ impl<'tool> Locker<'tool> {
             return Ok(());
         };
 
-        let Some(records) = lock.tools.get_mut(self.tool.get_id()) else {
-            return Ok(());
-        };
-
         let backend = self.tool.context.backend.as_ref();
-        let mut kept = vec![];
-        let mut migrated = vec![];
 
-        for record in std::mem::take(records) {
-            if record.backend.as_ref() == backend && record.spec.as_ref() == Some(old_spec) {
-                migrated.push(record);
-            } else {
-                kept.push(record);
+        lock.update(|lockfile| {
+            let Some(records) = lockfile.tools.get_mut(self.tool.get_id()) else {
+                return false;
+            };
+
+            let mut kept = vec![];
+            let mut migrated = vec![];
+
+            for record in std::mem::take(records) {
+                if record.backend.as_ref() == backend && record.spec.as_ref() == Some(old_spec) {
+                    migrated.push(record);
+                } else {
+                    kept.push(record);
+                }
             }
-        }
 
-        if migrated.is_empty() {
+            if migrated.is_empty() {
+                *records = kept;
+
+                return false;
+            }
+
+            debug!(
+                tool = self.tool.context.as_str(),
+                old_spec = old_spec.to_string(),
+                new_spec = new_spec.to_string(),
+                "Updating spec for records in lockfile",
+            );
+
+            for mut record in migrated {
+                // The checksum and source are only valid for the version they
+                // were installed with, so remove them when the version changes
+                if record.version.as_ref() != Some(new_version) {
+                    record.checksum = None;
+                    record.source = None;
+                }
+
+                record.spec = Some(new_spec.to_owned());
+                record.version = Some(new_version.to_owned());
+
+                // If a record already exists for the new spec, for example from
+                // an ad-hoc install, keep the existing record instead, as it may
+                // contain a checksum from a real install. Records without a libc
+                // (created before libcs were recorded) match every libc, so
+                // compare in both directions, otherwise a migrated record without
+                // a libc would duplicate an existing record for the same platform
+                let options = &self.tool.metadata.lock_options;
+
+                if !kept.iter().any(|existing| {
+                    existing.is_match(&record, options) || record.is_match(existing, options)
+                }) {
+                    kept.push(record);
+                }
+            }
+
             *records = kept;
 
-            return Ok(());
-        }
+            lockfile.sort_records();
 
-        debug!(
-            tool = self.tool.context.as_str(),
-            old_spec = old_spec.to_string(),
-            new_spec = new_spec.to_string(),
-            "Updating spec for records in lockfile",
-        );
-
-        for mut record in migrated {
-            // The checksum and source are only valid for the version they
-            // were installed with, so remove them when the version changes
-            if record.version.as_ref() != Some(new_version) {
-                record.checksum = None;
-                record.source = None;
-            }
-
-            record.spec = Some(new_spec.to_owned());
-            record.version = Some(new_version.to_owned());
-
-            // If a record already exists for the new spec, for example from
-            // an ad-hoc install, keep the existing record instead, as it may
-            // contain a checksum from a real install. Records without a libc
-            // (created before libcs were recorded) match every libc, so
-            // compare in both directions, otherwise a migrated record without
-            // a libc would duplicate an existing record for the same platform
-            let options = &self.tool.metadata.lock_options;
-
-            if !kept.iter().any(|existing| {
-                existing.is_match(&record, options) || record.is_match(existing, options)
-            }) {
-                kept.push(record);
-            }
-        }
-
-        *records = kept;
-
-        lock.sort_records();
-        lock.save()?;
+            true
+        })?;
 
         Ok(())
     }
@@ -443,34 +461,38 @@ impl<'tool> Locker<'tool> {
             return Ok(());
         };
 
-        let Some(records) = lock.tools.get_mut(self.tool.get_id()) else {
-            return Ok(());
-        };
-
         let backend = self.tool.context.backend.as_ref();
-        let count = records.len();
 
-        records.retain(|record| {
-            !(record.backend.as_ref() == backend && record.spec.as_ref() == Some(spec))
-        });
+        lock.update(|lockfile| {
+            let Some(records) = lockfile.tools.get_mut(self.tool.get_id()) else {
+                return false;
+            };
 
-        // Nothing was removed, so avoid saving
-        if records.len() == count {
-            return Ok(());
-        }
+            let count = records.len();
 
-        debug!(
-            tool = self.tool.context.as_str(),
-            spec = spec.to_string(),
-            "Removing records for spec from lockfile",
-        );
+            records.retain(|record| {
+                !(record.backend.as_ref() == backend && record.spec.as_ref() == Some(spec))
+            });
 
-        if records.is_empty() {
-            lock.tools.remove(self.tool.get_id());
-        }
+            // Nothing was removed, so avoid saving
+            if records.len() == count {
+                return false;
+            }
 
-        lock.sort_records();
-        lock.save()?;
+            debug!(
+                tool = self.tool.context.as_str(),
+                spec = spec.to_string(),
+                "Removing records for spec from lockfile",
+            );
+
+            if records.is_empty() {
+                lockfile.tools.remove(self.tool.get_id());
+            }
+
+            lockfile.sort_records();
+
+            true
+        })?;
 
         Ok(())
     }
@@ -814,7 +836,12 @@ impl<'tool> Locker<'tool> {
                 continue;
             };
 
-            let count = lock.prune_orphaned_records(&config_specs);
+            let mut count = 0;
+
+            lock.update(|lockfile| {
+                count = lockfile.prune_orphaned_records(&config_specs);
+                count > 0
+            })?;
 
             if count > 0 {
                 debug!(
@@ -822,7 +849,6 @@ impl<'tool> Locker<'tool> {
                     "Pruned {count} orphaned record(s) from lock file",
                 );
 
-                lock.save()?;
                 pruned += count;
             }
         }
