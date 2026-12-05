@@ -191,6 +191,146 @@ mod inventory {
         }
     }
 
+    mod remote_versions_cache_recovery {
+        use super::*;
+
+        #[test]
+        fn treats_an_invalid_file_as_missing_and_removes_it() {
+            // Partially written, empty, zeroed (after a crash), and of another type
+            for content in ["{\"versions\": [\"1.2", "", "\0\0\0\0", "null"] {
+                let sandbox = create_empty_sandbox();
+                let inventory = create_inventory(sandbox.path());
+                let path = sandbox.path().join("remote-versions.json");
+
+                sandbox.create_file("remote-versions.json", content);
+
+                assert!(
+                    inventory
+                        .load_remote_versions(false, None)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(!path.exists());
+
+                sandbox.create_file("remote-versions.json", content);
+
+                assert!(
+                    inventory
+                        .load_expired_remote_versions(None)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(!path.exists());
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn treats_an_unreadable_file_as_missing_and_keeps_it() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let sandbox = create_empty_sandbox();
+            let inventory = create_inventory(sandbox.path());
+            let path = sandbox.path().join("remote-versions.json");
+
+            inventory
+                .save_remote_versions(&create_versions("1.2.3"), None)
+                .unwrap();
+
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+            let fresh = inventory.load_remote_versions(false, None);
+            let expired = inventory.load_expired_remote_versions(None);
+
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+            assert!(fresh.unwrap().is_none());
+            assert!(expired.unwrap().is_none());
+            assert!(path.exists());
+        }
+
+        #[test]
+        fn treats_a_modified_time_in_the_future_as_expired() {
+            let sandbox = create_empty_sandbox();
+            let inventory = create_inventory(sandbox.path());
+            let path = sandbox.path().join("remote-versions.json");
+
+            inventory
+                .save_remote_versions(&create_versions("1.2.3"), None)
+                .unwrap();
+
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(
+                    std::time::SystemTime::now()
+                        + std::time::Duration::from_secs(60 * 60 * 24 * 365),
+                )
+                .unwrap();
+
+            assert!(
+                inventory
+                    .load_remote_versions(false, None)
+                    .unwrap()
+                    .is_none()
+            );
+
+            // Still used as a last resort
+            assert!(
+                inventory
+                    .load_expired_remote_versions(None)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+
+        #[test]
+        fn replaces_the_file_when_saving() {
+            use std::io::Read;
+
+            let sandbox = create_empty_sandbox();
+            let inventory = create_inventory(sandbox.path());
+            let path = sandbox.path().join("remote-versions.json");
+
+            inventory
+                .save_remote_versions(&create_versions("1.2.3"), None)
+                .unwrap();
+
+            let original = std::fs::read_to_string(&path).unwrap();
+
+            // A reader that opened the file before it was saved again
+            let mut reader = std::fs::File::open(&path).unwrap();
+
+            inventory
+                .save_remote_versions(&create_versions("4.5.6"), None)
+                .unwrap();
+
+            let mut content = String::new();
+            reader.read_to_string(&mut content).unwrap();
+
+            // Still reads the complete file it opened, as it was replaced,
+            // instead of truncated and written again
+            assert_eq!(content, original);
+
+            let data = inventory
+                .load_remote_versions(false, None)
+                .unwrap()
+                .unwrap();
+
+            assert_eq!(data.versions, vec![VersionSpec::parse("4.5.6").unwrap()]);
+
+            // Only the cache is left behind
+            assert_eq!(
+                std::fs::read_dir(sandbox.path())
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect::<Vec<_>>(),
+                ["remote-versions.json"]
+            );
+        }
+    }
+
     mod expired_remote_versions_cache {
         use super::*;
 

@@ -88,6 +88,11 @@
   - `proto install --update-lockfile` didn't update a record to a lower version, like when the locked version was removed from the tool's releases, which left the lockfile pinned to a version that can't be installed.
   - `proto uninstall <tool>` (all versions) removed the tool's records of every backend, like those of `node` when uninstalling `asdf:node`. Only the records of the uninstalled backend are now removed.
   - A lockfile containing a setting that proto doesn't know (like one written by a newer version) failed to load, while unknown fields in records were ignored. Both are now ignored.
+- Fixed the cache of a tool's available versions (`remote-versions.json`) breaking version resolution.
+  - A cache that couldn't be read or parsed, like one left empty or truncated by a process that was killed while writing it, failed every resolution of the tool until it was deleted. It's now ignored, and replaced when invalid.
+  - The cache was rewritten in place, so a process reading it at the same time could see it partially written. It's now replaced atomically.
+  - A cache modified in the future (written before the clock was moved back) was never refreshed. It's now treated as expired.
+- Fixed a requirement (like `~20`) failing to resolve when the available versions couldn't be loaded (offline, or the remote failed, without a cache), even though an installed version satisfies it. It now resolves to the installed version, so shims and `proto run` keep working, and `proto install` reports it as installed.
 
 #### ⚙️ Internal
 

@@ -4,11 +4,12 @@ use crate::helpers::{is_cache_enabled, is_offline};
 use crate::lockfile::LockRecord;
 use crate::tool_manifest::ToolManifest;
 use proto_pdk_api::{LoadVersionsOutput, ToolInventoryOptions};
+use starbase_utils::json::JsonError;
 use starbase_utils::path::encode_component;
 use starbase_utils::{fs, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use tracing::instrument;
+use tracing::{debug, instrument};
 use version_spec::VersionSpec;
 
 #[derive(Clone, Debug, Default)]
@@ -61,13 +62,7 @@ impl Inventory {
                     false
                 // Otherwise, only read the cache every 12 hours
                 } else {
-                    let metadata = fs::metadata(&cache_path)?;
-
-                    if let Ok(modified_time) = metadata.modified().or_else(|_| metadata.created()) {
-                        modified_time > SystemTime::now() - Duration::from_secs(60 * 60 * 12)
-                    } else {
-                        false
-                    }
+                    is_remote_versions_cache_fresh(&cache_path)
                 };
 
             // If offline, always read the cache
@@ -76,7 +71,7 @@ impl Inventory {
             }
 
             if read_cache {
-                return Ok(Some(json::read_file(&cache_path)?));
+                return Ok(read_remote_versions_cache(&cache_path));
             }
         }
 
@@ -93,19 +88,24 @@ impl Inventory {
         let cache_path = self.get_remote_versions_cache_path(scope);
 
         if cache_path.exists() && is_cache_enabled() {
-            return Ok(Some(json::read_file(&cache_path)?));
+            return Ok(read_remote_versions_cache(&cache_path));
         }
 
         Ok(None)
     }
 
+    /// Save the remote versions cache. The file is replaced atomically, so
+    /// that other processes never read it partially written.
     #[instrument(skip_all)]
     pub fn save_remote_versions(
         &self,
         data: &LoadVersionsOutput,
         scope: Option<&str>,
     ) -> Result<(), ProtoLayoutError> {
-        json::write_file(self.get_remote_versions_cache_path(scope), data, false)?;
+        fs::write_file_atomic(
+            self.get_remote_versions_cache_path(scope),
+            json::format(data, false).map_err(Box::new)?,
+        )?;
 
         Ok(())
     }
@@ -122,6 +122,50 @@ impl Inventory {
             Some(scope) => format!("remote-versions-{}.json", encode_component(scope)),
             None => "remote-versions.json".to_string(),
         })
+    }
+}
+
+/// The remote versions cache is only read for 12 hours. A modified time in
+/// the future (when the clock has been changed since it was written) would
+/// never expire, so it's treated as expired.
+fn is_remote_versions_cache_fresh(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+
+    let Ok(modified) = metadata.modified().or_else(|_| metadata.created()) else {
+        return false;
+    };
+
+    SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age < Duration::from_secs(60 * 60 * 12))
+}
+
+/// Read the remote versions cache, which is best-effort, so a file that can't
+/// be read is a cache miss, instead of failing every version resolution of the
+/// tool. A file that can't be parsed (like one partially written by an older
+/// proto that was killed) is also removed, so that it's written again.
+fn read_remote_versions_cache(path: &Path) -> Option<LoadVersionsOutput> {
+    match json::read_file(path) {
+        Ok(data) => Some(data),
+        Err(error) => {
+            let invalid = matches!(
+                error,
+                JsonError::ReadFile { .. } | JsonError::CleanFile { .. }
+            );
+
+            debug!(
+                file = ?path,
+                "Unable to read the remote versions cache, ignoring it: {error}"
+            );
+
+            if invalid {
+                let _ = fs::remove_file(path);
+            }
+
+            None
+        }
     }
 }
 

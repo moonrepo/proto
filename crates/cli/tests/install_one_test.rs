@@ -1148,6 +1148,72 @@ requires = ["protostar"]
         use super::*;
         use starbase_sandbox::SandboxAssert;
 
+        /// Install a version, and remove the cache of available versions,
+        /// like it was never written, or was removed as it was invalid.
+        fn install_without_versions_cache(version: &str) -> ProtoSandbox {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg(version);
+                })
+                .success();
+
+            let cache_path = sandbox
+                .path()
+                .join(".proto/tools/protostar/remote-versions.json");
+
+            assert!(cache_path.exists());
+
+            std::fs::remove_file(cache_path).unwrap();
+
+            sandbox
+        }
+
+        #[test]
+        fn resolves_to_an_installed_version_without_versions_cache() {
+            let sandbox = install_without_versions_cache("5.10.0");
+            sandbox.create_file(".prototools", "protostar = \"~5.10\"\n");
+
+            let assert = sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("bin").arg("protostar").env("PROTO_OFFLINE", "1");
+                })
+                .success();
+
+            assert.stdout(predicate::str::contains("5.10.0"));
+        }
+
+        #[test]
+        fn errors_without_versions_cache_when_no_installed_version_satisfies() {
+            let sandbox = install_without_versions_cache("5.10.0");
+            sandbox.create_file(".prototools", "protostar = \"~4\"\n");
+
+            let assert = sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("bin").arg("protostar").env("PROTO_OFFLINE", "1");
+                })
+                .failure();
+
+            assert.stderr(predicate::str::contains("Internet connection required"));
+        }
+
+        #[test]
+        fn reports_installed_version_without_versions_cache() {
+            let sandbox = install_without_versions_cache("5.10.0");
+
+            let assert = sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("~5.10")
+                        .env("PROTO_OFFLINE", "1");
+                })
+                .success();
+
+            assert.stdout(predicate::str::contains("has already been installed"));
+        }
+
         fn install<'s>(sandbox: &'s ProtoSandbox, envs: &[(&str, &str)]) -> SandboxAssert<'s> {
             sandbox.run_bin(|cmd| {
                 cmd.arg("install")
