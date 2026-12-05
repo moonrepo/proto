@@ -93,6 +93,10 @@
   - The cache was rewritten in place, so a process reading it at the same time could see it partially written. It's now replaced atomically.
   - A cache modified in the future (written before the clock was moved back) was never refreshed. It's now treated as expired.
 - Fixed a requirement (like `~20`) failing to resolve when the available versions couldn't be loaded (offline, or the remote failed, without a cache), even though an installed version satisfies it. It now resolves to the installed version, so shims and `proto run` keep working, and `proto install` reports it as installed.
+- Fixed `proto clean` (and the `auto-clean` setting) removing tools and plugins that are in use.
+  - A version whose last used time is in the future (written before the clock was moved back) was removed as the least recently used, and debug builds panicked. It now counts as just used.
+  - Plugins were removed when their file hadn't been accessed recently, but loading a plugin doesn't reliably update that, as macOS (APFS) only does when it's older than the file's modified time, and `noatime` mounts never do. A plugin used every day was removed about 30 days after it was downloaded, and downloaded again. Loading a plugin from the cache now updates its access time.
+  - A proto version was removed when its binary hadn't been accessed recently, for the same reason, even when run through `proto run proto`. It's now kept when either it or its binary was used recently.
 
 #### ⚙️ Internal
 

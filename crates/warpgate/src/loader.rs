@@ -15,7 +15,7 @@ use starbase_utils::{hash, path};
 use std::fmt::{Debug, Display};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::Mutex;
 use tracing::{instrument, trace};
 use warpgate_api::{Id, PluginLocator};
@@ -381,6 +381,8 @@ impl PluginLoader {
                     fs::acquire_exclusive_lock(lock_path, &lock_file)?;
                 }
 
+                mark_cache_file_used(&cache_path);
+
                 return Ok(LoadedPlugin {
                     cached: true,
                     path: cache_path,
@@ -516,5 +518,35 @@ impl PluginLoader {
         }
 
         Ok(dest_file)
+    }
+}
+
+/// Mark a cached plugin file as used, by setting its access time to now, so that
+/// `clean` (which removes plugins that haven't been accessed recently) keeps it.
+/// Reading the file doesn't reliably update it, as APFS only does when it's older
+/// than the modified time, and `noatime` mounts never do. The modified time is
+/// left as is, as it determines when the cache expires. To avoid a write on every
+/// load, it's only set when more than a day old, and failing (like in a read-only
+/// store) is ignored.
+fn mark_cache_file_used(path: &Path) {
+    let now = SystemTime::now();
+
+    let used_recently = std::fs::metadata(path)
+        .and_then(|metadata| metadata.accessed())
+        .is_ok_and(|accessed| {
+            now.duration_since(accessed)
+                .is_ok_and(|age| age < Duration::from_secs(86400))
+        });
+
+    if used_recently {
+        return;
+    }
+
+    if let Err(error) = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_times(std::fs::FileTimes::new().set_accessed(now)))
+    {
+        trace!(path = ?path, "Unable to mark the cached plugin as used: {error}");
     }
 }

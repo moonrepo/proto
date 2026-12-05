@@ -4,7 +4,7 @@ use clap::{Args, ValueEnum};
 use iocraft::prelude::element;
 use proto_core::ToolSpec;
 use proto_core::flow::manage::Manager;
-use proto_core::layout::decode_product_dir_name;
+use proto_core::layout::{Product, decode_product_dir_name};
 use proto_core::reporter::NoticeOutput;
 use proto_core::{PROTO_PLUGIN_KEY, Tool, VersionSpec, flow::resolve::ProtoResolveError};
 use proto_shim::get_exe_file_name;
@@ -66,8 +66,10 @@ pub struct StaleFile {
     size: u64,
 }
 
+// A time in the future (when the clock has been changed since it was written)
+// counts as just used, instead of wrapping around and counting as the oldest
 fn is_older_than_days(now: u128, other: u128, days: u64) -> bool {
-    (now - other) > ((days as u128) * 24 * 60 * 60 * 1000)
+    now.saturating_sub(other) > ((days as u128) * 24 * 60 * 60 * 1000)
 }
 
 #[instrument(skip(session))]
@@ -267,8 +269,16 @@ fn parse_product_dir_name(dir_name: String) -> Result<VersionSpec, ProtoResolveE
 }
 
 #[instrument(skip(session))]
-pub async fn clean_proto_tool(session: &ProtoSession, days: u64) -> miette::Result<Vec<StaleTool>> {
+pub async fn clean_proto_tool(
+    session: &ProtoSession,
+    now: SystemTime,
+    days: u64,
+) -> miette::Result<Vec<StaleTool>> {
     let duration = Duration::from_secs(86400 * days);
+    let now_millis = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
     let mut cleaned = vec![];
 
     for dir in fs::read_dir(session.env.store.inventory_dir.join(PROTO_PLUGIN_KEY))? {
@@ -284,8 +294,21 @@ pub async fn clean_proto_tool(session: &ProtoSession, days: u64) -> miette::Resu
 
         let version = parse_product_dir_name(dir_name)?;
 
+        // A version run through proto (`proto run proto`) tracks when it was last
+        // used, but shims run the binary directly, which only reads it. Reading
+        // doesn't reliably update its access time (APFS only does when it's older
+        // than the modified time), so it's only stale when neither is recent
+        let used_recently = Product {
+            dir: tool_dir.clone(),
+            version: version.clone(),
+        }
+        .load_used_at()
+        .ok()
+        .flatten()
+        .is_some_and(|last_used| !is_older_than_days(now_millis, last_used, days));
+
         let is_stale = if proto_file.exists() {
-            fs::is_stale(proto_file, true, duration)?
+            !used_recently && fs::is_stale(proto_file, true, duration)?
         } else {
             true
         };
@@ -395,7 +418,9 @@ pub async fn internal_clean(
         }
 
         // proto has special handling
-        result.tools.extend(clean_proto_tool(session, days).await?);
+        result
+            .tools
+            .extend(clean_proto_tool(session, now, days).await?);
     }
 
     if matches!(args.target, CleanTarget::All | CleanTarget::Plugins) {
@@ -506,4 +531,28 @@ pub async fn clean(session: ProtoSession, args: CleanArgs) -> SessionResult {
     }
 
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u128 = 24 * 60 * 60 * 1000;
+
+    #[test]
+    fn is_older_than_days_compares_the_age() {
+        let now = 100 * DAY;
+
+        assert!(!is_older_than_days(now, now, 1));
+        assert!(!is_older_than_days(now, now - DAY, 1));
+        assert!(is_older_than_days(now, now - DAY - 1, 1));
+    }
+
+    #[test]
+    fn is_older_than_days_counts_the_future_as_just_used() {
+        let now = 100 * DAY;
+
+        assert!(!is_older_than_days(now, now + DAY, 1));
+        assert!(!is_older_than_days(now, u128::MAX, 0));
+    }
 }
