@@ -94,7 +94,8 @@ impl ToolManifest {
         // each changes the manifest, so the read-modify-write cycle must be
         // serialized. The lock is a separate file, as the manifest itself is
         // replaced on write, which would discard a lock held on it.
-        let _lock = fs::lock_file(path.with_file_name(MANIFEST_LOCK_NAME))?;
+        let mut lock = fs::lock_file(path.with_file_name(MANIFEST_LOCK_NAME))?;
+        lock.remove_on_unlock();
 
         let mut manifest = read_manifest(path)?;
 

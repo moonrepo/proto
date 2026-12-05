@@ -174,8 +174,11 @@ impl LockRecord {
     }
 }
 
+/// Unknown fields are ignored (like they are for records), so that lockfiles
+/// written by newer versions of proto can still be read by older ones. They
+/// are removed when the lockfile is written.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct ProtoLock {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<Id, Vec<LockRecord>>,
@@ -226,8 +229,15 @@ impl ProtoLock {
         &mut self,
         mut op: impl FnMut(&mut ProtoLock) -> bool,
     ) -> Result<bool, ProtoLockError> {
-        let _lock = self.lock_for_write()?;
+        let latest = Self::load(&self.path)?;
 
+        if !op(&mut latest.clone()) {
+            *self = latest;
+
+            return Ok(false);
+        }
+
+        let _lock = self.lock_for_write()?;
         let mut latest = Self::load(&self.path)?;
         let changed = op(&mut latest);
 

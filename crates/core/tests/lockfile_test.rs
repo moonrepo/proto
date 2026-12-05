@@ -493,6 +493,36 @@ mod lockfile {
         use super::*;
 
         #[test]
+        fn ignores_unknown_fields() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(
+                ".protolock",
+                r#"
+future-setting = true
+
+[future-table]
+key = "value"
+
+[[tools.node]]
+spec = "20"
+version = "20.0.0"
+future-field = "value"
+"#,
+            );
+
+            let lock = ProtoLock::load_from(sandbox.path()).unwrap();
+
+            assert_eq!(
+                lock.tools.get(&Id::raw("node")).unwrap(),
+                &[LockRecord {
+                    spec: Some(UnresolvedVersionSpec::parse("20").unwrap()),
+                    version: Some(VersionSpec::parse("20.0.0").unwrap()),
+                    ..Default::default()
+                }]
+            );
+        }
+
+        #[test]
         fn load_from_nonexistent_creates_default() {
             let sandbox = create_empty_sandbox();
             let lock = ProtoLock::load_from(sandbox.path()).unwrap();

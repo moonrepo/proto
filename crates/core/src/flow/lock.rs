@@ -208,6 +208,111 @@ impl<'tool> Locker<'tool> {
         Ok(())
     }
 
+    /// Insert the record of an install of the provided specification. When the
+    /// version was resolved without the lockfile (with `--update-lockfile`), the
+    /// record replaces the existing one, even when it has a higher version, as
+    /// the lockfile is being updated to the resolved version. Otherwise, a
+    /// higher version (written by another process in the meantime) is kept.
+    pub fn insert_install_record(
+        &self,
+        spec: &ToolSpec,
+        record: &LockRecord,
+    ) -> Result<(), ProtoLockError> {
+        if spec.resolve_from_lockfile {
+            self.insert_record_into_lockfile(record)
+        } else {
+            self.replace_record_in_lockfile(record)
+        }
+    }
+
+    /// Insert a record for the resolved version of the provided specification,
+    /// which was already installed, when the lockfile has no record for it.
+    /// This happens when the version was installed before the lockfile was
+    /// enabled, or by another project. When the version was resolved without
+    /// the lockfile (with `--update-lockfile`), a record for another version is
+    /// replaced as well.
+    ///
+    /// The record is the one that the install saved in the manifest, so that
+    /// nothing has to be downloaded, or one without a checksum when the install
+    /// didn't save one (installed by an older proto, or for another backend or
+    /// platform). A record for the same version is never replaced, as its
+    /// checksum may have been created by another machine, and it was not
+    /// verified against the install.
+    #[instrument(skip(self))]
+    pub fn insert_record_for_existing_install(
+        &self,
+        spec: &ToolSpec,
+    ) -> Result<(), ProtoLockError> {
+        let options = &self.tool.metadata.lock_options;
+
+        let Some(version) = &spec.version else {
+            return Ok(());
+        };
+
+        if options.no_record {
+            return Ok(());
+        }
+
+        let Some(mut lock) = self.load_lock_mut()? else {
+            return Ok(());
+        };
+
+        let record = self.create_record_for_existing_install(spec, version);
+        let replace = !spec.resolve_from_lockfile;
+        let id = self.tool.get_id();
+
+        lock.update(|lockfile| {
+            if let Some(existing) = lockfile.tools.get(id).and_then(|records| {
+                records
+                    .iter()
+                    .find(|existing| existing.is_match(&record, options))
+            }) && (!replace || existing.version == record.version)
+            {
+                return false;
+            }
+
+            let records = lockfile.tools.entry(id.to_owned()).or_default();
+
+            records.retain(|existing| !existing.is_match(&record, options));
+            records.push(record.clone());
+
+            lockfile.sort_records();
+
+            true
+        })?;
+
+        Ok(())
+    }
+
+    fn create_record_for_existing_install(
+        &self,
+        spec: &ToolSpec,
+        version: &VersionSpec,
+    ) -> LockRecord {
+        let mut record = self.tool.create_locked_record();
+
+        match self.tool.inventory.get_locked_record(version) {
+            // Versions of a tool from different backends may share an inventory,
+            // and the platform may have changed since (when emulated), in which
+            // case the saved checksum is for another download
+            Some(installed)
+                if installed.backend == record.backend
+                    && installed.os == record.os
+                    && installed.arch == record.arch
+                    && installed.libc == record.libc =>
+            {
+                record = installed.for_lockfile();
+            }
+            _ => {
+                record.metadata = self.tool.metadata.lock_options.metadata.clone();
+            }
+        };
+
+        record.spec = Some(spec.req.clone());
+        record.version = Some(version.to_owned());
+        record
+    }
+
     /// Return the platforms that have a record for the tool in the lockfile,
     /// across all specifications. Records without a platform are ignored.
     pub fn get_locked_platforms(&self) -> Result<BTreeSet<SystemPlatform>, ProtoLockError> {
@@ -300,13 +405,36 @@ impl<'tool> Locker<'tool> {
         Ok(())
     }
 
+    /// Remove all records for the tool, across all specifications and
+    /// platforms. Records for the same tool from another backend (for
+    /// example, `asdf:node` for `node`) are kept.
     pub fn remove_from_lockfile(&self) -> Result<(), ProtoLockError> {
         let Some(mut lock) = self.load_lock_mut()? else {
             return Ok(());
         };
 
-        // Nothing was removed, so avoid saving
-        lock.update(|lockfile| lockfile.tools.remove(self.tool.get_id()).is_some())?;
+        let backend = self.tool.context.backend.as_ref();
+
+        lock.update(|lockfile| {
+            let Some(records) = lockfile.tools.get_mut(self.tool.get_id()) else {
+                return false;
+            };
+
+            let count = records.len();
+
+            records.retain(|record| record.backend.as_ref() != backend);
+
+            // Nothing was removed, so avoid saving
+            if records.len() == count {
+                return false;
+            }
+
+            if records.is_empty() {
+                lockfile.tools.remove(self.tool.get_id());
+            }
+
+            true
+        })?;
 
         Ok(())
     }

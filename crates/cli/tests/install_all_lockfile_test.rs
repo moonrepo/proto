@@ -80,6 +80,52 @@ mod install_all_lockfile {
     }
 
     #[test]
+    fn adds_versions_installed_before_lockfile_was_enabled() {
+        let sandbox = create_proto_sandbox_with_shared_plugins("lockfile-all");
+        let config_path = sandbox.path().join(".prototools");
+        let config = std::fs::read_to_string(&config_path).unwrap();
+
+        sandbox.create_file(
+            ".prototools",
+            config.replace("unstable-lockfile = true", "unstable-lockfile = false"),
+        );
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install");
+            })
+            .success();
+
+        assert!(!sandbox.path().join(".protolock").exists());
+
+        sandbox.create_file(".prototools", config);
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install");
+            })
+            .success();
+
+        let lockfile = ProtoLock::load(sandbox.path().join(".protolock")).unwrap();
+
+        assert_record!(
+            lockfile.tools.get("protostar").unwrap().first().unwrap(),
+            "1",
+            "1.10.15",
+            "602c5dc51581977f71cc2fb181099846a441598283ea74cba45eb1cf99f7548d"
+        );
+
+        assert_record!(
+            lockfile.tools.get("moonbase").unwrap().first().unwrap(),
+            "3.2.1",
+            "3.2.1",
+            "31af59c90c69fb80f10e2036bfac2b98cc98f5b12437211a496787e9561a131b"
+        );
+
+        assert_eq!(lockfile.tools.len(), 4);
+    }
+
+    #[test]
     fn doesnt_add_tools_from_nested_configs() {
         let sandbox = create_proto_sandbox_with_shared_plugins("lockfile-nested");
         let nested_dir = sandbox.path().join("nested");

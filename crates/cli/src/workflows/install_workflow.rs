@@ -8,6 +8,7 @@ use crate::utils::tool_record::ToolRecord;
 use iocraft::element;
 use proto_core::flow::install::{InstallOptions, InstallPhase};
 use proto_core::flow::link::Linker;
+use proto_core::flow::lock::Locker;
 use proto_core::flow::manage::Manager;
 use proto_core::flow::resolve::Resolver;
 use proto_core::reporter::ProtoConsole;
@@ -117,6 +118,12 @@ impl InstallWorkflow {
         Resolver::resolve(&self.tool, spec, false).await?;
 
         if !params.force && self.tool.is_installed(spec) {
+            // Installed before the lockfile was enabled, or by another
+            // project, so record it, as installing it would have
+            if spec.update_lockfile {
+                Locker::new(&self.tool).insert_record_for_existing_install(spec)?;
+            }
+
             self.pin_version(spec, None, &params).await?;
             self.finish_progress(spec, started);
 

@@ -177,7 +177,7 @@ impl<'tool> Manager<'tool> {
         if let Some(record) = record {
             // Add record to lockfile
             if spec.update_lockfile {
-                Locker::new(self.tool).insert_record_into_lockfile(record)?;
+                Locker::new(self.tool).insert_install_record(spec, record)?;
             }
 
             // Add version to manifest and persist it *before* releasing the
@@ -194,6 +194,11 @@ impl<'tool> Manager<'tool> {
                 .inventory
                 .manifest
                 .update(|manifest| manifest.add_version(version, entry))?;
+        }
+        // Already installed (before the lockfile was enabled, or by another
+        // project), so record it, as installing it would have
+        else if spec.update_lockfile {
+            Locker::new(self.tool).insert_record_for_existing_install(spec)?;
         }
 
         // Link all the things

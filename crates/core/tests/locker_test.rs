@@ -1411,6 +1411,306 @@ mod locker {
             assert!(!lock.tools.contains_key(&Id::raw("node")));
             assert!(lock.tools.contains_key(&Id::raw("bun")));
         }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn keeps_records_of_other_backends() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let mut asdf_record = make_record("20.0.0", "20", Some(host_platform()));
+            asdf_record.backend = Some(Id::raw("asdf"));
+
+            save_node_records(
+                sandbox.path(),
+                vec![
+                    make_record("20.0.0", "20", Some(host_platform())),
+                    make_record(
+                        "20.0.0",
+                        "20",
+                        Some(SystemPlatform {
+                            os: other_os(),
+                            ..host_platform()
+                        }),
+                    ),
+                    asdf_record.clone(),
+                ],
+            );
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+
+            Locker::new(&tool).remove_from_lockfile().unwrap();
+
+            assert_eq!(load_node_records(sandbox.path()), [asdf_record]);
+        }
+    }
+
+    fn save_node_records(sandbox_path: &Path, records: Vec<LockRecord>) {
+        let mut lock = ProtoLock::default();
+        lock.tools.insert(Id::raw("node"), records);
+        lock.path = sandbox_path.join(".protolock");
+        lock.save().unwrap();
+    }
+
+    fn load_node_records(sandbox_path: &Path) -> Vec<LockRecord> {
+        ProtoLock::load_from(sandbox_path)
+            .unwrap()
+            .tools
+            .get(&Id::raw("node"))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// A spec resolved to the provided version, from the lockfile (like an
+    /// install), or not (like an install with `--update-lockfile`).
+    fn resolved_spec(req: &str, version: &str, from_lockfile: bool) -> ToolSpec {
+        let mut spec = ToolSpec::parse(req).unwrap();
+        spec.resolve_from_lockfile = from_lockfile;
+        spec.resolve(VersionSpec::parse(version).unwrap());
+        spec
+    }
+
+    mod insert_install_record {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn keeps_record_with_higher_version() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            save_node_records(
+                sandbox.path(),
+                vec![make_record("20.1.0", "20", Some(host_platform()))],
+            );
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+
+            Locker::new(&tool)
+                .insert_install_record(
+                    &resolved_spec("20", "20.0.0", true),
+                    &make_record("20.0.0", "20", Some(host_platform())),
+                )
+                .unwrap();
+
+            let records = load_node_records(sandbox.path());
+
+            assert_eq!(records.len(), 1);
+            assert_eq!(
+                records[0].version,
+                Some(VersionSpec::parse("20.1.0").unwrap())
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn replaces_record_with_higher_version_when_updating() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let other_platform = make_record(
+                "20.1.0",
+                "20",
+                Some(SystemPlatform {
+                    os: other_os(),
+                    ..host_platform()
+                }),
+            );
+
+            save_node_records(
+                sandbox.path(),
+                vec![
+                    make_record("20.1.0", "20", Some(host_platform())),
+                    other_platform.clone(),
+                ],
+            );
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+            let mut record = make_record("20.0.0", "20", Some(host_platform()));
+            record.checksum = Some(Checksum::sha256("abcdef".into()));
+
+            Locker::new(&tool)
+                .insert_install_record(&resolved_spec("20", "20.0.0", false), &record)
+                .unwrap();
+
+            let records = load_node_records(sandbox.path());
+
+            assert_eq!(records.len(), 2);
+            assert!(records.contains(&record));
+            // Other platforms are updated when they install
+            assert!(records.contains(&other_platform));
+        }
+    }
+
+    mod insert_record_for_existing_install {
+        use super::*;
+        use proto_core::ToolManifestVersion;
+
+        fn save_installed_record(tool: &mut Tool, version: &str, record: LockRecord) {
+            tool.inventory.manifest.versions.insert(
+                VersionSpec::parse(version).unwrap(),
+                ToolManifestVersion {
+                    lock: Some(record),
+                    ..Default::default()
+                },
+            );
+        }
+
+        /// A record as the install of the version saved it in the manifest.
+        fn installed_record(checksum: &str) -> LockRecord {
+            let mut record = make_record("20.0.0", "20", Some(host_platform())).for_manifest();
+            record.checksum = Some(Checksum::sha256(checksum.into()));
+            record.source = Some("https://nodejs.org/dist".into());
+            record
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn inserts_the_record_saved_by_the_install() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let mut tool = create_tool_in_sandbox(sandbox.path()).await;
+            save_installed_record(&mut tool, "20.0.0", installed_record("installed"));
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", true))
+                .unwrap();
+
+            let mut expected = make_record("20.0.0", "^20", Some(host_platform()));
+            expected.checksum = Some(Checksum::sha256("installed".into()));
+
+            // Without the source, like records of installs
+            assert_eq!(load_node_records(sandbox.path()), [expected]);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn inserts_a_record_without_checksum_when_install_saved_none() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", true))
+                .unwrap();
+
+            assert_eq!(
+                load_node_records(sandbox.path()),
+                [make_record("20.0.0", "^20", Some(host_platform()))]
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn ignores_the_record_saved_by_an_install_for_another_backend() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let mut tool = create_tool_in_sandbox(sandbox.path()).await;
+            let mut record = installed_record("installed");
+            record.backend = Some(Id::raw("asdf"));
+            save_installed_record(&mut tool, "20.0.0", record);
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", true))
+                .unwrap();
+
+            assert_eq!(
+                load_node_records(sandbox.path()),
+                [make_record("20.0.0", "^20", Some(host_platform()))]
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn ignores_the_record_saved_by_an_install_for_another_platform() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let mut tool = create_tool_in_sandbox(sandbox.path()).await;
+            let mut record = installed_record("installed");
+            record.os = Some(other_os());
+            save_installed_record(&mut tool, "20.0.0", record);
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", true))
+                .unwrap();
+
+            assert_eq!(
+                load_node_records(sandbox.path()),
+                [make_record("20.0.0", "^20", Some(host_platform()))]
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn keeps_an_existing_record() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let existing = make_record("20.1.0", "^20", Some(host_platform()));
+            save_node_records(sandbox.path(), vec![existing.clone()]);
+
+            let mut tool = create_tool_in_sandbox(sandbox.path()).await;
+            save_installed_record(&mut tool, "20.0.0", installed_record("installed"));
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", true))
+                .unwrap();
+
+            assert_eq!(load_node_records(sandbox.path()), [existing]);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn replaces_a_record_for_another_version_when_updating() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            save_node_records(
+                sandbox.path(),
+                vec![make_record("20.1.0", "^20", Some(host_platform()))],
+            );
+
+            let mut tool = create_tool_in_sandbox(sandbox.path()).await;
+            save_installed_record(&mut tool, "20.0.0", installed_record("installed"));
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", false))
+                .unwrap();
+
+            let mut expected = make_record("20.0.0", "^20", Some(host_platform()));
+            expected.checksum = Some(Checksum::sha256("installed".into()));
+
+            assert_eq!(load_node_records(sandbox.path()), [expected]);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn keeps_a_record_for_the_same_version_when_updating() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true");
+
+            let mut existing = make_record("20.0.0", "^20", Some(host_platform()));
+            existing.checksum = Some(Checksum::sha256("locked".into()));
+            save_node_records(sandbox.path(), vec![existing.clone()]);
+
+            let mut tool = create_tool_in_sandbox(sandbox.path()).await;
+            save_installed_record(&mut tool, "20.0.0", installed_record("installed"));
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", false))
+                .unwrap();
+
+            assert_eq!(load_node_records(sandbox.path()), [existing]);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn no_op_when_no_lockfile_config() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "");
+
+            let mut tool = create_tool_in_sandbox(sandbox.path()).await;
+            save_installed_record(&mut tool, "20.0.0", installed_record("installed"));
+
+            Locker::new(&tool)
+                .insert_record_for_existing_install(&resolved_spec("^20", "20.0.0", true))
+                .unwrap();
+
+            assert!(!sandbox.path().join(".protolock").exists());
+        }
     }
 
     mod verify_locked_record {

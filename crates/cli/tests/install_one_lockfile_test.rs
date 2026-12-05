@@ -245,7 +245,7 @@ version = "5.10.0"
         }
 
         #[test]
-        fn doesnt_update_existing_spec_with_lower_version() {
+        fn updates_existing_spec_with_lower_version() {
             let sandbox = create_proto_sandbox("lockfile");
             sandbox.create_file(
                 ".protolock",
@@ -275,7 +275,90 @@ version = "5.10.100"
             let records = lockfile.tools.get("protostar").unwrap();
 
             assert_eq!(records.len(), 1);
-            assert_record!(records[0], "^5.10", "5.10.100");
+            assert_record!(records[0], "^5.10", "5.10.15");
+        }
+
+        #[test]
+        fn updates_existing_spec_when_resolved_version_is_already_installed() {
+            let sandbox = create_proto_sandbox("lockfile");
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("5.10.15");
+                })
+                .success();
+
+            sandbox.create_file(
+                ".protolock",
+                format!(
+                    r#"
+[[tools.protostar]]
+os = "{}"
+arch = "{}"
+spec = "^5.10"
+version = "5.10.0"
+"#,
+                    SystemOS::default(),
+                    SystemArch::default()
+                ),
+            );
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("^5.10")
+                        .arg("--update-lockfile");
+                })
+                .success();
+
+            let lockfile = ProtoLock::load(sandbox.path().join(".protolock")).unwrap();
+            let records = lockfile.tools.get("protostar").unwrap();
+
+            assert_eq!(records.len(), 1);
+            assert_record!(records[0], "^5.10", "5.10.15");
+            assert!(records[0].checksum.is_some());
+        }
+
+        #[test]
+        fn records_version_installed_before_lockfile_was_enabled() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("^5.10");
+                })
+                .success();
+
+            sandbox.create_file(".prototools", "[settings]\nlockfile = true\n");
+
+            let assert = sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("^5.10");
+                })
+                .success();
+
+            assert.stdout(predicate::str::contains("has already been installed"));
+
+            let manifest =
+                proto_core::ToolManifest::load_from(sandbox.path().join(".proto/tools/protostar"))
+                    .unwrap();
+            let installed = manifest
+                .versions
+                .get(&VersionSpec::parse("5.10.15").unwrap())
+                .and_then(|version| version.lock.as_ref())
+                .unwrap();
+
+            let lockfile = ProtoLock::load(sandbox.path().join(".protolock")).unwrap();
+            let records = lockfile.tools.get("protostar").unwrap();
+
+            assert_eq!(records.len(), 1);
+            assert_record!(records[0], "^5.10", "5.10.15");
+            assert_eq!(records[0].os.as_ref().unwrap(), &SystemOS::default());
+            assert_eq!(records[0].arch.as_ref().unwrap(), &SystemArch::default());
+            assert!(records[0].checksum.is_some());
+            assert_eq!(records[0].checksum, installed.checksum);
+            assert!(records[0].source.is_none());
         }
 
         #[test]

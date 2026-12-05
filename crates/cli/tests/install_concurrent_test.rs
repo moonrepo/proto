@@ -344,4 +344,87 @@ prebuilt-url = "{}"
 
         assert_eq!(load_locked_specs(&sandbox), ["1.0.0", "1.1.0"]);
     }
+
+    #[test]
+    fn records_a_version_installed_by_another_project_while_waiting() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+
+        let server = spawn_gated_server("/1.0.0/");
+        let sandbox = create_sandbox(&server);
+        let project_dir = sandbox.path().join("project");
+        let install_lock = sandbox
+            .path()
+            .join(".proto/temp/api-usage")
+            .join(hash::base64::from_bytes("1.0.0"))
+            .join(fs::LOCK_FILE);
+
+        sandbox.create_file("project/.prototools", "[settings]\nlockfile = true\n");
+
+        let held = spawn_command(&sandbox, &["install", "api-usage", "1.0.0"]);
+
+        server.wait_for_gated_request();
+
+        // Install the same version in a project that has enabled a lockfile,
+        // which waits on the install lock of the first, and then finds the
+        // version installed
+        let mut waiting = Command::new(env!("CARGO_BIN_EXE_proto"))
+            .current_dir(&project_dir)
+            .env("STARBASE_LOG", "trace")
+            .env("STARBASE_TEST", "true")
+            .envs(&sandbox.settings.env)
+            .args(["install", "api-usage", "1.0.0"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let (waits_tx, waits_rx) = mpsc::channel();
+        let stderr = waiting.stderr.take().unwrap();
+        let lock_path = install_lock.to_string_lossy().to_string();
+
+        let reader = thread::spawn(move || {
+            let mut output = String::new();
+
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if line.contains("Waiting to acquire exclusive lock") && line.contains(&lock_path) {
+                    let _ = waits_tx.send(());
+                }
+
+                output.push_str(&line);
+                output.push('\n');
+            }
+
+            output
+        });
+
+        let waits = waits_rx.recv_timeout(Duration::from_secs(60));
+
+        server.open_gate();
+        join_command(held);
+
+        let status = waiting.wait().unwrap();
+        let output = reader.join().unwrap();
+
+        assert!(waits.is_ok(), "never waited on the install lock: {output}");
+        assert!(status.success(), "waiting install failed: {output}");
+        assert!(output.contains("Tool was installed by another process while waiting"));
+
+        // The first project hasn't enabled a lockfile
+        assert!(!sandbox.path().join(".protolock").exists());
+
+        let installed = ToolManifest::load_from(sandbox.path().join(".proto/tools/api-usage"))
+            .unwrap()
+            .versions
+            .get(&proto_core::VersionSpec::parse("1.0.0").unwrap())
+            .and_then(|version| version.lock.clone())
+            .unwrap();
+
+        let lockfile = proto_core::ProtoLock::load(project_dir.join(".protolock")).unwrap();
+        let records = lockfile.tools.get("api-usage").unwrap();
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].version.as_ref().unwrap().to_string(), "1.0.0");
+        assert_eq!(records[0].checksum, installed.checksum);
+    }
 }
