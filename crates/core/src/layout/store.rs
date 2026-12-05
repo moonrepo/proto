@@ -13,8 +13,26 @@ use starbase_utils::{envx, fs, path};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
 use tracing::{debug, instrument};
+
+/// Create a unique path alongside a bin, to create it at before renaming it
+/// into place. The name is hidden, and differs for every process and call.
+fn create_temp_bin_path(bin_path: &Path) -> PathBuf {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    let name = bin_path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+
+    bin_path.with_file_name(format!(
+        ".{name}.{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ))
+}
 
 fn symlink_file(src_path: &Path, link_path: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -163,11 +181,35 @@ impl Store {
         Ok(())
     }
 
-    /// Symlink an executable into the bin directory. On Windows, the executable
-    /// is copied instead when it can't be symlinked.
+    /// Symlink an executable into the bin directory, replacing an existing bin.
+    /// On Windows, the executable is copied instead when it can't be symlinked.
+    ///
+    /// The link (or copy) is created at a temporary name alongside the bin, and
+    /// renamed over it, so that other processes never see the bin missing, and
+    /// concurrent replacements don't fail (the last one wins).
     #[instrument(skip(self))]
     pub fn link_bin(&self, bin_path: &Path, src_path: &Path) -> Result<(), ProtoLayoutError> {
-        let result = symlink_file(src_path, bin_path);
+        let temp_path = create_temp_bin_path(bin_path);
+
+        let result = self
+            .create_bin(&temp_path, bin_path, src_path)
+            .and_then(|_| Ok(fs::rename(&temp_path, bin_path)?));
+
+        // Remove the temporary file when it wasn't renamed
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp_path);
+        }
+
+        result
+    }
+
+    fn create_bin(
+        &self,
+        link_path: &Path,
+        bin_path: &Path,
+        src_path: &Path,
+    ) -> Result<(), ProtoLayoutError> {
+        let result = symlink_file(src_path, link_path);
 
         // Symlinks require developer mode or elevated privileges on Windows.
         // If we don't have access, copy the executable instead, like before
@@ -191,14 +233,14 @@ impl Store {
                 "Copying binary as it could not be symlinked"
             );
 
-            fs::reflink_file(src_path, bin_path)?;
+            fs::reflink_file(src_path, link_path)?;
 
             return Ok(());
         }
 
         result.map_err(|error| {
             ProtoLayoutError::Fs(Box::new(FsError::Create {
-                path: src_path.to_path_buf(),
+                path: bin_path.to_path_buf(),
                 error: Box::new(error),
             }))
         })?;

@@ -2,6 +2,16 @@ use proto_core::layout::Store;
 use starbase_sandbox::create_empty_sandbox;
 use std::fs;
 
+fn list_bin_dir(store: &Store) -> Vec<String> {
+    let mut names = fs::read_dir(&store.bin_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+
+    names.sort();
+    names
+}
+
 mod check_bin_linking {
     use super::*;
 
@@ -44,6 +54,145 @@ mod link_bin {
         // Windows may not have access to create symlinks, so copies instead
         assert!(bin_path.is_symlink() || cfg!(windows));
         assert_eq!(fs::read_to_string(&bin_path).unwrap(), "exe");
+    }
+
+    #[test]
+    fn replaces_an_existing_bin() {
+        let sandbox = create_empty_sandbox();
+        let store = Store::new(sandbox.path());
+        let bin_path = store.bin_dir.join("tool");
+
+        sandbox.create_file("tools/tool/1.0.0/tool", "old");
+        sandbox.create_file("tools/tool/2.0.0/tool", "new");
+        fs::create_dir_all(&store.bin_dir).unwrap();
+
+        store
+            .link_bin(&bin_path, &sandbox.path().join("tools/tool/1.0.0/tool"))
+            .unwrap();
+        store
+            .link_bin(&bin_path, &sandbox.path().join("tools/tool/2.0.0/tool"))
+            .unwrap();
+
+        assert_eq!(fs::read_to_string(&bin_path).unwrap(), "new");
+        assert_eq!(list_bin_dir(&store), ["tool"]);
+    }
+
+    #[test]
+    fn replaces_an_existing_file() {
+        let sandbox = create_empty_sandbox();
+        let store = Store::new(sandbox.path());
+        let bin_path = store.bin_dir.join("tool");
+
+        sandbox.create_file("tools/tool/1.0.0/tool", "exe");
+        sandbox.create_file("bin/tool", "file");
+
+        store
+            .link_bin(&bin_path, &sandbox.path().join("tools/tool/1.0.0/tool"))
+            .unwrap();
+
+        assert_eq!(fs::read_to_string(&bin_path).unwrap(), "exe");
+        assert_eq!(list_bin_dir(&store), ["tool"]);
+    }
+
+    #[test]
+    fn removes_the_temporary_file_if_it_cant_replace() {
+        let sandbox = create_empty_sandbox();
+        let store = Store::new(sandbox.path());
+        let bin_path = store.bin_dir.join("tool");
+
+        sandbox.create_file("tools/tool/1.0.0/tool", "exe");
+        sandbox.create_file("bin/tool/file", "");
+
+        // A file can't replace a directory that isn't empty
+        assert!(
+            store
+                .link_bin(&bin_path, &sandbox.path().join("tools/tool/1.0.0/tool"))
+                .is_err()
+        );
+        assert_eq!(list_bin_dir(&store), ["tool"]);
+        assert!(bin_path.join("file").exists());
+    }
+
+    // Renaming over a file is only guaranteed to be atomic on Unix
+    #[cfg(unix)]
+    #[test]
+    fn is_never_missing_while_being_replaced() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::thread;
+
+        let sandbox = create_empty_sandbox();
+        let store = Store::new(sandbox.path());
+        let src_path = sandbox.path().join("tools/tool/1.0.0/tool");
+        let bin_path = store.bin_dir.join("tool");
+
+        sandbox.create_file("tools/tool/1.0.0/tool", "exe");
+        fs::create_dir_all(&store.bin_dir).unwrap();
+        store.link_bin(&bin_path, &src_path).unwrap();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let missing = Arc::new(AtomicUsize::new(0));
+
+        let reader = {
+            let done = Arc::clone(&done);
+            let missing = Arc::clone(&missing);
+            let bin_path = bin_path.clone();
+
+            thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    if fs::symlink_metadata(&bin_path).is_err() {
+                        missing.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            })
+        };
+
+        for _ in 0..1000 {
+            store.link_bin(&bin_path, &src_path).unwrap();
+        }
+
+        done.store(true, Ordering::SeqCst);
+        reader.join().unwrap();
+
+        assert_eq!(missing.load(Ordering::SeqCst), 0);
+        assert_eq!(list_bin_dir(&store), ["tool"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn can_be_replaced_concurrently() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let sandbox = create_empty_sandbox();
+        let store = Arc::new(Store::new(sandbox.path()));
+        let bin_path = store.bin_dir.join("tool");
+
+        sandbox.create_file("tools/tool/1.0.0/tool", "exe");
+        sandbox.create_file("tools/tool/2.0.0/tool", "exe");
+        fs::create_dir_all(&store.bin_dir).unwrap();
+
+        let handles = ["1.0.0", "2.0.0"]
+            .into_iter()
+            .map(|version| {
+                let store = Arc::clone(&store);
+                let bin_path = bin_path.clone();
+                let src_path = sandbox.path().join("tools/tool").join(version).join("tool");
+
+                thread::spawn(move || {
+                    for _ in 0..500 {
+                        store.link_bin(&bin_path, &src_path).unwrap();
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        assert_eq!(fs::read_to_string(&bin_path).unwrap(), "exe");
+        assert_eq!(list_bin_dir(&store), ["tool"]);
     }
 
     #[cfg(windows)]

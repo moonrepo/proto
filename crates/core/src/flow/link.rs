@@ -142,8 +142,9 @@ impl<'tool> Linker<'tool> {
 
             fs::create_dir_all(&store.shims_dir)?;
 
-            // Lock for our tests because of race conditions
-            #[cfg(debug_assertions)]
+            // On Windows, a shim is replaced by renaming the existing one away
+            // first (as a running executable can't be replaced), which isn't
+            // atomic, so don't let other processes create shims at the same time
             let _lock = fs::lock_directory(&store.shims_dir)?;
 
             for shim_path in &to_create {
@@ -270,10 +271,7 @@ impl<'tool> Linker<'tool> {
 
             fs::create_dir_all(&store.bin_dir)?;
 
-            // Lock for our tests because of race conditions
-            #[cfg(debug_assertions)]
-            let _lock = fs::lock_directory(&store.bin_dir)?;
-
+            // Bins are replaced atomically, so no lock is required
             for (input_path, output_path) in to_create {
                 debug!(
                     tool = self.tool.context.as_str(),
@@ -282,7 +280,6 @@ impl<'tool> Linker<'tool> {
                     "Creating binary symlink"
                 );
 
-                store.unlink_bin(&output_path)?;
                 store.link_bin(&output_path, &input_path)?;
 
                 bins.push(output_path);
@@ -362,7 +359,6 @@ impl<'tool> Linker<'tool> {
                             .join(path::normalize_separators(exe_path));
 
                         if src_path.exists() {
-                            store.unlink_bin(&new_bin.path)?;
                             store.link_bin(&new_bin.path, &src_path)?;
                         }
                     }
