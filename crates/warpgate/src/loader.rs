@@ -1,6 +1,7 @@
 use crate::clients::*;
 use crate::helpers::{
-    download_from_url_to_file, extract_file_name_from_url, is_insecure_url, move_or_unpack_file,
+    download_from_url_to_file, extract_file_name_from_url, is_insecure_url, is_wasm_file,
+    move_or_unpack_file,
 };
 use crate::loader_error::WarpgateLoaderError;
 use crate::protocols::{
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::sync::Mutex;
-use tracing::{instrument, trace};
+use tracing::{debug, instrument, trace};
 use warpgate_api::{Id, PluginLocator};
 
 /// A function that checks whether the host has no internet connection (is offline).
@@ -381,6 +382,21 @@ impl PluginLoader {
                     fs::acquire_exclusive_lock(lock_path, &lock_file)?;
                 }
 
+                // Downloads are checked before they're cached, but one cached by an
+                // older version (like a proxy page) would otherwise be used until it's
+                // stale, so remove it and acquire the plugin again
+                if ext == "wasm" && !is_wasm_file(&cache_path) {
+                    debug!(
+                        id = id.as_str(),
+                        path = ?cache_path,
+                        "Cached plugin is not a WASM file, removing and re-acquiring"
+                    );
+
+                    fs::remove_file(&cache_path)?;
+
+                    break;
+                }
+
                 mark_cache_file_used(&cache_path);
 
                 return Ok(LoadedPlugin {
@@ -393,7 +409,16 @@ impl PluginLoader {
         trace!(id = id.as_str(), "Plugin not cached, acquiring");
 
         let result = match loader.load(id, locator).await {
-            Ok(source) => self.save_to_cache(id, hash, is_latest, source).await,
+            Ok(source) => self
+                .save_to_cache(id, hash, is_latest, source)
+                .await
+                .map_err(|error| match error {
+                    WarpgateLoaderError::NotWasmFile { .. } => WarpgateLoaderError::NotWasmPlugin {
+                        id: id.to_owned(),
+                        locator: locator.to_string(),
+                    },
+                    error => error,
+                }),
             Err(error) => Err(error),
         };
 
@@ -510,14 +535,14 @@ impl PluginLoader {
         };
 
         // If the file is an archive, unpack it, otherwise move it to the destination!
-        move_or_unpack_file(&temp_file, &mut dest_file, &self.extensions)?;
+        let result = move_or_unpack_file(&temp_file, &mut dest_file, &self.extensions);
 
-        // Remove the temp file if it was not moved
+        // Remove the temp file if it was not moved, like when it's not a plugin
         if temp_file.exists() {
             let _ = fs::remove_file(temp_file);
         }
 
-        Ok(dest_file)
+        result.map(|_| dest_file)
     }
 }
 

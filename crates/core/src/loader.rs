@@ -4,15 +4,19 @@ use crate::id::Id;
 use crate::loader_error::ProtoLoaderError;
 use crate::tool::Tool;
 use crate::tool_context::ToolContext;
+use crate::tool_error::ProtoToolError;
 use convert_case::{Case, Casing};
 use proto_pdk_api::HostEnvironment;
 use rustc_hash::FxHashSet;
 use starbase_utils::envx::{is_ci, is_docker, is_podman};
-use starbase_utils::{json, toml, yaml};
+use starbase_utils::{fs, json, toml, yaml};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use tracing::{debug, instrument, trace, warn};
-use warpgate::{PluginLocator, PluginManifest, VirtualPath, Wasm, inject_default_manifest_config};
+use warpgate::{
+    PluginLocator, PluginManifest, VirtualPath, WarpgatePluginError, Wasm,
+    inject_default_manifest_config,
+};
 
 #[instrument(skip(manifest))]
 pub fn inject_proto_manifest_config(
@@ -311,6 +315,8 @@ pub async fn load_tool_from_locator(
             .await,
     )?;
 
+    let plugin_path = plugin_loaded.path.clone();
+
     let result = async move {
         let plugin_path = plugin_loaded.path;
         let plugin_ext = plugin_path.extension().and_then(|ext| ext.to_str());
@@ -348,9 +354,41 @@ pub async fn load_tool_from_locator(
         Ok(tool)
     };
 
+    let result = result.await;
+
+    // A downloaded plugin that can't be loaded (like a corrupt or truncated
+    // download) would otherwise be used until its cache expires, so remove it
+    // to download it again next time. A plugin from a `file://` is never removed
+    if let Err(error) = &result
+        && is_invalid_plugin_error(error)
+        && !matches!(locator, PluginLocator::File(_))
+        && plugin_path.extension().is_some_and(|ext| ext == "wasm")
+        && plugin_path.starts_with(&proto.store.plugins_dir)
+    {
+        debug!(
+            plugin = ?plugin_path,
+            "Removing downloaded plugin as it can't be loaded, so that it's downloaded again"
+        );
+
+        let _ = fs::remove_file(&plugin_path);
+    }
+
     proto
         .create_metric()
-        .record_plugin_create(context, locator, result.await)
+        .record_plugin_create(context, locator, result)
+}
+
+fn is_invalid_plugin_error(error: &ProtoLoaderError) -> bool {
+    let plugin_error = match error {
+        ProtoLoaderError::Plugin(error) => error.as_ref(),
+        ProtoLoaderError::Tool(error) => match error.as_ref() {
+            ProtoToolError::Plugin(error) => error.as_ref(),
+            _ => return false,
+        },
+        _ => return false,
+    };
+
+    matches!(plugin_error, WarpgatePluginError::FailedContainer { .. })
 }
 
 #[instrument]

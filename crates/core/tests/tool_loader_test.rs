@@ -665,6 +665,67 @@ mod load_tool_from_locator {
         assert_eq!(env.libc, platform.libc);
     }
 
+    // Starts like WASM, so it's cached, but isn't a valid module
+    const BROKEN_WASM: &[u8] = b"\0asm\x01\0\0\0 truncated";
+
+    fn list_plugins(proto: &ProtoEnvironment) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&proto.store.plugins_dir)
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removes_a_downloaded_plugin_that_cant_be_loaded() {
+        let sandbox = create_empty_sandbox();
+        let proto = create_proto(sandbox.path());
+        let locator = PluginLocator::Data(Box::new(warpgate::DataLocator {
+            data: String::new(),
+            bytes: Some(BROKEN_WASM.to_vec()),
+        }));
+
+        let loaded = proto
+            .get_plugin_loader()
+            .unwrap()
+            .load_plugin(proto_core::Id::raw("broken"), &locator)
+            .await
+            .unwrap();
+
+        assert!(loaded.exists());
+
+        let result =
+            load_tool_from_locator(ToolContext::parse("broken").unwrap(), &proto, &locator).await;
+
+        assert!(result.is_err());
+        assert!(!loaded.exists());
+        assert!(
+            list_plugins(&proto).is_empty(),
+            "{:?}",
+            list_plugins(&proto)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn doesnt_remove_a_plugin_file_that_cant_be_loaded() {
+        let sandbox = create_empty_sandbox();
+        let proto = create_proto(sandbox.path());
+        let plugin_path = sandbox.path().join("broken.wasm");
+
+        std::fs::write(&plugin_path, BROKEN_WASM).unwrap();
+
+        let result = load_tool_from_locator(
+            ToolContext::parse("broken").unwrap(),
+            &proto,
+            PluginLocator::File(Box::new(warpgate::FileLocator {
+                file: format!("file://{}", plugin_path.display()),
+                path: Some(plugin_path.clone()),
+            })),
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(plugin_path.exists());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn plugin_receives_host_platform() {
         let sandbox = create_empty_sandbox();

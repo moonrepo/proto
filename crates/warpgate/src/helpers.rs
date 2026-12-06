@@ -2,6 +2,7 @@ use crate::loader_error::WarpgateLoaderError;
 use starbase_archive::{Archiver, is_supported_archive_extension};
 use starbase_utils::net::{self, DownloadOptions, NetError};
 use starbase_utils::{fs, glob};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use tracing::instrument;
 use warpgate_api::{PluginLocator, UrlLocator};
@@ -87,8 +88,23 @@ fn find_file_with_extension(paths: &[PathBuf], ext: &str) -> Option<PathBuf> {
         .cloned()
 }
 
+/// The bytes that every WASM binary starts with.
+pub const WASM_MAGIC: &[u8; 4] = b"\0asm";
+
+/// Return true if the file starts with the WASM magic bytes, like every
+/// WASM binary. A download that was replaced, like by a proxy or firewall
+/// page, doesn't.
+pub fn is_wasm_file(path: &Path) -> bool {
+    let mut magic = [0u8; 4];
+
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok_and(|_| &magic == WASM_MAGIC)
+}
+
 /// If the temporary file is an archive, unpack it into the destination,
-/// otherwise move the file into the destination.
+/// otherwise move the file into the destination. A `.wasm` destination
+/// must be a WASM binary.
 #[instrument]
 pub fn move_or_unpack_file(
     temp_file: &Path,
@@ -121,6 +137,14 @@ pub fn move_or_unpack_file(
         } else {
             for ext in extensions {
                 if let Some(file) = find_file_with_extension(&files, ext) {
+                    if ext == "wasm" && !is_wasm_file(&file) {
+                        fs::remove_dir_all(out_dir)?;
+
+                        return Err(WarpgateLoaderError::NotWasmFile {
+                            path: temp_file.to_path_buf(),
+                        });
+                    }
+
                     // At this point, we know what type of file to use,
                     // so update the destination extension to match the file we found,
                     // otherwise "wasm" will be used for non-wasm files!
@@ -151,6 +175,12 @@ pub fn move_or_unpack_file(
                 // errors when hitting this block, so let's avoid the failure
                 // if the condition is met and assume all is good!
                 if temp_file.exists() && !dest_file.exists() {
+                    if ext == "wasm" && !is_wasm_file(temp_file) {
+                        return Err(WarpgateLoaderError::NotWasmFile {
+                            path: temp_file.to_path_buf(),
+                        });
+                    }
+
                     fs::rename(temp_file, dest_file)?;
                 }
             } else {

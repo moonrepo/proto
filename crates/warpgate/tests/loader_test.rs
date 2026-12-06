@@ -27,6 +27,32 @@ fn create_loader_with_registries(registries: Vec<RegistryConfig>) -> (Sandbox, P
     (sandbox, loader)
 }
 
+// Serve a static response from a local HTTP server, and return its address.
+fn spawn_http_server(body: &'static str) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                break;
+            };
+
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len(),
+            );
+        }
+    });
+
+    addr
+}
+
 // Returns the expected cache path for a URL download with id="test".
 fn url_cache_path(loader: &PluginLoader, url: &str) -> PathBuf {
     loader.create_cache_path(
@@ -68,7 +94,7 @@ mod loader {
             assert_eq!(
                 path,
                 sandbox.path().join(
-                    "plugins/test-95e3b392be0793ad655146aa16c567723d9b653011bfc73d19d72b85fec010f6.wasm"
+                    "plugins/test-0fc0a40265e3f8c32ad0ffeb4d7b6e75f7d25c1136074d7b3a841eb46208e69e.wasm"
                 )
             );
         }
@@ -105,12 +131,12 @@ mod loader {
         #[tokio::test]
         async fn refreshes_stale_cache_file() {
             let (_sandbox, mut loader) = create_loader();
-            let bytes = b"fresh-plugin-payload".to_vec();
+            let bytes = b"\0asm fresh-plugin-payload".to_vec();
             let hash = hash::sha256::from_bytes(&bytes);
             let cache_path = loader.create_cache_path(&Id::raw("test"), &hash, "wasm", false);
 
             fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
-            fs::write_file(&cache_path, b"stale-plugin-payload").unwrap();
+            fs::write_file(&cache_path, b"\0asm stale-plugin-payload").unwrap();
 
             let stale_time = SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 31);
             std::fs::OpenOptions::new()
@@ -141,6 +167,70 @@ mod loader {
                 refreshed_mtime > stale_time,
                 "expected stale cache mtime to be refreshed",
             );
+        }
+
+        #[tokio::test]
+        async fn errors_when_the_data_is_not_wasm() {
+            let (sandbox, loader) = create_loader();
+            let bytes = b"<html>Blocked</html>".to_vec();
+            let hash = hash::sha256::from_bytes(&bytes);
+
+            let error = loader
+                .load_plugin(
+                    Id::raw("test"),
+                    PluginLocator::Data(Box::new(DataLocator {
+                        data: String::new(),
+                        bytes: Some(bytes),
+                    })),
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, WarpgateLoaderError::NotWasmPlugin { .. }),
+                "{error:?}"
+            );
+            assert!(
+                !loader
+                    .create_cache_path(&Id::raw("test"), &hash, "wasm", false)
+                    .exists()
+            );
+            // The download and its lock are removed
+            assert!(
+                fs::read_dir(sandbox.path().join("temp"))
+                    .map(|entries| entries.is_empty())
+                    .unwrap_or(true)
+            );
+        }
+
+        #[tokio::test]
+        async fn replaces_a_cached_file_that_is_not_wasm() {
+            let (_sandbox, loader) = create_loader();
+            let fixture = locate_fixture("loader");
+            let wasm = fs::read_file_bytes(fixture.join("test.wasm")).unwrap();
+            let locator = make_locator(&wasm);
+
+            // Cache a page in place of the plugin, like an older version did
+            let PluginLocator::Data(data) = &locator else {
+                unreachable!();
+            };
+            let cache_path = loader.create_cache_path(
+                &Id::raw("test"),
+                &hash::sha256::from_bytes(data.data.as_bytes()),
+                "wasm",
+                false,
+            );
+
+            fs::write_file(&cache_path, b"<html>Blocked</html>").unwrap();
+
+            let loaded = loader
+                .load_plugin_with_metadata(Id::raw("test"), &locator)
+                .await
+                .unwrap();
+
+            assert_eq!(loaded.path, cache_path);
+            assert!(!loaded.cached);
+            assert_eq!(fs::read_file_bytes(&cache_path).unwrap(), wasm);
         }
 
         fn set_cache_file_times(
@@ -255,7 +345,7 @@ mod loader {
             let (_sandbox, mut loader) = create_loader();
             loader.add_extensions(vec!["toml".into()]);
 
-            let bytes = b"fake-plugin-payload".to_vec();
+            let bytes = b"\0asm fake-plugin-payload".to_vec();
             let hash = hash::sha256::from_bytes(&bytes);
 
             let toml_path = loader.create_cache_path(&Id::raw("test"), &hash, "toml", false);
@@ -286,7 +376,7 @@ mod loader {
             let (_sandbox, mut loader) = create_loader();
             loader.add_extensions(vec!["toml".into()]);
 
-            let bytes = b"fake-plugin-payload".to_vec();
+            let bytes = b"\0asm fake-plugin-payload".to_vec();
             let hash = hash::sha256::from_bytes(&bytes);
 
             let wasm_path = loader.create_cache_path(&Id::raw("test"), &hash, "wasm", false);
@@ -314,7 +404,7 @@ mod loader {
             let (_sandbox, loader) = create_loader();
             // Default extensions: ["wasm"]
 
-            let bytes = b"fake-plugin-payload".to_vec();
+            let bytes = b"\0asm fake-plugin-payload".to_vec();
             let hash = hash::sha256::from_bytes(&bytes);
 
             let toml_path = loader.create_cache_path(&Id::raw("test"), &hash, "toml", false);
@@ -393,6 +483,32 @@ mod loader {
         }
 
         // -- Error cases ------------------------------------------------------
+
+        #[tokio::test]
+        async fn errors_when_the_download_is_not_wasm() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+
+            let addr = spawn_http_server("<html>Blocked by proxy</html>");
+            let url = format!("http://{addr}/plugin.wasm");
+
+            let error = loader
+                .load_plugin(Id::raw("test"), make_locator(&url))
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, WarpgateLoaderError::NotWasmPlugin { ref locator, .. } if *locator == url),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains("is not a WASM file"), "{error}");
+            assert!(!url_cache_path(&loader, &url).exists());
+            assert!(
+                fs::read_dir(sandbox.path().join("temp"))
+                    .map(|entries| entries.is_empty())
+                    .unwrap_or(true)
+            );
+        }
 
         #[tokio::test]
         #[should_panic(expected = "NotFound")]
@@ -1137,7 +1253,7 @@ mod loader {
             let (_sandbox, loader) = create_loader();
             let id = Id::raw("test");
 
-            let bytes = b"plugin-payload".to_vec();
+            let bytes = b"\0asm plugin-payload".to_vec();
             let hash = hash::sha256::from_bytes(&bytes);
 
             // Pre-populate the cache so `is_cached` is true and the loader takes
@@ -1253,7 +1369,7 @@ mod loader {
             let (sandbox, loader) = create_loader();
             let id = Id::raw("test");
 
-            let bytes = b"plugin-payload".to_vec();
+            let bytes = b"\0asm plugin-payload".to_vec();
             let hash = hash::sha256::from_bytes(&bytes);
 
             loader
