@@ -1,4 +1,5 @@
 use starbase_styles::{Style, Stylize, apply_style_tags};
+use std::path::PathBuf;
 use thiserror::Error;
 use warpgate_api::Id;
 
@@ -68,6 +69,17 @@ pub enum WarpgatePluginError {
         #[source]
         error: Box<serde_json::Error>,
     },
+
+    #[cfg_attr(
+        feature = "miette",
+        diagnostic(code(plugin::wasm::invalid_download_path))
+    )]
+    #[error(
+        "Unable to download a file to {} from plugin, as it's not within a directory that plugins can access, or contains {}.",
+        .path.style(Style::Path),
+        "..".style(Style::Path),
+    )]
+    InvalidDownloadPath { path: PathBuf },
 
     #[cfg_attr(feature = "miette", diagnostic(code(plugin::wasm::missing_command)))]
     #[error(

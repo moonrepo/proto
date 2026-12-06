@@ -244,6 +244,78 @@ mod download_file {
         assert!(result.is_err());
         assert!(!sandbox.path().join("dl/archive.txt").exists());
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn downloads_to_a_real_path_within_a_mapped_path() {
+        let sandbox = create_empty_sandbox();
+        let container = create_container(sandbox.path());
+        let url = spawn_http_server("200 OK", "archive contents");
+        let dest_file = sandbox.path().join("dl").join("real.txt");
+
+        container
+            .call_func_with::<_, _, DownloadFileOutput>(
+                "testing_download_file",
+                DownloadFileInput::new(url, dest_file.to_str().unwrap()),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(fs::read_file(dest_file).unwrap(), "archive contents");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_not_within_a_mapped_path() {
+        let sandbox = create_empty_sandbox();
+        let outside = create_empty_sandbox();
+        let container = create_container(sandbox.path());
+        let url = spawn_http_server("200 OK", "archive contents");
+        let dest_file = outside.path().join("archive.txt");
+
+        let error = container
+            .call_func_with::<_, _, DownloadFileOutput>(
+                "testing_download_file",
+                DownloadFileInput::new(url, dest_file.to_str().unwrap()),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("not within a directory that plugins can access"),
+            "{error}"
+        );
+        assert!(!dest_file.exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_leaving_a_mapped_path_with_parent_dirs() {
+        let sandbox = create_empty_sandbox();
+        let mapped_dir = sandbox.path().join("mapped");
+
+        fs::create_dir_all(&mapped_dir).unwrap();
+
+        let container = create_container(&mapped_dir);
+        let url = spawn_http_server("200 OK", "archive contents");
+
+        for file in ["/sandbox/../archive.txt", "/sandbox/dl/../archive.txt"] {
+            let error = container
+                .call_func_with::<_, _, DownloadFileOutput>(
+                    "testing_download_file",
+                    DownloadFileInput::new(&url, file),
+                )
+                .await
+                .unwrap_err()
+                .to_string();
+
+            assert!(
+                error.contains("not within a directory that plugins can access"),
+                "{error}"
+            );
+        }
+
+        assert!(!sandbox.path().join("archive.txt").exists());
+        assert!(!sandbox.path().join("mapped/archive.txt").exists());
+    }
 }
 
 mod env_vars {

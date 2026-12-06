@@ -12,7 +12,7 @@ use starbase_styles::{apply_style_tags, color};
 use starbase_utils::net::{self, DownloadOptions};
 use starbase_utils::{envx, fs};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -22,7 +22,7 @@ use tracing::{debug, error, instrument, trace, warn};
 use warpgate_api::{
     DownloadFileInput, DownloadFileOutput, ExecCommandInput, ExecCommandOutput, HostLogInput,
     HostLogTarget, SendRequestInput, SendRequestMethod, SendRequestOutput,
-    convert_to_real_native_path,
+    convert_to_real_native_path, convert_to_real_path,
 };
 
 /// Data passed to each host function.
@@ -448,7 +448,18 @@ fn download_file(
     let data = user_data.get()?;
     let data = data.lock().unwrap();
 
-    let dest_file = convert_to_real_native_path(&input.file, &data.virtual_paths);
+    // Only download into the mapped paths, the same that plugins can write to
+    // with WASI, as unmapped paths were used as-is, and `..` could leave them
+    let dest_file = input
+        .file
+        .components()
+        .all(|component| component != Component::ParentDir)
+        .then(|| convert_to_real_path(&input.file, &data.virtual_paths))
+        .flatten()
+        .map(|path| path.into_inner())
+        .ok_or_else(|| WarpgatePluginError::InvalidDownloadPath {
+            path: input.file.to_path_buf(),
+        })?;
 
     trace!(
         plugin = &uuid,
