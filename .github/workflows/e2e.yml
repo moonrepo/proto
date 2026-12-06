@@ -24,6 +24,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/authenticate-git
       - uses: jlumbroso/free-disk-space@main
         if: ${{ runner.os == 'Linux' }}
       - uses: ./.github/actions/build-binary
