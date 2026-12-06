@@ -1,0 +1,19 @@
+name: Authenticate git
+description: Answer GitHub's credential prompts for git over HTTPS with the workflow token.
+
+# During unusual traffic, GitHub may require authentication for anonymous
+# clones and fetches of public repositories over HTTPS, and on macOS runners
+# that failed every `git ls-remote` and `git clone` of tests. Git only asks a
+# credential helper after a request is refused, so other requests stay
+# anonymous. The token is read from `GITHUB_TOKEN` when git asks, not stored.
+# The empty helper drops the system's helpers (the macOS keychain and Git
+# Credential Manager) for github.com, so they're never asked or written to.
+# https://github.blog/changelog/2026-10-19-some-git-over-https-may-temporarily-require-authentication
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        git config --global credential.https://github.com.helper ''
+        git config --global --add credential.https://github.com.helper '!f() { test "$1" = get && echo username=x-access-token && echo "password=$GITHUB_TOKEN"; }; f'
