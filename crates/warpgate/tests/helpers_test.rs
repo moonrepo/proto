@@ -284,4 +284,58 @@ mod move_or_unpack_file {
         let bytes = fs::read_file_bytes(&dest_path).unwrap();
         assert_eq!(bytes, WASM_MAGIC);
     }
+
+    #[test]
+    fn errors_when_archive_contains_a_wasm_file_that_isnt_wasm() {
+        let sandbox = create_empty_sandbox();
+        let source_root = sandbox.path().join("src");
+        let archive_path = sandbox.path().join("plugin.tar.gz");
+        let mut dest_path = sandbox.path().join("plugin.wasm");
+
+        pack_tar_gz(
+            &source_root,
+            &archive_path,
+            &[("plugin.wasm", b"<html>Blocked</html>")],
+        );
+
+        let err = move_or_unpack_file(&archive_path, &mut dest_path, &["wasm".into()]).unwrap_err();
+
+        assert!(
+            matches!(err, WarpgateLoaderError::NotWasmFile { .. }),
+            "expected NotWasmFile, got: {err:?}"
+        );
+        assert!(!dest_path.exists());
+        // The unpacked directory is removed
+        assert!(!sandbox.path().join("plugin").exists());
+    }
+
+    #[test]
+    fn errors_when_plain_wasm_file_isnt_wasm() {
+        let sandbox = create_empty_sandbox();
+        let temp_path = sandbox.path().join("temp");
+        let mut dest_path = sandbox.path().join("plugin.wasm");
+
+        fs::write_file(&temp_path, b"<html>Blocked</html>").unwrap();
+
+        let err = move_or_unpack_file(&temp_path, &mut dest_path, &["wasm".into()]).unwrap_err();
+
+        assert!(
+            matches!(err, WarpgateLoaderError::NotWasmFile { .. }),
+            "expected NotWasmFile, got: {err:?}"
+        );
+        assert!(!dest_path.exists());
+    }
+
+    #[test]
+    fn doesnt_check_non_wasm_plugins() {
+        let sandbox = create_empty_sandbox();
+        let temp_path = sandbox.path().join("temp");
+        let mut dest_path = sandbox.path().join("plugin.toml");
+
+        fs::write_file(&temp_path, b"name = 'plugin'").unwrap();
+
+        move_or_unpack_file(&temp_path, &mut dest_path, &["wasm".into(), "toml".into()]).unwrap();
+
+        assert!(dest_path.exists());
+    }
 }

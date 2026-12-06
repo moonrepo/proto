@@ -99,6 +99,9 @@
   - A proto version was removed when its binary hadn't been accessed recently, for the same reason, even when run through `proto run proto`. It's now kept when either it or its binary was used recently.
 - Fixed a tool's executables in `~/.proto/bin` being missing while they were relinked (like when installing or uninstalling a version), so a command run in another terminal at the same time failed or ran another version from `PATH`. Relinking an executable at the same time as another process (like 2 installs of a tool) also failed the install. Executables are now replaced atomically.
 - Fixed plugins being able to download a file (with the `download_file` host function) to any path on the machine. A path outside of the directories that plugins can access was used as-is, and one containing `..` (like `/proto/../`) could leave them. Downloads are now limited to those directories (like proto's store, the home directory, and the current directory), the same that plugins can write to otherwise. Plugins can still run any command, so only use plugins that you trust.
+- Fixed a download that isn't a plugin, like a page from a proxy or firewall returned in its place, being cached as the plugin. The tool then failed with a confusing error (like "expected `(`") until the file was deleted from `~/.proto/plugins`, as plugins are cached for 180 days by default.
+  - WASM plugins are now checked before they're cached, and fail with an error that says so. A cached file that isn't WASM (like one cached before this fix) is downloaded again.
+  - A downloaded plugin that can't be loaded (like a corrupt download) is now removed, so that it's downloaded again next time.
 
 #### ⚙️ Internal
 

@@ -93,6 +93,27 @@ pub enum WarpgateLoaderError {
     )]
     MissingSourceFile { id: Id, path: PathBuf },
 
+    #[cfg_attr(feature = "miette", diagnostic(code(plugin::loader::not_wasm)))]
+    #[error(
+        "Downloaded plugin file {} is not a WASM file.",
+        .path.style(Style::Path),
+    )]
+    NotWasmFile { path: PathBuf },
+
+    #[cfg_attr(
+        feature = "miette",
+        diagnostic(
+            code(plugin::loader::not_wasm),
+            help = "A proxy or firewall may have returned a page instead of the plugin."
+        )
+    )]
+    #[error(
+        "Downloaded {} plugin from {} is not a WASM file.",
+        .id.to_string().style(Style::Id),
+        .locator.style(Style::Url),
+    )]
+    NotWasmPlugin { id: Id, locator: String },
+
     #[cfg_attr(feature = "miette", diagnostic(code(plugin::loader::no_wasm)))]
     #[error(
         "No applicable {} file could be found in downloaded plugin {}.",
