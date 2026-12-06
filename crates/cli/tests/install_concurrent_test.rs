@@ -353,9 +353,13 @@ prebuilt-url = "{}"
         let server = spawn_gated_server("/1.0.0/");
         let sandbox = create_sandbox(&server);
         let project_dir = sandbox.path().join("project");
+        // Joined one component at a time, so it has the same separators as
+        // the logged path on Windows
         let install_lock = sandbox
             .path()
-            .join(".proto/temp/api-usage")
+            .join(".proto")
+            .join("temp")
+            .join("api-usage")
             .join(hash::base64::from_bytes("1.0.0"))
             .join(fs::LOCK_FILE);
 
