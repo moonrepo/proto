@@ -1,4 +1,4 @@
-use proto_core::{MANIFEST_LOCK_NAME, MANIFEST_NAME, ToolManifest, ToolManifestVersion};
+use proto_core::{MANIFEST_NAME, ToolManifest, ToolManifestVersion};
 use starbase_sandbox::create_empty_sandbox;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -199,8 +199,10 @@ mod tool_manifest {
             );
         }
 
+        // The manifest is written atomically (no temporary files are left), and
+        // the lock file is removed when it's unlocked
         #[test]
-        fn only_leaves_the_manifest_and_lock_files() {
+        fn only_leaves_the_manifest() {
             let sandbox = create_empty_sandbox();
 
             for value in ["1.0.0", "2.0.0", "3.0.0"] {
@@ -217,7 +219,7 @@ mod tool_manifest {
 
             files.sort();
 
-            assert_eq!(files, [MANIFEST_NAME, MANIFEST_LOCK_NAME]);
+            assert_eq!(files, [MANIFEST_NAME]);
         }
 
         #[test]
