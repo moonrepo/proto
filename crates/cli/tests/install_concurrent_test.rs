@@ -381,7 +381,8 @@ prebuilt-url = "{}"
 
         let (waits_tx, waits_rx) = mpsc::channel();
         let stderr = waiting.stderr.take().unwrap();
-        let lock_path = install_lock.to_string_lossy().to_string();
+        // Logged with debug formatting, which escapes backslashes on Windows
+        let lock_path = format!("{install_lock:?}");
 
         let reader = thread::spawn(move || {
             let mut output = String::new();
