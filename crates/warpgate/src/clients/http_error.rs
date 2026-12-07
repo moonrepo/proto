@@ -84,6 +84,16 @@ pub enum WarpgateHttpClientError {
         .value.style(Style::Symbol)
     )]
     InvalidUserAgent { value: String },
+
+    #[cfg_attr(
+        feature = "miette",
+        diagnostic(code(plugin::oci_client::create_failed))
+    )]
+    #[error("Failed to create OCI client.")]
+    OciClient {
+        #[source]
+        error: Box<oci_client::errors::OciDistributionError>,
+    },
 }
 
 impl From<FsError> for WarpgateHttpClientError {

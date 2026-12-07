@@ -291,16 +291,22 @@ impl TryFrom<String> for PluginLocator {
                 let mut registry = RegistryLocator::default();
                 let mut query = location;
 
-                if let Some(index) = query.find(":") {
+                // The tag is in the last segment, as the host may have a port
+                let last_segment = query.rfind('/').map(|index| index + 1).unwrap_or(0);
+
+                if let Some(index) = query[last_segment..].find(':') {
+                    let index = last_segment + index;
+
                     registry.tag = Some(query[index + 1..].into());
                     query = &query[0..index];
                 }
 
-                if let Some(index) = query.find("/") {
+                if let Some(index) = query.find('/') {
                     let inner = &query[0..index];
 
-                    // Domains contain a period for the TLD
-                    if inner.contains('.') {
+                    // Like Docker, the first segment is a host when it contains
+                    // a period (for the TLD) or a colon (for the port), or is localhost
+                    if inner.contains(['.', ':']) || inner == "localhost" {
                         registry.registry = Some(inner.into());
                         query = &query[index + 1..];
                     }

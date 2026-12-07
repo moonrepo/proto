@@ -199,6 +199,90 @@ mod locator {
                 }))
             );
         }
+
+        #[test]
+        fn parses_domain_with_port() {
+            assert_eq!(
+                PluginLocator::try_from(
+                    "registry://registry.example.com:5000/org/java".to_string()
+                )
+                .unwrap(),
+                PluginLocator::Registry(Box::new(RegistryLocator {
+                    registry: Some("registry.example.com:5000".into()),
+                    namespace: Some("org".into()),
+                    tag: None,
+                    image: "java".into(),
+                }))
+            );
+        }
+
+        #[test]
+        fn parses_domain_with_port_and_tag() {
+            assert_eq!(
+                PluginLocator::try_from(
+                    "registry://registry.example.com:5000/org/java:1.2.3".to_string()
+                )
+                .unwrap(),
+                PluginLocator::Registry(Box::new(RegistryLocator {
+                    registry: Some("registry.example.com:5000".into()),
+                    namespace: Some("org".into()),
+                    tag: Some("1.2.3".into()),
+                    image: "java".into(),
+                }))
+            );
+        }
+
+        #[test]
+        fn parses_domain_without_namespace() {
+            assert_eq!(
+                PluginLocator::try_from("registry://registry.example.com:5000/java:1".to_string())
+                    .unwrap(),
+                PluginLocator::Registry(Box::new(RegistryLocator {
+                    registry: Some("registry.example.com:5000".into()),
+                    namespace: None,
+                    tag: Some("1".into()),
+                    image: "java".into(),
+                }))
+            );
+        }
+
+        #[test]
+        fn parses_localhost() {
+            for (locator, host) in [
+                ("registry://localhost/org/java:1", "localhost"),
+                ("registry://localhost:5000/org/java:1", "localhost:5000"),
+                ("registry://registry:5000/org/java:1", "registry:5000"),
+            ] {
+                assert_eq!(
+                    PluginLocator::try_from(locator.to_string()).unwrap(),
+                    PluginLocator::Registry(Box::new(RegistryLocator {
+                        registry: Some(host.into()),
+                        namespace: Some("org".into()),
+                        tag: Some("1".into()),
+                        image: "java".into(),
+                    })),
+                    "{locator}"
+                );
+            }
+        }
+
+        #[test]
+        fn formats_and_parses_the_same() {
+            for locator in [
+                "registry://java:latest",
+                "registry://org/java:1",
+                "registry://ghcr.io/org/java:1",
+                "registry://registry.example.com:5000/org/java:1",
+                "registry://localhost:5000/java:1",
+            ] {
+                assert_eq!(
+                    PluginLocator::try_from(locator.to_string())
+                        .unwrap()
+                        .to_string(),
+                    locator
+                );
+            }
+        }
     }
 
     mod file {

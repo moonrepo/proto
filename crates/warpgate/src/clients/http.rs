@@ -184,13 +184,48 @@ pub struct HttpOptions {
 }
 
 /// Parse a user agent into a header value.
-fn parse_user_agent(user_agent: &str) -> Result<HeaderValue, WarpgateHttpClientError> {
+pub(crate) fn parse_user_agent(user_agent: &str) -> Result<HeaderValue, WarpgateHttpClientError> {
     HeaderValue::from_str(user_agent)
         .ok()
         .filter(|value| !value.is_empty())
         .ok_or_else(|| WarpgateHttpClientError::InvalidUserAgent {
             value: user_agent.to_owned(),
         })
+}
+
+/// Split the proxies into those for insecure `http://` requests, and those for
+/// secure `https://` requests, in the order they're used.
+pub(crate) fn split_proxies(options: &HttpOptions) -> (Vec<&String>, Vec<&String>) {
+    let mut insecure_proxies = vec![];
+    let mut secure_proxies = options.secure_proxies.iter().collect::<Vec<_>>();
+
+    for proxy in &options.proxies {
+        if proxy.starts_with("https:") || (proxy.starts_with("http:") && proxy.contains(":443")) {
+            secure_proxies.push(proxy);
+        } else if proxy.starts_with("http:") {
+            insecure_proxies.push(proxy);
+        } else {
+            warn!(proxy, "Invalid proxy, only http or https URLs allowed");
+        };
+    }
+
+    (insecure_proxies, secure_proxies)
+}
+
+/// Create a proxy for insecure `http://` requests, or secure `https://` requests.
+pub(crate) fn create_proxy(
+    proxy: &str,
+    secure: bool,
+) -> Result<reqwest::Proxy, WarpgateHttpClientError> {
+    if secure {
+        reqwest::Proxy::https(proxy)
+    } else {
+        reqwest::Proxy::http(proxy)
+    }
+    .map_err(|error| WarpgateHttpClientError::InvalidProxy {
+        url: proxy.to_owned(),
+        error: Box::new(error),
+    })
 }
 
 /// Return true if following a redirect to the next URL would downgrade a request
@@ -289,30 +324,13 @@ pub fn build_http_client(
         };
     }
 
-    let mut insecure_proxies = vec![];
-    let mut secure_proxies = options.secure_proxies.iter().collect::<Vec<_>>();
-
-    for proxy in &options.proxies {
-        if proxy.starts_with("https:") || (proxy.starts_with("http:") && proxy.contains(":443")) {
-            secure_proxies.push(proxy);
-        } else if proxy.starts_with("http:") {
-            insecure_proxies.push(proxy);
-        } else {
-            warn!(proxy, "Invalid proxy, only http or https URLs allowed");
-        };
-    }
+    let (insecure_proxies, secure_proxies) = split_proxies(options);
 
     if !insecure_proxies.is_empty() {
         trace!(proxies = ?insecure_proxies, "Adding insecure proxies to client");
 
         for proxy in insecure_proxies {
-            client_builder =
-                client_builder.proxy(reqwest::Proxy::http(proxy).map_err(|error| {
-                    WarpgateHttpClientError::InvalidProxy {
-                        url: proxy.to_owned(),
-                        error: Box::new(error),
-                    }
-                })?);
+            client_builder = client_builder.proxy(create_proxy(proxy, false)?);
         }
     }
 
@@ -320,13 +338,7 @@ pub fn build_http_client(
         trace!(proxies = ?secure_proxies, "Adding secure proxies to client");
 
         for proxy in secure_proxies {
-            client_builder =
-                client_builder.proxy(reqwest::Proxy::https(proxy).map_err(|error| {
-                    WarpgateHttpClientError::InvalidProxy {
-                        url: proxy.to_owned(),
-                        error: Box::new(error),
-                    }
-                })?);
+            client_builder = client_builder.proxy(create_proxy(proxy, true)?);
         }
     }
 

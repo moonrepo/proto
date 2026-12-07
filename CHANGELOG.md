@@ -110,6 +110,11 @@
 - Fixed downloads (like tool archives) being read entirely into memory before they were written to disk, with a copy kept in `~/.proto/cache/requests-v2` for up to 7 days, as they passed through the HTTP request cache. Installing a 1 GB tool used about 1.4 GB of memory (now about 100 MB), and its download progress didn't move until it was complete.
   - Downloads are no longer cached, so installing a version again (like after `proto uninstall`, or after `proto lock`) downloads it again. Other requests (like for versions) are still cached.
 - Fixed a community tool used by its id (without `[plugins]`) being reported as unknown when the community plugins registry couldn't be refreshed (it's refreshed every 24 hours), like when offline or when GitHub is unreachable, although the registry downloaded before was still cached. The cached registry is now used instead (with a warning), and when offline, it's used without trying to refresh it.
+- Fixed plugins from OCI registries (`registry://`, including built-in plugins, which are pulled from GHCR by default):
+  - Not being pulled through the proxies in `[settings.http]` (`proxies` and `secure-proxies`), or with its `user-agent`.
+  - Being pulled from the wrong image when the locator had a namespace (like `registry://ghcr.io/org/plugin`) and the matching registry in `[settings.registries]` didn't, or when the locator had no host. A private image was then pulled without credentials.
+  - Being pulled without credentials after another plugin was pulled without them from the same registry host (like a private plugin from `ghcr.io` after a built-in plugin), as the first credentials used for a host were kept.
+  - Failing to load when the registry host had a port (like `registry://localhost:5000/org/plugin:1.0`).
 
 #### ⚙️ Internal
 
