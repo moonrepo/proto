@@ -2,13 +2,16 @@ use super::WarpgateHttpClientError;
 use crate::helpers::is_insecure_url;
 use async_trait::async_trait;
 use core::ops::Deref;
+use http::Extensions;
 use http_cache_reqwest::CacheMode;
 use netrc::Netrc;
 use regex::Regex;
 use reqwest::header::HeaderValue;
 use reqwest::redirect::Policy;
-use reqwest::{Client, Response, Url};
-use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, RequestBuilder, RequestInitialiser};
+use reqwest::{Client, Request, Response, Url};
+use reqwest_middleware::{
+    ClientBuilder, ClientWithMiddleware, Middleware, Next, RequestBuilder, RequestInitialiser,
+};
 use reqwest_retry::{
     RetryTransientMiddleware, Retryable, RetryableStrategy, default_on_request_failure,
     default_on_request_success, policies::ExponentialBackoff,
@@ -383,6 +386,7 @@ pub fn build_http_middleware(
 
         trace!("Adding GET and HEAD request caching");
 
+        middleware_builder = middleware_builder.with(NoStoreWithHeadersMiddleware);
         middleware_builder = middleware_builder.with(Cache(HttpCache {
             manager: CACacheManager {
                 path: cache_dir.to_owned(),
@@ -451,6 +455,28 @@ pub fn create_http_client_with_options(
     debug!("Created HTTP client");
 
     Ok(HttpClient { client, middleware })
+}
+
+/// HTTP client middleware that keeps requests with headers out of the request cache,
+/// as it stores the headers of a request (like credentials, or values expanded from
+/// environment variables) in clear text, alongside its response. Headers that the
+/// client adds to every request (like the user agent) are added after middleware.
+struct NoStoreWithHeadersMiddleware;
+
+#[async_trait]
+impl Middleware for NoStoreWithHeadersMiddleware {
+    async fn handle(
+        &self,
+        req: Request,
+        extensions: &mut Extensions,
+        next: Next<'_>,
+    ) -> reqwest_middleware::Result<Response> {
+        if !req.headers().is_empty() {
+            extensions.insert(CacheMode::NoStore);
+        }
+
+        next.run(req, extensions).await
+    }
 }
 
 /// HTTP client middleware that applies credentials from

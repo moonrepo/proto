@@ -522,4 +522,79 @@ mod cache {
 
         assert_eq!(*paths.lock().unwrap(), ["/api/versions"]);
     }
+
+    // The cache stores the headers of a request alongside its response, so a request
+    // with headers (like credentials) is never cached, even when its response allows it
+    #[tokio::test]
+    async fn doesnt_cache_requests_with_headers() {
+        if envx::is_docker() {
+            return;
+        }
+
+        let sandbox = create_empty_sandbox();
+        let (addr, paths) = spawn_routing_server(|_| {
+            build_response(
+                "200 OK",
+                "cache-control: public, max-age=3600\r\n",
+                "contents",
+            )
+        });
+        let client = create_client(sandbox.path());
+
+        for (name, value) in [
+            ("authorization", "Bearer secret-token"),
+            ("x-api-key", "secret-key"),
+        ] {
+            for _ in 0..2 {
+                let response = client
+                    .get(format!("http://{addr}/{name}"))
+                    .header(name, value)
+                    .send()
+                    .await
+                    .unwrap();
+
+                assert_eq!(response.text().await.unwrap(), "contents");
+            }
+        }
+
+        assert_eq!(
+            *paths.lock().unwrap(),
+            [
+                "/authorization",
+                "/authorization",
+                "/x-api-key",
+                "/x-api-key"
+            ]
+        );
+
+        // Nothing written to the cache contains the values
+        for entry in walkdir(sandbox.path()) {
+            let contents = std::fs::read(&entry).unwrap();
+
+            for secret in [b"secret-token".as_slice(), b"secret-key".as_slice()] {
+                assert!(
+                    !contents
+                        .windows(secret.len())
+                        .any(|window| window == secret),
+                    "{entry:?} contains a secret"
+                );
+            }
+        }
+    }
+
+    fn walkdir(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut files = vec![];
+
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+
+            if path.is_dir() {
+                files.extend(walkdir(&path));
+            } else {
+                files.push(path);
+            }
+        }
+
+        files
+    }
 }
