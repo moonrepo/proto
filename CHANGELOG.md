@@ -107,6 +107,8 @@
   - A plugin with an explicit version or tag (like `registry://ghcr.io/org/plugin:1.2.3` or `github://org/repo@v1.2.3`, including built-in plugins) is no longer downloaded again, as it can't change. Plugins from a URL are only downloaded again when the URL contains `latest`, or a `master` or `main` branch on a git host (a host name that contains `git`, like `https://raw.githubusercontent.com/org/repo/master/plugin.toml`).
   - A plugin unpacked from an archive is no longer downloaded again on every load, on macOS and Windows, when the archived file was older than the cache duration.
   - When `cache-duration` (or `PROTO_CACHE_DURATION`) is `0`, plugins are now replaced when downloaded on every load. Before, they were downloaded but never replaced (or not downloaded at all from a URL).
+- Fixed downloads (like tool archives) being read entirely into memory before they were written to disk, with a copy kept in `~/.proto/cache/requests-v2` for up to 7 days, as they passed through the HTTP request cache. Installing a 1 GB tool used about 1.4 GB of memory (now about 100 MB), and its download progress didn't move until it was complete.
+  - Downloads are no longer cached, so installing a version again (like after `proto uninstall`, or after `proto lock`) downloads it again. Other requests (like for versions) are still cached.
 
 #### ⚙️ Internal
 

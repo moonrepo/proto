@@ -34,20 +34,14 @@ static ENV_VAR: LazyLock<Regex> = LazyLock::new(|| Regex::new("\\$\\{([A-Z0-9_]+
 const HTTP2_STREAM_WINDOW_SIZE: u32 = 16 * 1024 * 1024;
 const HTTP2_CONNECTION_WINDOW_SIZE: u32 = HTTP2_STREAM_WINDOW_SIZE * 2;
 
-/// A downloader that uses our internal HTTP(S) client.
+/// A downloader that uses our internal HTTP(S) client. Downloads are never read
+/// from, or written to, the HTTP cache, as the cache reads the entire response
+/// into memory before returning it, and keeps a copy on disk, which for large
+/// files (like tool archives) uses as much memory and disk space as the file.
 #[derive(Clone, Debug)]
 pub struct HttpDownloader {
-    cache: bool,
     client: HttpClient,
     headers: FxHashMap<String, String>,
-}
-
-impl HttpDownloader {
-    /// Never read responses from, or write responses to, the HTTP cache.
-    pub fn without_cache(mut self) -> Self {
-        self.cache = false;
-        self
-    }
 }
 
 #[async_trait]
@@ -56,11 +50,10 @@ impl Downloader for HttpDownloader {
     async fn download(&self, url: Url) -> Result<Response, NetError> {
         let url_string = url.to_string();
 
-        let mut request = self.client.get(url.clone());
-
-        if !self.cache {
-            request = request.with_extension(CacheMode::NoStore);
-        }
+        let mut request = self
+            .client
+            .get(url.clone())
+            .with_extension(CacheMode::NoStore);
 
         if !self.headers.is_empty() {
             for (key, value) in &self.headers {
@@ -98,7 +91,6 @@ impl HttpClient {
     /// Create a downloader ([`HttpDownloader`]) that utilizes this client.
     pub fn create_downloader(&self) -> HttpDownloader {
         HttpDownloader {
-            cache: true,
             client: self.clone(),
             headers: FxHashMap::default(),
         }
@@ -111,7 +103,6 @@ impl HttpClient {
         headers: FxHashMap<String, String>,
     ) -> HttpDownloader {
         HttpDownloader {
-            cache: true,
             client: self.clone(),
             headers,
         }
@@ -171,7 +162,8 @@ pub struct HttpOptions {
     /// otherwise rejected, excluding loopback hosts (like `localhost`).
     pub allow_insecure_urls: bool,
 
-    /// Absolute path to a directory in which to cache GET and HEAD requests.
+    /// Absolute path to a directory in which to cache GET and HEAD requests,
+    /// excluding downloads (with [`HttpDownloader`]).
     pub cache_dir: Option<PathBuf>,
 
     /// A list of proxy URLs that all requests should pass through. URLs that start with
