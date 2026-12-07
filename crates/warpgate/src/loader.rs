@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::sync::Mutex;
-use tracing::{debug, instrument, trace};
+use tracing::{debug, instrument, trace, warn};
 use warpgate_api::{Id, PluginLocator};
 
 /// A function that checks whether the host has no internet connection (is offline).
@@ -276,39 +276,31 @@ impl PluginLoader {
         ))
     }
 
-    /// Check if the plugin has been acquired and is cached.
-    /// If using a latest strategy (no explicit version or tag), the cache
-    /// is only valid for a duration (to ensure not stale), otherwise forever.
+    /// Check if the plugin file has been acquired and is cached, and has not
+    /// expired (is older than the cache duration). When offline, an expired file
+    /// is still cached. The locator isn't known here, so a plugin with an explicit
+    /// version or tag, whose cached file never expires when loaded, may be reported
+    /// as not cached.
     pub fn is_cached(&self, id: &Id, path: &Path) -> Result<bool, WarpgateLoaderError> {
-        if !path.exists() {
-            return Ok(false);
-        }
-
-        if self.cache_duration.is_zero() && !self.is_offline() {
-            trace!(
-                id = id.as_str(),
-                "Plugin caching has been disabled, acquiring"
-            );
-
-            return Ok(false);
-        }
-
-        let mut cached = !fs::is_stale(path, false, self.cache_duration)?;
-
-        if !cached && self.is_offline() {
-            cached = true;
-        }
+        let cached = path.exists() && (!self.is_expired(path, true) || self.is_offline());
 
         if cached {
             trace!(id = id.as_str(), path = ?path, "Plugin already acquired and cached");
-        } else {
-            trace!(id = id.as_str(), path = ?path, "Plugin cached but stale, re-acquiring");
-
-            // Remove it so that subsequent checks don't cache hit
-            let _ = fs::remove_file(path);
         }
 
         Ok(cached)
+    }
+
+    /// Return true if the cached plugin file has expired, and should be acquired
+    /// again. When caching is disabled (a zero duration), every file has expired,
+    /// otherwise only the file of a plugin with a latest strategy (no explicit
+    /// version or tag) expires, once it's older than the cache duration.
+    pub fn is_expired(&self, path: &Path, is_latest: bool) -> bool {
+        if self.cache_duration.is_zero() {
+            return true;
+        }
+
+        is_latest && fs::is_stale(path, false, self.cache_duration).unwrap_or_default()
     }
 
     /// Check whether the host has no internet connection (is offline),
@@ -366,11 +358,12 @@ impl PluginLoader {
 
         let loader = get_loader()?;
         let is_latest = loader.is_latest(locator);
+        let mut expired_path = None;
 
         for ext in &self.extensions {
             let cache_path = self.create_cache_path(id, &hash, ext, is_latest);
 
-            if self.is_cached(id, &cache_path)? {
+            if cache_path.exists() {
                 let lock_path = self.create_temp_path(id, &hash, true);
 
                 // Although the cache file exists, another process may be in the middle of
@@ -395,6 +388,34 @@ impl PluginLoader {
                     fs::remove_file(&cache_path)?;
 
                     break;
+                }
+
+                // An expired file is kept until it has been replaced, so that it
+                // can still be used if acquiring the plugin again fails
+                if self.is_expired(&cache_path, is_latest) {
+                    if self.is_offline() {
+                        trace!(
+                            id = id.as_str(),
+                            path = ?cache_path,
+                            "Plugin cached but expired, using it as offline",
+                        );
+                    } else {
+                        trace!(
+                            id = id.as_str(),
+                            path = ?cache_path,
+                            "Plugin cached but expired, re-acquiring",
+                        );
+
+                        expired_path = Some(cache_path);
+
+                        break;
+                    }
+                } else {
+                    trace!(
+                        id = id.as_str(),
+                        path = ?cache_path,
+                        "Plugin already acquired and cached",
+                    );
                 }
 
                 mark_cache_file_used(&cache_path);
@@ -423,21 +444,54 @@ impl PluginLoader {
         };
 
         match result {
-            Ok(cache_path) => Ok(LoadedPlugin {
-                cached: false,
-                path: cache_path,
-            }),
-            // The offline check probes hosts that are not the plugin's source,
-            // and those hosts may be blocked or slow while the source is reachable,
-            // so only use it to explain a failure, instead of skipping the download
-            Err(error) if loader.requires_online() && self.is_offline() => {
-                Err(WarpgateLoaderError::RequiredInternetConnection {
-                    message: "Unable to download plugin.".into(),
-                    locator: locator.to_string(),
-                    error: Box::new(error),
+            Ok(cache_path) => {
+                // An expired file with another extension would be found
+                // before the new file on the next load, so remove it
+                if let Some(expired_path) = expired_path
+                    && expired_path != cache_path
+                {
+                    let _ = fs::remove_file(expired_path);
+                }
+
+                Ok(LoadedPlugin {
+                    cached: false,
+                    path: cache_path,
                 })
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                // Acquiring the plugin again failed (like when its source is down),
+                // so use the expired file instead of failing
+                if let Some(expired_path) = expired_path
+                    && expired_path.exists()
+                {
+                    warn!(
+                        id = id.as_str(),
+                        path = ?expired_path,
+                        "Unable to refresh the {} plugin, so using the copy downloaded before: {error}",
+                        id.as_str(),
+                    );
+
+                    mark_cache_file_used(&expired_path);
+
+                    return Ok(LoadedPlugin {
+                        cached: true,
+                        path: expired_path,
+                    });
+                }
+
+                // The offline check probes hosts that are not the plugin's source,
+                // and those hosts may be blocked or slow while the source is reachable,
+                // so only use it to explain a failure, instead of skipping the download
+                if loader.requires_online() && self.is_offline() {
+                    return Err(WarpgateLoaderError::RequiredInternetConnection {
+                        message: "Unable to download plugin.".into(),
+                        locator: locator.to_string(),
+                        error: Box::new(error),
+                    });
+                }
+
+                Err(error)
+            }
         }
     }
 
@@ -490,6 +544,16 @@ impl PluginLoader {
                 // explicitly provided by the loader (from an OCI layer)
                 dest_file.set_extension(&ext);
 
+                if !is_archive && dest_file.exists() && !self.is_expired(&dest_file, is_latest) {
+                    trace!(
+                        id = id.as_str(),
+                        path = ?dest_file,
+                        "Plugin saved by another process while waiting for lock, skipping save",
+                    );
+
+                    return Ok(dest_file);
+                }
+
                 fs::write_file(&temp_file, data)?;
             }
             LoadFrom::Url(url) => {
@@ -501,7 +565,7 @@ impl PluginLoader {
                     dest_file.set_extension(ext);
                 }
 
-                if !is_archive && dest_file.exists() {
+                if !is_archive && dest_file.exists() && !self.is_expired(&dest_file, is_latest) {
                     trace!(
                         id = id.as_str(),
                         path = ?dest_file,

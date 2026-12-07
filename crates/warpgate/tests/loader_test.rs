@@ -1,3 +1,6 @@
+use starbase_archive::Archiver;
+use starbase_archive::codecs::Gz;
+use starbase_archive::tar::TarPacker;
 use starbase_sandbox::{Sandbox, create_empty_sandbox, locate_fixture};
 use starbase_utils::{
     fs,
@@ -28,9 +31,10 @@ fn create_loader_with_registries(registries: Vec<RegistryConfig>) -> (Sandbox, P
 }
 
 // Serve a static response from a local HTTP server, and return its address.
-fn spawn_http_server(body: &'static str) -> std::net::SocketAddr {
+fn spawn_http_server(body: impl Into<Vec<u8>>) -> std::net::SocketAddr {
     use std::io::{Read, Write};
 
+    let body = body.into();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
 
@@ -44,13 +48,44 @@ fn spawn_http_server(body: &'static str) -> std::net::SocketAddr {
             let _ = stream.read(&mut request);
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 body.len(),
             );
+            let _ = stream.write_all(&body);
         }
     });
 
     addr
+}
+
+// Return a URL on a local port that nothing listens on, so that downloads fail.
+fn closed_port_url(path: &str) -> String {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+
+    format!("http://127.0.0.1:{port}/{path}")
+}
+
+fn set_modified_time(path: &std::path::Path, time: SystemTime) {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+// Write a cached plugin file that has expired (is older than the default cache duration).
+fn write_expired_cache_file(path: &std::path::Path, contents: &[u8]) -> SystemTime {
+    let expired_time = SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 181);
+
+    fs::write_file(path, contents).unwrap();
+    set_modified_time(path, expired_time);
+
+    expired_time
 }
 
 // Returns the expected cache path for a URL download with id="test".
@@ -60,6 +95,17 @@ fn url_cache_path(loader: &PluginLoader, url: &str) -> PathBuf {
         &hash::sha256::from_bytes(url),
         "wasm",
         false,
+    )
+}
+
+// Returns the expected cache path for a URL download with id="test", for a URL
+// with a latest strategy (like a file on a branch), whose cached file expires.
+fn latest_url_cache_path(loader: &PluginLoader, url: &str) -> PathBuf {
+    loader.create_cache_path(
+        &Id::raw("test"),
+        &hash::sha256::from_bytes(url),
+        "wasm",
+        true,
     )
 }
 
@@ -128,44 +174,39 @@ mod loader {
             assert_eq!(mtime1, mtime2);
         }
 
+        // The cache path is a hash of the data, which can't change,
+        // so the cached file never expires, like a plugin with a version
         #[tokio::test]
-        async fn refreshes_stale_cache_file() {
-            let (_sandbox, mut loader) = create_loader();
-            let bytes = b"\0asm fresh-plugin-payload".to_vec();
+        async fn doesnt_expire_cache_file() {
+            let (_sandbox, loader) = create_loader();
+            let bytes = b"\0asm plugin-payload".to_vec();
             let hash = hash::sha256::from_bytes(&bytes);
             let cache_path = loader.create_cache_path(&Id::raw("test"), &hash, "wasm", false);
 
+            // Different contents, to tell whether the file was saved again
             fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
-            fs::write_file(&cache_path, b"\0asm stale-plugin-payload").unwrap();
+            let expired_time = write_expired_cache_file(&cache_path, b"\0asm cached-payload");
 
-            let stale_time = SystemTime::now() - Duration::from_secs(60 * 60 * 24 * 31);
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(&cache_path)
-                .unwrap()
-                .set_modified(stale_time)
-                .unwrap();
-
-            loader.set_cache_duration(Duration::from_secs(60 * 60 * 24 * 30));
-
-            let result = loader
-                .load_plugin(
+            let loaded = loader
+                .load_plugin_with_metadata(
                     Id::raw("test"),
                     PluginLocator::Data(Box::new(DataLocator {
                         data: String::new(),
-                        bytes: Some(bytes.clone()),
+                        bytes: Some(bytes),
                     })),
                 )
                 .await
                 .unwrap();
 
-            assert_eq!(result, cache_path);
-            assert_eq!(fs::read_file_bytes(&cache_path).unwrap(), bytes);
-
-            let refreshed_mtime = cache_path.metadata().unwrap().modified().unwrap();
-            assert!(
-                refreshed_mtime > stale_time,
-                "expected stale cache mtime to be refreshed",
+            assert_eq!(loaded.path, cache_path);
+            assert!(loaded.cached);
+            assert_eq!(
+                fs::read_file_bytes(&cache_path).unwrap(),
+                b"\0asm cached-payload"
+            );
+            assert_eq!(
+                cache_path.metadata().unwrap().modified().unwrap(),
+                expired_time
             );
         }
 
@@ -510,6 +551,149 @@ mod loader {
             );
         }
 
+        // -- Expired cache ----------------------------------------------------
+
+        // A file on a branch can change, so its cached file expires,
+        // and is replaced when downloaded again
+        #[tokio::test]
+        async fn replaces_an_expired_cache_file() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+
+            let addr = spawn_http_server(b"\0asm downloaded");
+            let url = format!("http://{addr}/org/repo/main/plugin.wasm");
+            let cache_path = latest_url_cache_path(&loader, &url);
+
+            fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
+            let expired_time = write_expired_cache_file(&cache_path, b"\0asm cached");
+
+            let loaded = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
+                .await
+                .unwrap();
+
+            assert_eq!(loaded.path, cache_path);
+            assert!(!loaded.cached);
+            assert_eq!(
+                fs::read_file_bytes(&cache_path).unwrap(),
+                b"\0asm downloaded"
+            );
+            assert!(cache_path.metadata().unwrap().modified().unwrap() > expired_time);
+        }
+
+        // A URL without a latest strategy (like a release with a version)
+        // can't change, so its cached file never expires
+        #[tokio::test]
+        async fn doesnt_expire_a_cache_file_with_a_version() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+
+            let addr = spawn_http_server(b"\0asm downloaded");
+            let url = format!("http://{addr}/releases/download/v1.0.0/plugin.wasm");
+            let cache_path = url_cache_path(&loader, &url);
+
+            fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
+            let expired_time = write_expired_cache_file(&cache_path, b"\0asm cached");
+
+            let loaded = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
+                .await
+                .unwrap();
+
+            assert_eq!(loaded.path, cache_path);
+            assert!(loaded.cached);
+            assert_eq!(fs::read_file_bytes(&cache_path).unwrap(), b"\0asm cached");
+            assert_eq!(
+                cache_path.metadata().unwrap().modified().unwrap(),
+                expired_time
+            );
+        }
+
+        // The expired file is kept until it's replaced, so that it's still
+        // used when its source can't be reached, instead of failing
+        #[tokio::test]
+        async fn uses_an_expired_cache_file_when_the_download_fails() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+
+            let url = closed_port_url("org/repo/main/plugin.wasm");
+            let cache_path = latest_url_cache_path(&loader, &url);
+
+            fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
+            write_expired_cache_file(&cache_path, b"\0asm cached");
+
+            let loaded = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
+                .await
+                .unwrap();
+
+            assert_eq!(loaded.path, cache_path);
+            assert!(loaded.cached);
+            assert_eq!(fs::read_file_bytes(&cache_path).unwrap(), b"\0asm cached");
+        }
+
+        #[tokio::test]
+        async fn uses_an_expired_cache_file_when_the_download_is_not_wasm() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+
+            let addr = spawn_http_server("<html>Blocked by proxy</html>");
+            let url = format!("http://{addr}/org/repo/main/plugin.wasm");
+            let cache_path = latest_url_cache_path(&loader, &url);
+
+            fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
+            write_expired_cache_file(&cache_path, b"\0asm cached");
+
+            let loaded = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
+                .await
+                .unwrap();
+
+            assert_eq!(loaded.path, cache_path);
+            assert!(loaded.cached);
+            assert_eq!(fs::read_file_bytes(&cache_path).unwrap(), b"\0asm cached");
+        }
+
+        // Unpacking keeps the modified time of the archived file, which would
+        // make the cached file of a file on a branch expire, and be downloaded
+        // on every load
+        #[tokio::test]
+        async fn doesnt_expire_a_cache_file_from_an_archive() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+
+            let source_root = sandbox.path().join("src");
+            let archive_path = sandbox.path().join("plugin.tar.gz");
+
+            fs::write_file(source_root.join("plugin.wasm"), b"\0asm archived").unwrap();
+            set_modified_time(
+                &source_root.join("plugin.wasm"),
+                SystemTime::UNIX_EPOCH + Duration::from_secs(86400),
+            );
+
+            let mut archiver = Archiver::new(&source_root, &archive_path);
+            archiver.add_source_file("plugin.wasm", None);
+            archiver
+                .pack(|path| Ok(TarPacker::new(Gz::new(fs::create_file(path).unwrap()))))
+                .unwrap();
+
+            let addr = spawn_http_server(fs::read_file_bytes(&archive_path).unwrap());
+            let url = format!("http://{addr}/org/repo/main/plugin.tar.gz");
+
+            let first = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
+                .await
+                .unwrap();
+            let second = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
+                .await
+                .unwrap();
+
+            assert!(!first.cached);
+            assert!(second.cached);
+            assert_eq!(first.path, second.path);
+        }
+
         #[tokio::test]
         #[should_panic(expected = "NotFound")]
         async fn errors_broken_url() {
@@ -757,37 +941,32 @@ mod loader {
             assert_eq!(path1, path3);
         }
 
-        // If a competing process (or prior call) already wrote the destination
-        // file between the outer is_cached check and the inner lock acquisition,
-        // download_plugin must exit early without overwriting or re-downloading.
-        // We simulate this by pre-populating dest_file and forcing a zero cache
-        // duration so that is_cached → false and download_plugin is entered.
+        // When caching is disabled (a zero duration), the plugin is downloaded
+        // on every load, and replaces the cached file
         #[tokio::test]
-        async fn skips_download_when_dest_exists_after_acquiring_lock() {
+        async fn replaces_cache_file_when_caching_is_disabled() {
             let (sandbox, mut loader) = create_loader();
-
-            let cache_path = url_cache_path(&loader, SYSTEM_TOOLCHAIN_URL);
-            fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
-
-            // Write a sentinel payload — a real download would overwrite this
-            // with the actual WASM binary.
-            let sentinel = b"sentinel - should not be overwritten";
-            fs::write_file(&cache_path, sentinel).unwrap();
-
-            // Zero duration bypasses is_cached so download_plugin is invoked,
-            // but it must see dest_file.exists() == true and return early.
+            loader.set_offline_checker(|| false);
             loader.set_cache_duration(Duration::ZERO);
 
-            let path = loader
-                .load_plugin(Id::raw("test"), make_locator(SYSTEM_TOOLCHAIN_URL))
+            let addr = spawn_http_server(b"\0asm downloaded");
+            let url = format!("http://{addr}/plugin.wasm");
+            let cache_path = url_cache_path(&loader, &url);
+
+            fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
+            fs::write_file(&cache_path, b"\0asm cached").unwrap();
+
+            let loaded = loader
+                .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
                 .await
                 .unwrap();
 
-            assert_eq!(path, cache_path);
-
-            let written = fs::read_file_bytes(&cache_path).unwrap();
-
-            assert_eq!(written, sentinel);
+            assert_eq!(loaded.path, cache_path);
+            assert!(!loaded.cached);
+            assert_eq!(
+                fs::read_file_bytes(&cache_path).unwrap(),
+                b"\0asm downloaded"
+            );
         }
 
         // After a successful download the per-URL temp file must be removed.

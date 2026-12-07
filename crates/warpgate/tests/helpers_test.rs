@@ -4,6 +4,7 @@ use starbase_archive::tar::TarPacker;
 use starbase_sandbox::create_empty_sandbox;
 use starbase_utils::fs;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 use warpgate::{
     WarpgateLoaderError, extract_file_name_from_url, is_insecure_url, move_or_unpack_file,
 };
@@ -337,5 +338,57 @@ mod move_or_unpack_file {
         move_or_unpack_file(&temp_path, &mut dest_path, &["wasm".into(), "toml".into()]).unwrap();
 
         assert!(dest_path.exists());
+    }
+
+    // An expired cached plugin is replaced when downloaded again
+    #[test]
+    fn replaces_an_existing_destination() {
+        let sandbox = create_empty_sandbox();
+        let temp_path = sandbox.path().join("temp");
+        let mut dest_path = sandbox.path().join("plugin.wasm");
+
+        fs::write_file(&temp_path, b"\0asm new").unwrap();
+        fs::write_file(&dest_path, b"\0asm old").unwrap();
+
+        move_or_unpack_file(&temp_path, &mut dest_path, &["wasm".into()]).unwrap();
+
+        assert_eq!(fs::read_file_bytes(&dest_path).unwrap(), b"\0asm new");
+        assert!(!temp_path.exists());
+    }
+
+    // The modified time of the archived file is kept when unpacking, but it
+    // determines when the cached plugin expires, so it's set to now
+    #[test]
+    fn replaces_an_existing_destination_from_an_archive() {
+        let sandbox = create_empty_sandbox();
+        let source_root = sandbox.path().join("src");
+        let archive_path = sandbox.path().join("plugin.tar.gz");
+        let mut dest_path = sandbox.path().join("plugin.wasm");
+
+        fs::write_file(source_root.join("plugin.wasm"), b"\0asm new").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(source_root.join("plugin.wasm"))
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(86400))
+            .unwrap();
+
+        let mut archiver = Archiver::new(&source_root, &archive_path);
+        archiver.add_source_file("plugin.wasm", None);
+        archiver
+            .pack(|path| Ok(TarPacker::new(Gz::new(fs::create_file(path).unwrap()))))
+            .unwrap();
+
+        fs::write_file(&dest_path, b"\0asm old").unwrap();
+
+        move_or_unpack_file(&archive_path, &mut dest_path, &["wasm".into()]).unwrap();
+
+        assert_eq!(fs::read_file_bytes(&dest_path).unwrap(), b"\0asm new");
+
+        let modified = dest_path.metadata().unwrap().modified().unwrap();
+
+        assert!(modified > SystemTime::now() - Duration::from_secs(3600));
+        assert!(!sandbox.path().join("plugin.wasm.part").exists());
+        assert!(!sandbox.path().join("plugin").exists());
     }
 }
