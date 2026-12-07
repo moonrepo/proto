@@ -455,3 +455,71 @@ mod redirects {
         assert!(!error.contains("Refused to follow a redirect"), "{error}");
     }
 }
+
+mod cache {
+    use super::*;
+    use starbase_sandbox::create_empty_sandbox;
+    use starbase_utils::envx;
+
+    // A response that the HTTP cache stores, and serves for an hour.
+    fn cacheable_response(_path: &str) -> String {
+        build_response("200 OK", "cache-control: max-age=3600\r\n", "contents")
+    }
+
+    fn create_client(cache_dir: &std::path::Path) -> warpgate::HttpClient {
+        create_http_client_with_options(&HttpOptions {
+            cache_dir: Some(cache_dir.to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    // The cache reads the entire response into memory before returning it,
+    // and keeps a copy on disk, which for tool archives can be gigabytes
+    #[tokio::test]
+    async fn doesnt_cache_downloads() {
+        let sandbox = create_empty_sandbox();
+        let (addr, paths) = spawn_routing_server(cacheable_response);
+        let client = create_client(sandbox.path());
+
+        for _ in 0..2 {
+            let response = client
+                .create_downloader()
+                .download(format!("http://{addr}/archive.tar.gz").parse().unwrap())
+                .await
+                .unwrap();
+
+            assert_eq!(response.text().await.unwrap(), "contents");
+        }
+
+        assert_eq!(
+            *paths.lock().unwrap(),
+            ["/archive.tar.gz", "/archive.tar.gz"]
+        );
+    }
+
+    // Other requests (like API calls) are small, and still cached
+    #[tokio::test]
+    async fn caches_other_requests() {
+        // The cache is disabled in Docker
+        if envx::is_docker() {
+            return;
+        }
+
+        let sandbox = create_empty_sandbox();
+        let (addr, paths) = spawn_routing_server(cacheable_response);
+        let client = create_client(sandbox.path());
+
+        for _ in 0..2 {
+            let response = client
+                .get(format!("http://{addr}/api/versions"))
+                .send()
+                .await
+                .unwrap();
+
+            assert_eq!(response.text().await.unwrap(), "contents");
+        }
+
+        assert_eq!(*paths.lock().unwrap(), ["/api/versions"]);
+    }
+}

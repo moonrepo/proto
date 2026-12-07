@@ -502,17 +502,8 @@ impl<'tool> Installer<'tool> {
         let mut record = self.tool.create_locked_record();
         record.variant = output.variant.clone();
 
-        // When forced, download the files as they currently exist upstream,
-        // instead of copies from the HTTP cache
-        let create_downloader = || {
-            let downloader = client.create_downloader_with_headers(output.http_headers.clone());
-
-            if options.force {
-                downloader.without_cache()
-            } else {
-                downloader
-            }
-        };
+        let create_downloader =
+            || client.create_downloader_with_headers(output.http_headers.clone());
 
         // Download the prebuilt, but only from secure URLs
         let download_url = config.rewrite_url(&output.download_url);
