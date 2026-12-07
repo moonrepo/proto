@@ -13,25 +13,13 @@ use starbase_utils::{envx, fs, path};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
 use tracing::{debug, instrument};
 
 /// Create a unique path alongside a bin, to create it at before renaming it
 /// into place. The name is hidden, and differs for every process and call.
 fn create_temp_bin_path(bin_path: &Path) -> PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-    let name = bin_path
-        .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_default();
-
-    bin_path.with_file_name(format!(
-        ".{name}.{}-{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ))
+    bin_path.with_file_name(fs::file_name_atomic(bin_path))
 }
 
 fn symlink_file(src_path: &Path, link_path: &Path) -> io::Result<()> {
