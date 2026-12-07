@@ -117,6 +117,11 @@
   - Failing to load when the registry host had a port (like `registry://localhost:5000/org/plugin:1.0`).
 - Fixed the headers of a request, including credentials, being written in clear text to `~/.proto/cache/requests-v2`, as the HTTP request cache stores them alongside the response. For example, the npm token in `.npmrc` that npm, pnpm, and yarn send when loading versions, as the npm registry allows its responses to be cached. Credentials from `.netrc`, and headers sent by plugins (with environment variables expanded), were also cached.
   - Requests with headers are no longer cached. To remove any that were cached before, delete the `~/.proto/cache/requests-v2` directory.
+- Fixed plugins from GitHub releases (`github://`):
+  - Failing with "no applicable asset found" when the GitHub API returned an error, like when rate limited, with an invalid token, or when the release or repository doesn't exist. The error now says what happened, and when rate limited, to set a `GITHUB_TOKEN`.
+  - Not finding the tag of a project (like `github://org/repo/project`) when it wasn't within the first 100 tags of the repository. Up to 1,000 tags are now searched.
+  - Matching the tags of another project with the same prefix, like `project-other-v1.0.0` for `project`.
+  - Using the first WASM file or archive of a release, instead of the project's (like `project.wasm` or `project.tar.gz`), when a release has multiple.
 
 #### ⚙️ Internal
 
