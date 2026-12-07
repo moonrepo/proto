@@ -99,7 +99,7 @@ fn url_cache_path(loader: &PluginLoader, url: &str) -> PathBuf {
 }
 
 // Returns the expected cache path for a URL download with id="test", for a URL
-// with a latest strategy (like a file on a branch), whose cached file expires.
+// with a latest strategy (like the latest release), whose cached file expires.
 fn latest_url_cache_path(loader: &PluginLoader, url: &str) -> PathBuf {
     loader.create_cache_path(
         &Id::raw("test"),
@@ -553,7 +553,7 @@ mod loader {
 
         // -- Expired cache ----------------------------------------------------
 
-        // A file on a branch can change, so its cached file expires,
+        // The latest release can change, so its cached file expires,
         // and is replaced when downloaded again
         #[tokio::test]
         async fn replaces_an_expired_cache_file() {
@@ -561,7 +561,7 @@ mod loader {
             loader.set_offline_checker(|| false);
 
             let addr = spawn_http_server(b"\0asm downloaded");
-            let url = format!("http://{addr}/org/repo/main/plugin.wasm");
+            let url = format!("http://{addr}/releases/latest/download/plugin.wasm");
             let cache_path = latest_url_cache_path(&loader, &url);
 
             fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
@@ -616,7 +616,7 @@ mod loader {
             let (sandbox, mut loader) = create_loader();
             loader.set_offline_checker(|| false);
 
-            let url = closed_port_url("org/repo/main/plugin.wasm");
+            let url = closed_port_url("releases/latest/download/plugin.wasm");
             let cache_path = latest_url_cache_path(&loader, &url);
 
             fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
@@ -638,7 +638,7 @@ mod loader {
             loader.set_offline_checker(|| false);
 
             let addr = spawn_http_server("<html>Blocked by proxy</html>");
-            let url = format!("http://{addr}/org/repo/main/plugin.wasm");
+            let url = format!("http://{addr}/releases/latest/download/plugin.wasm");
             let cache_path = latest_url_cache_path(&loader, &url);
 
             fs::create_dir_all(sandbox.path().join("plugins")).unwrap();
@@ -655,7 +655,7 @@ mod loader {
         }
 
         // Unpacking keeps the modified time of the archived file, which would
-        // make the cached file of a file on a branch expire, and be downloaded
+        // make the cached file of the latest release expire, and be downloaded
         // on every load
         #[tokio::test]
         async fn doesnt_expire_a_cache_file_from_an_archive() {
@@ -678,7 +678,7 @@ mod loader {
                 .unwrap();
 
             let addr = spawn_http_server(fs::read_file_bytes(&archive_path).unwrap());
-            let url = format!("http://{addr}/org/repo/main/plugin.tar.gz");
+            let url = format!("http://{addr}/releases/latest/download/plugin.tar.gz");
 
             let first = loader
                 .load_plugin_with_metadata(Id::raw("test"), make_locator(&url))
