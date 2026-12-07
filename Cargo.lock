@@ -6051,9 +6051,9 @@ dependencies = [
 
 [[package]]
 name = "starbase_utils"
-version = "0.14.13"
+version = "0.14.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9671f04da99654aa2f3a99b0c0c4069269569412a7a5df009925088ef0dc3ac"
+checksum = "8ff97b2b5f7fb8aa1878151a8f9f5927dc79e1b193ea3f36073699acd8700ce3"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
