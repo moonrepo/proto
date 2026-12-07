@@ -171,9 +171,16 @@ mod tests {
             )));
 
             // Only whole path segments
-            assert!(!http.is_latest(&locator("https://main.example.com/plugin.toml")));
-            assert!(!http.is_latest(&locator("https://host/domain/maintenance/plugin.toml")));
-            assert!(!http.is_latest(&locator("https://host/plugin.toml?ref=main")));
+            assert!(!http.is_latest(&locator("https://main.github.io/plugin.toml")));
+            assert!(!http.is_latest(&locator(
+                "https://raw.githubusercontent.com/org/domain/maintenance/plugin.toml"
+            )));
+            assert!(!http.is_latest(&locator(
+                "https://raw.githubusercontent.com/org/repo/v1/plugin.toml?ref=main"
+            )));
+
+            // Only on a git host
+            assert!(!http.is_latest(&locator("https://example.com/org/repo/main/plugin.toml")));
         }
 
         // The cache path is a hash of the data, so the data can't change

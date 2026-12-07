@@ -104,7 +104,7 @@
   - A downloaded plugin that can't be loaded (like a corrupt download) is now removed, so that it's downloaded again next time.
 - Fixed a cached plugin being deleted before it was downloaded again (once older than the cache duration, 180 days by default), so a failed download left the tool unusable until it succeeded.
   - The cached plugin is now replaced only once the new download has succeeded, and if it fails, the cached plugin is used instead (with a warning).
-  - A plugin with an explicit version or tag (like `registry://ghcr.io/org/plugin:1.2.3` or `github://org/repo@v1.2.3`, including built-in plugins) is no longer downloaded again, as it can't change. Plugins from a URL are only downloaded again when the URL contains `latest`, or a `master` or `main` branch (like `https://raw.githubusercontent.com/org/repo/master/plugin.toml`).
+  - A plugin with an explicit version or tag (like `registry://ghcr.io/org/plugin:1.2.3` or `github://org/repo@v1.2.3`, including built-in plugins) is no longer downloaded again, as it can't change. Plugins from a URL are only downloaded again when the URL contains `latest`, or a `master` or `main` branch on a git host (a host name that contains `git`, like `https://raw.githubusercontent.com/org/repo/master/plugin.toml`).
   - A plugin unpacked from an archive is no longer downloaded again on every load, on macOS and Windows, when the archived file was older than the cache duration.
   - When `cache-duration` (or `PROTO_CACHE_DURATION`) is `0`, plugins are now replaced when downloaded on every load. Before, they were downloaded but never replaced (or not downloaded at all from a URL).
 
