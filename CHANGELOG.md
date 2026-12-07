@@ -109,6 +109,7 @@
   - When `cache-duration` (or `PROTO_CACHE_DURATION`) is `0`, plugins are now replaced when downloaded on every load. Before, they were downloaded but never replaced (or not downloaded at all from a URL).
 - Fixed downloads (like tool archives) being read entirely into memory before they were written to disk, with a copy kept in `~/.proto/cache/requests-v2` for up to 7 days, as they passed through the HTTP request cache. Installing a 1 GB tool used about 1.4 GB of memory (now about 100 MB), and its download progress didn't move until it was complete.
   - Downloads are no longer cached, so installing a version again (like after `proto uninstall`, or after `proto lock`) downloads it again. Other requests (like for versions) are still cached.
+- Fixed a community tool used by its id (without `[plugins]`) being reported as unknown when the community plugins registry couldn't be refreshed (it's refreshed every 24 hours), like when offline or when GitHub is unreachable, although the registry downloaded before was still cached. The cached registry is now used instead (with a warning), and when offline, it's used without trying to refresh it.
 
 #### ⚙️ Internal
 
