@@ -60,6 +60,16 @@ pub enum WarpgateLoaderError {
 
     #[cfg_attr(
         feature = "miette",
+        diagnostic(
+            code(plugin::loader::github::rate_limited),
+            help = "Set a GitHub token with the GITHUB_TOKEN environment variable to raise the limit."
+        )
+    )]
+    #[error("GitHub API rate limit exceeded for {}.", .url.style(Style::Url))]
+    GitHubRateLimited { url: String },
+
+    #[cfg_attr(
+        feature = "miette",
         diagnostic(code(plugin::loader::github::asset_missing))
     )]
     #[error(
@@ -69,6 +79,25 @@ pub enum WarpgateLoaderError {
         .tag,
     )]
     MissingGitHubAsset {
+        id: Id,
+        repo_slug: String,
+        tag: String,
+    },
+
+    #[cfg_attr(
+        feature = "miette",
+        diagnostic(
+            code(plugin::loader::github::release_missing),
+            help = "If the repository is private, set a GitHub token with the GITHUB_TOKEN environment variable."
+        )
+    )]
+    #[error(
+        "Cannot download {} plugin from GitHub ({}), no release found for tag {}.",
+        .id.to_string().style(Style::Id),
+        .repo_slug.style(Style::Id),
+        .tag,
+    )]
+    MissingGitHubRelease {
         id: Id,
         repo_slug: String,
         tag: String,

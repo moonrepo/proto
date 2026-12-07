@@ -1010,7 +1010,7 @@ mod loader {
         use super::*;
 
         #[tokio::test]
-        #[should_panic(expected = "MissingGitHubAsset")]
+        #[should_panic(expected = "MissingGitHubRelease")]
         async fn errors_invalid_slug() {
             let (_sandbox, loader) = create_loader();
 
