@@ -115,6 +115,8 @@
   - Being pulled from the wrong image when the locator had a namespace (like `registry://ghcr.io/org/plugin`) and the matching registry in `[settings.registries]` didn't, or when the locator had no host. A private image was then pulled without credentials.
   - Being pulled without credentials after another plugin was pulled without them from the same registry host (like a private plugin from `ghcr.io` after a built-in plugin), as the first credentials used for a host were kept.
   - Failing to load when the registry host had a port (like `registry://localhost:5000/org/plugin:1.0`).
+- Fixed the headers of a request, including credentials, being written in clear text to `~/.proto/cache/requests-v2`, as the HTTP request cache stores them alongside the response. For example, the npm token in `.npmrc` that npm, pnpm, and yarn send when loading versions, as the npm registry allows its responses to be cached. Credentials from `.netrc`, and headers sent by plugins (with environment variables expanded), were also cached.
+  - Requests with headers are no longer cached. To remove any that were cached before, delete the `~/.proto/cache/requests-v2` directory.
 
 #### ⚙️ Internal
 
