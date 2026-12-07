@@ -1,9 +1,11 @@
 use crate::loader_error::WarpgateLoaderError;
 use starbase_archive::{Archiver, is_supported_archive_extension};
+use starbase_utils::fs::FsError;
 use starbase_utils::net::{self, DownloadOptions, NetError};
 use starbase_utils::{fs, glob};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use tracing::instrument;
 use warpgate_api::{PluginLocator, UrlLocator};
 
@@ -102,9 +104,39 @@ pub fn is_wasm_file(path: &Path) -> bool {
         .is_ok_and(|_| &magic == WASM_MAGIC)
 }
 
+/// Copy the file over the destination, by copying it next to the destination
+/// and then moving it over, so that a destination that's replaced is never
+/// partially written. The modified time is set to now, as it determines when
+/// a cached plugin expires, and unpacking (and copying on macOS and Windows)
+/// keeps the time from the archive, which may be years ago.
+fn copy_file_over(file: &Path, dest_file: &Path) -> Result<(), WarpgateLoaderError> {
+    let mut part_file = dest_file.to_path_buf();
+
+    part_file.as_mut_os_string().push(".part");
+
+    let result = fs::copy_file(file, &part_file)
+        .and_then(|_| {
+            std::fs::File::options()
+                .write(true)
+                .open(&part_file)
+                .and_then(|handle| handle.set_modified(SystemTime::now()))
+                .map_err(|error| FsError::Write {
+                    path: part_file.clone(),
+                    error: Box::new(error),
+                })
+        })
+        .and_then(|_| fs::rename(&part_file, dest_file));
+
+    if result.is_err() && part_file.exists() {
+        let _ = fs::remove_file(&part_file);
+    }
+
+    Ok(result?)
+}
+
 /// If the temporary file is an archive, unpack it into the destination,
-/// otherwise move the file into the destination. A `.wasm` destination
-/// must be a WASM binary.
+/// otherwise move the file into the destination. An existing destination
+/// is replaced. A `.wasm` destination must be a WASM binary.
 #[instrument]
 pub fn move_or_unpack_file(
     temp_file: &Path,
@@ -150,7 +182,11 @@ pub fn move_or_unpack_file(
                     // otherwise "wasm" will be used for non-wasm files!
                     dest_file.set_extension(ext);
 
-                    fs::copy_file(file, dest_file)?;
+                    if let Err(error) = copy_file_over(&file, dest_file) {
+                        fs::remove_dir_all(out_dir)?;
+
+                        return Err(error);
+                    }
 
                     break;
                 }
@@ -173,8 +209,9 @@ pub fn move_or_unpack_file(
                 // that this temp file can also be moved by another process.
                 // Because of this, proto constantly runs into "Failed to rename"
                 // errors when hitting this block, so let's avoid the failure
-                // if the condition is met and assume all is good!
-                if temp_file.exists() && !dest_file.exists() {
+                // if the condition is met and assume all is good! An existing
+                // destination (like an expired cached plugin) is replaced
+                if temp_file.exists() {
                     if ext == "wasm" && !is_wasm_file(temp_file) {
                         return Err(WarpgateLoaderError::NotWasmFile {
                             path: temp_file.to_path_buf(),

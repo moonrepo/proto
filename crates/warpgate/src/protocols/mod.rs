@@ -20,7 +20,8 @@ use warpgate_api::Id;
 /// A protocol for loading plugins with a specific locator strategy.
 pub trait LoaderProtocol<T> {
     /// Return true if the locator is using a "latest" version or tag strategy,
-    /// in which the cached plugin is only valid for a duration of time.
+    /// in which the cached plugin is only valid for a duration of time. Otherwise
+    /// the plugin can't change, and the cached plugin is valid forever.
     fn is_latest(&self, locator: &T) -> bool;
 
     /// Return true if an internet connection is required to load the plugin.
@@ -96,6 +97,93 @@ mod tests {
 
     fn url(value: &str) -> LoadFrom<'_> {
         LoadFrom::Url(Cow::Borrowed(value))
+    }
+
+    // A cached plugin only expires when the plugin at its locator can change
+    mod is_latest {
+        use crate::PluginLoader;
+        use crate::protocols::LoaderProtocol;
+        use warpgate_api::{DataLocator, GitHubLocator, RegistryLocator, UrlLocator};
+
+        fn create_loader() -> PluginLoader {
+            PluginLoader::new("plugins", "temp")
+        }
+
+        #[test]
+        fn registry_without_a_version_tag() {
+            let loader = create_loader();
+            let oci = loader.get_oci_loader().unwrap();
+            let locator = |tag: Option<&str>| RegistryLocator {
+                image: "plugin".into(),
+                tag: tag.map(Into::into),
+                ..Default::default()
+            };
+
+            assert!(oci.is_latest(&locator(None)));
+            assert!(oci.is_latest(&locator(Some("latest"))));
+            assert!(!oci.is_latest(&locator(Some("1.2.3"))));
+        }
+
+        #[test]
+        fn github_without_a_version_tag() {
+            let loader = create_loader();
+            let github = loader.get_github_loader().unwrap();
+            let locator = |tag: Option<&str>| GitHubLocator {
+                repo_slug: "org/repo".into(),
+                tag: tag.map(Into::into),
+                ..Default::default()
+            };
+
+            assert!(github.is_latest(&locator(None)));
+            assert!(github.is_latest(&locator(Some("latest"))));
+            assert!(!github.is_latest(&locator(Some("v1.2.3"))));
+        }
+
+        #[test]
+        fn url_with_latest() {
+            let loader = create_loader();
+            let http = loader.get_http_loader().unwrap();
+            let locator = |url: &str| UrlLocator { url: url.into() };
+
+            assert!(http.is_latest(&locator(
+                "https://github.com/org/repo/releases/latest/download/plugin.wasm"
+            )));
+            assert!(!http.is_latest(&locator(
+                "https://github.com/org/repo/releases/download/v1.2.3/plugin.wasm"
+            )));
+        }
+
+        // A file on a git branch changes with the branch
+        #[test]
+        fn url_with_master_or_main_branch() {
+            let loader = create_loader();
+            let http = loader.get_http_loader().unwrap();
+            let locator = |url: &str| UrlLocator { url: url.into() };
+
+            assert!(http.is_latest(&locator(
+                "https://raw.githubusercontent.com/org/repo/master/tools/plugin.toml"
+            )));
+            assert!(http.is_latest(&locator(
+                "https://raw.githubusercontent.com/org/repo/refs/heads/main/plugin.toml"
+            )));
+            assert!(http.is_latest(&locator(
+                "https://gitlab.com/org/repo/-/raw/main/plugin.toml"
+            )));
+
+            // Only whole path segments
+            assert!(!http.is_latest(&locator("https://main.example.com/plugin.toml")));
+            assert!(!http.is_latest(&locator("https://host/domain/maintenance/plugin.toml")));
+            assert!(!http.is_latest(&locator("https://host/plugin.toml?ref=main")));
+        }
+
+        // The cache path is a hash of the data, so the data can't change
+        #[test]
+        fn data_never() {
+            let loader = create_loader();
+            let data = loader.get_data_loader().unwrap();
+
+            assert!(!data.is_latest(&DataLocator::default()));
+        }
     }
 
     mod is_archive {
