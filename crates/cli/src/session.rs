@@ -495,13 +495,11 @@ impl AppSession for ProtoSession {
     }
 
     async fn shutdown(&mut self) -> AppResult<Self::Error> {
+        // Not for `activate`, as the shell hook runs it on every prompt,
+        // and cleaning loads every installed tool
         if matches!(
             self.cli.command,
-            Commands::Activate(_)
-                | Commands::Install(_)
-                | Commands::Outdated(_)
-                | Commands::Regen(_)
-                | Commands::Status(_)
+            Commands::Install(_) | Commands::Outdated(_) | Commands::Regen(_) | Commands::Status(_)
         ) && self.env.load_config()?.settings.auto_clean
         {
             debug!("Auto-clean enabled, starting clean");
