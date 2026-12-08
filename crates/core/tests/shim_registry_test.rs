@@ -182,6 +182,38 @@ mod registry {
     }
 
     #[test]
+    fn load_treats_invalid_file_as_empty_registry() {
+        let sandbox = create_empty_sandbox();
+        let path = sandbox.path().join("shims/registry.json");
+
+        for content in [r#"{"node": {"#, "[1, 2]", r#"{"node": {"alt_exe": "yes"}}"#] {
+            sandbox.create_file("shims/registry.json", content);
+
+            let registry = ShimRegistry::load(&path).unwrap();
+
+            assert!(registry.shims.is_empty(), "{content}");
+        }
+    }
+
+    #[test]
+    fn save_replaces_invalid_file() {
+        let sandbox = create_empty_sandbox();
+        let path = sandbox.path().join("shims/registry.json");
+
+        sandbox.create_file("shims/registry.json", r#"{"node": {"#);
+
+        let mut registry = ShimRegistry::load(&path).unwrap();
+        registry.update("bun".into(), Shim::default()).unwrap();
+        registry.update("bunx".into(), secondary("bun")).unwrap();
+        registry.save().unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+
+        assert!(serde_json::from_str::<serde_json::Value>(&content).is_ok());
+        assert_eq!(registry_keys(&path), vec!["bun", "bunx"]);
+    }
+
+    #[test]
     fn save_reapplies_conflict_resolution_against_fresh_state() {
         let sandbox = create_empty_sandbox();
         let path = sandbox.path().join("shims/registry.json");
