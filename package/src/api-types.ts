@@ -149,6 +149,8 @@ export interface HostEnvironment {
 	arch: SystemArch;
 	/** Whether the plugin is running in a CI environment. */
 	ci: boolean;
+	/** Whether the plugin is running in a container (Docker or Podman). */
+	container?: boolean;
 	/**
 	 * Details about the hardware and operating system of the host system,
 	 * like the x86-64 microarchitecture level or Linux distribution, that
@@ -732,34 +734,6 @@ export interface InstallHook {
 	pinned: boolean;
 	/** Hide install output. */
 	quiet: boolean;
-}
-
-/**
- * Input passed to the `pre_run` hook, before a `proto run` command
- * or language executable is ran.
- */
-export interface RunHook {
-	/** Current tool context. */
-	context: PluginContext;
-	/** Path to the global packages directory for the tool, if found. */
-	globals_dir?: VirtualPath | null;
-	/** A prefix applied to the file names of globally installed packages. */
-	globals_prefix?: string | null;
-	/** Arguments passed after `--` that was directly passed to the tool's executable. */
-	passthrough_args: string[];
-}
-
-/** Output returned from the `pre_run` hook. */
-export interface RunHookResult {
-	/** Additional arguments to append to the running command. */
-	args?: string[] | null;
-	/**
-	 * Additional environment variables to pass to the running command.
-	 * Will overwrite any existing variables.
-	 */
-	env?: Record<string, string> | null;
-	/** List of real or virtual paths to prepend to `PATH` for the running command. */
-	paths?: string[] | null;
 }
 
 /** The location in which source code can be acquired. */

@@ -8,10 +8,7 @@ use proto_core::flow::manage::ProtoManageError;
 use proto_core::flow::resolve::Resolver;
 use proto_core::utils::process::ProtoCommand;
 use proto_core::{ProtoConfig, ProtoConfigEnvOptions, ToolContext, ToolSpec};
-use proto_pdk_api::{
-    ActivateEnvironmentInput, ActivateEnvironmentOutput, HookFunction, PluginFunction, RunHook,
-    RunHookResult,
-};
+use proto_pdk_api::{ActivateEnvironmentInput, ActivateEnvironmentOutput, PluginFunction};
 use rustc_hash::FxHashMap;
 use starbase_process::get_default_shell;
 use starbase_shell::{BoxedShell, Quotable, ShellType};
@@ -69,17 +66,12 @@ pub struct ExecCommandOptions {
 pub struct ExecItem {
     context: ToolContext,
     active: bool,
-    args: Vec<String>,
     env: IndexMap<String, Option<String>>,
     paths: IndexSet<PathBuf>,
     globals_paths: IndexSet<PathBuf>,
 }
 
 impl ExecItem {
-    pub fn add_args(&mut self, args: Vec<String>) {
-        self.args.extend(args);
-    }
-
     pub fn add_path(&mut self, path: PathBuf) {
         // Only add absolute paths that exist, as a relative path would
         // resolve against the current working directory
@@ -108,13 +100,10 @@ pub struct ExecWorkflowParams {
     pub activate_environment: bool,
     pub check_process_env: bool,
     pub fallback_any_spec: bool,
-    pub passthrough_args: Vec<String>,
-    pub pre_run_hook: bool,
     pub version_env_vars: bool,
 }
 
 pub struct ExecWorkflow<'app> {
-    pub args: Vec<String>,
     pub env: IndexMap<String, Option<String>>,
     pub paths: VecDeque<PathBuf>,
     pub tools: Vec<ToolRecord>,
@@ -122,15 +111,12 @@ pub struct ExecWorkflow<'app> {
     config: &'app ProtoConfig,
     /// Index in `paths` where the globals directories of all tools begin.
     globals_index: usize,
-    multiple: bool,
 }
 
 impl<'app> ExecWorkflow<'app> {
     pub fn new(tools: Vec<ToolRecord>, config: &'app ProtoConfig) -> Self {
         Self {
-            multiple: tools.len() > 1,
             tools,
-            args: vec![],
             env: IndexMap::default(),
             paths: VecDeque::default(),
             config,
@@ -139,8 +125,6 @@ impl<'app> ExecWorkflow<'app> {
     }
 
     pub fn collect_item(&mut self, item: ExecItem) {
-        self.args.extend(item.args);
-
         for (key, value) in item.env {
             self.env.insert(key, value);
         }
@@ -241,14 +225,6 @@ impl<'app> ExecWorkflow<'app> {
             }
         }
 
-        // These args are passed from plugins and should always be quoted
-        if !self.multiple {
-            for arg in &self.args {
-                out.push(OsStr::new(" "));
-                quote_arg(shell, OsStr::new(arg), &mut out);
-            }
-        }
-
         out
     }
 
@@ -286,10 +262,6 @@ impl<'app> ExecWorkflow<'app> {
         command
             .no_shell()
             .args(args.into_iter().map(|arg| arg.as_ref().to_os_string()));
-
-        if !self.multiple && !self.args.is_empty() {
-            command.args(&self.args);
-        }
 
         self.apply_to_command(&mut command);
 
@@ -613,40 +585,6 @@ async fn prepare_tool(
 
         for path in output.paths {
             item.add_path(path);
-        }
-    }
-
-    if params.pre_run_hook && tool.plugin.has_func(HookFunction::PreRun).await {
-        let output: RunHookResult = tool
-            .plugin
-            .call_func_with(
-                HookFunction::PreRun,
-                RunHook {
-                    context: tool.create_plugin_context(&spec),
-                    globals_dir: locations
-                        .globals_dir
-                        .as_ref()
-                        .map(|dir| tool.to_virtual_path(dir)),
-                    globals_prefix: locations.globals_prefix,
-                    passthrough_args: params.passthrough_args,
-                },
-            )
-            .await?;
-
-        if let Some(value) = output.args {
-            item.add_args(value);
-        }
-
-        if let Some(env) = output.env {
-            for (key, value) in env {
-                item.set_env(key, value);
-            }
-        }
-
-        if let Some(paths) = output.paths {
-            for path in paths {
-                item.add_path(path);
-            }
         }
     }
 
@@ -1165,18 +1103,6 @@ mod tests {
             );
 
             assert_eq!(line, "./bin/run --flag a.b:c | tr a-z A-Z");
-        }
-
-        #[test]
-        fn quotes_plugin_args() {
-            let mut wf = make_workflow();
-            let mut item = make_item(vec![], vec![]);
-            item.add_args(vec!["plain".into(), "a;b".into()]);
-            wf.collect_item(item);
-
-            let line = wf.create_command_line(&ShellType::Bash.build(), ["echo"], false);
-
-            assert_eq!(line, "echo plain $'a;b'");
         }
 
         // Run the command line in a real shell, and check that every argument

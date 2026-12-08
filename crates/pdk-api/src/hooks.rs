@@ -1,6 +1,4 @@
 use crate::api::PluginContext;
-use rustc_hash::FxHashMap;
-use std::path::PathBuf;
 use warpgate_api::*;
 
 /// Enumeration of all available hook functions that can be implemented by plugins.
@@ -24,14 +22,6 @@ pub enum HookFunction {
     ///
     /// **Input:** [`InstallHook`] | **Output:** None
     PostInstall,
-
-    /// Pre-run hook.
-    ///
-    /// Called before executing a tool's executable, allowing plugins to modify environment
-    /// variables, validate runtime conditions, or perform setup.
-    ///
-    /// **Input:** [`RunHook`] | **Output:** [`RunHookResult`]
-    PreRun,
 }
 
 impl HookFunction {
@@ -43,7 +33,6 @@ impl HookFunction {
         match self {
             Self::PreInstall => "pre_install",
             Self::PostInstall => "post_install",
-            Self::PreRun => "pre_run",
         }
     }
 }
@@ -72,42 +61,5 @@ api_struct!(
 
         /// Hide install output.
         pub quiet: bool,
-    }
-);
-
-api_struct!(
-    /// Input passed to the `pre_run` hook, before a `proto run` command
-    /// or language executable is ran.
-    pub struct RunHook {
-        /// Current tool context.
-        pub context: PluginContext,
-
-        /// Path to the global packages directory for the tool, if found.
-        pub globals_dir: Option<VirtualPath>,
-
-        /// A prefix applied to the file names of globally installed packages.
-        pub globals_prefix: Option<String>,
-
-        /// Arguments passed after `--` that was directly passed to the tool's executable.
-        pub passthrough_args: Vec<String>,
-    }
-);
-
-api_struct!(
-    /// Output returned from the `pre_run` hook.
-    #[serde(default)]
-    pub struct RunHookResult {
-        /// Additional arguments to append to the running command.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub args: Option<Vec<String>>,
-
-        /// Additional environment variables to pass to the running command.
-        /// Will overwrite any existing variables.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub env: Option<FxHashMap<String, String>>,
-
-        /// List of real or virtual paths to prepend to `PATH` for the running command.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub paths: Option<Vec<PathBuf>>,
     }
 );

@@ -29,6 +29,8 @@
 - All configs are now only trusted in CI when the `CI` environment variable is set, and no longer when only a CI provider's variable is (like `VERCEL`, `BUILD_ID` or `JENKINS_URL`). A trusted config could set one through `[env]`, or a shell profile could, which trusted every directory entered afterwards. On a CI provider that doesn't set `CI` (like Jenkins), set `CI=true` or `PROTO_TRUSTED_PATHS`.
 - Tools are no longer downloaded from insecure `http://` URLs (the download and checksum URLs, after `url-rewrites` are applied), as a download and its checksum can be replaced in transit. The same applies to builds from source (source archives and repositories, builder repositories and request scripts, checked before the build starts), backend sources, plugin URLs rewritten to `http://`, and redirects from a secure URL to an insecure one. Loopback hosts (like `localhost` and `127.0.0.1`) are still allowed. To allow insecure URLs (like for a mirror without TLS), set `allow-insecure-urls = true` in `[settings.http]`.
 - A `plugin` for proto itself, in `[tools.proto]` or `[backends.proto]`, now fails to load the config, like `proto` in `[plugins]` already did. It replaced the plugin that proto installs and upgrades itself with, and `proto plugin add proto <locator>` wrote one. Other settings in `[tools.proto]` are still allowed.
+- **WASM API**
+  - Removed the `pre_run` plugin hook, and its `HookFunction::PreRun`, `RunHook` and `RunHookResult` types. No built-in plugin used it, and the arguments it returned were dropped for a tool with a dependency (like npm). A plugin that still exports `pre_run` loads, but it's no longer called. Use `activate_environment` to set environment variables and paths instead.
 
 #### 🐞 Fixes
 
