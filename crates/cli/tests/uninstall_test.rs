@@ -469,4 +469,107 @@ mock = "{plugin}"
             );
         }
     }
+
+    // Like the cargo and npm backends, the plugin scans the install
+    // directory, so it must be located before the directory is removed
+    mod exes_located_from_the_install_dir {
+        use super::*;
+        use proto_core::warpgate::{PluginLocator, find_debug_locator};
+        use proto_shim::{get_exe_file_name, get_shim_file_name};
+
+        fn create_scan_sandbox() -> ProtoSandbox {
+            let sandbox = create_empty_proto_sandbox();
+            let plugin = match find_debug_locator("proto_mocked_tool")
+                .expect("Test plugins not available. Run `just build-wasm` to build them!")
+            {
+                PluginLocator::File(file) => file.file.replace('\\', "/"),
+                _ => unreachable!(),
+            };
+
+            sandbox.create_file(
+                ".prototools",
+                format!(
+                    r#"
+[plugins.tools]
+protoscan = "{plugin}"
+"#
+                ),
+            );
+
+            sandbox
+        }
+
+        fn run(sandbox: &ProtoSandbox, args: &[&str]) {
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.args(args);
+                })
+                .success();
+        }
+
+        fn has_shim(sandbox: &ProtoSandbox, name: &str) -> bool {
+            sandbox
+                .path()
+                .join(".proto/shims")
+                .join(get_shim_file_name(name))
+                .exists()
+        }
+
+        fn get_bin(sandbox: &ProtoSandbox, name: &str) -> std::path::PathBuf {
+            sandbox
+                .path()
+                .join(".proto/bin")
+                .join(get_exe_file_name(name))
+        }
+
+        #[test]
+        fn removes_shims_and_bins() {
+            let sandbox = create_scan_sandbox();
+
+            run(&sandbox, &["install", "protoscan", "1.0.0"]);
+
+            assert!(has_shim(&sandbox, "protoscan"));
+            assert!(has_shim(&sandbox, "protoscanx"));
+            assert!(get_bin(&sandbox, "protoscan").exists());
+            assert!(get_bin(&sandbox, "protoscanx").exists());
+
+            run(&sandbox, &["uninstall", "protoscan", "1.0.0", "--yes"]);
+
+            assert!(!has_shim(&sandbox, "protoscan"));
+            assert!(!has_shim(&sandbox, "protoscanx"));
+            assert!(!get_bin(&sandbox, "protoscan").exists());
+            assert!(!get_bin(&sandbox, "protoscanx").exists());
+        }
+
+        #[test]
+        fn repoints_bins_to_the_remaining_version() {
+            let sandbox = create_scan_sandbox();
+
+            run(&sandbox, &["install", "protoscan", "1.0.0"]);
+            run(&sandbox, &["install", "protoscan", "2.0.0"]);
+            run(&sandbox, &["uninstall", "protoscan", "2.0.0", "--yes"]);
+
+            assert!(has_shim(&sandbox, "protoscan"));
+            assert!(has_shim(&sandbox, "protoscanx"));
+
+            for (name, target) in [
+                ("protoscan", "protoscan/1.0.0/protoscan"),
+                ("protoscanx", "protoscan/1.0.0/lib/protoscanx"),
+            ] {
+                let bin = get_bin(&sandbox, name);
+
+                assert!(bin.exists(), "bin {name} should exist");
+
+                // Bins are copies on Windows, where only their existence can be checked
+                if cfg!(unix) {
+                    let link = std::fs::read_link(&bin).unwrap();
+
+                    assert!(
+                        link.ends_with(target),
+                        "bin {name} should point to {target}, but points to {link:?}"
+                    );
+                }
+            }
+        }
+    }
 }

@@ -12,6 +12,10 @@ const NO_PRIMARY_ID: &str = "protolith";
 // executable has neither a bin nor a shim
 const UNLINKED_PRIMARY_ID: &str = "protogen";
 
+// Mimics plugins (like the cargo and npm backends) that
+// locate executables by scanning the install directory
+const SCANNED_EXES_ID: &str = "protoscan";
+
 #[plugin_fn]
 pub fn register_tool(Json(input): Json<RegisterToolInput>) -> FnResult<Json<RegisterToolOutput>> {
     initialize_tracing();
@@ -264,14 +268,41 @@ pub fn native_install(
 
 #[plugin_fn]
 pub fn locate_executables(
-    Json(_): Json<LocateExecutablesInput>,
+    Json(input): Json<LocateExecutablesInput>,
 ) -> FnResult<Json<LocateExecutablesOutput>> {
     let id = get_plugin_id()?;
     let env = get_host_environment()?;
     let mut output = LocateExecutablesOutput::default();
 
     // Executables
-    if id == NO_PRIMARY_ID {
+    if id == SCANNED_EXES_ID {
+        for dir in ["", "lib"] {
+            for entry in fs::read_dir(input.install_dir.join(dir))? {
+                let file = entry.path();
+
+                if !file.is_file() {
+                    continue;
+                }
+
+                let file_name = fs::file_name(&file);
+                let name = file_name.strip_suffix(".exe").unwrap_or(&file_name);
+                let exe_path = if dir.is_empty() {
+                    file_name.clone()
+                } else {
+                    format!("{dir}/{file_name}")
+                };
+
+                output.exes.insert(
+                    name.to_owned(),
+                    if name == id.as_str() {
+                        ExecutableConfig::new_primary(exe_path)
+                    } else {
+                        ExecutableConfig::new(exe_path)
+                    },
+                );
+            }
+        }
+    } else if id == NO_PRIMARY_ID {
         output.exes.insert(
             format!("{id}-fmt"),
             ExecutableConfig::new(env.os.get_exe_name(format!("lib/{id}-fmt"))),
@@ -287,10 +318,12 @@ pub fn locate_executables(
         output.exes.insert(id.to_string(), primary);
     }
 
-    output.exes.insert(
-        format!("{id}x"),
-        ExecutableConfig::new(env.os.get_exe_name(format!("lib/{id}x"))),
-    );
+    if id != SCANNED_EXES_ID {
+        output.exes.insert(
+            format!("{id}x"),
+            ExecutableConfig::new(env.os.get_exe_name(format!("lib/{id}x"))),
+        );
+    }
 
     output.exes_dirs.push("lib".into());
 

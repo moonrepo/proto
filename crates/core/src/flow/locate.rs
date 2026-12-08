@@ -679,10 +679,7 @@ fn expand_home_dir(dir: &str, home_dir: &Path) -> PathBuf {
         return home_dir.to_path_buf();
     }
 
-    if let Some(dir_suffix) = dir
-        .strip_prefix("~/")
-        .or_else(|| dir.strip_prefix("~\\"))
-    {
+    if let Some(dir_suffix) = dir.strip_prefix("~/").or_else(|| dir.strip_prefix("~\\")) {
         // Joining an absolute path would replace the home directory
         return home_dir.join(path::normalize_separators(
             dir_suffix.trim_start_matches(['/', '\\']),
@@ -763,7 +760,12 @@ mod tests {
         assert_eq!(expand_home_dir("~", &home_dir), home_dir);
         assert_eq!(expand_home_dir("~/", &home_dir), home_dir);
 
-        for dir in ["~/.tool/bin", "~\\.tool\\bin", "~//.tool/bin", "~/\\.tool/bin"] {
+        for dir in [
+            "~/.tool/bin",
+            "~\\.tool\\bin",
+            "~//.tool/bin",
+            "~/\\.tool/bin",
+        ] {
             assert_eq!(
                 expand_home_dir(dir, &home_dir),
                 home_dir.join(".tool").join("bin"),

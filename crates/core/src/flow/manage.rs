@@ -9,9 +9,10 @@ use crate::tool::Tool;
 use crate::tool_manifest::ToolManifestVersion;
 use crate::tool_spec::ToolSpec;
 use proto_pdk_api::{InstallStrategy, PluginFunction, SyncManifestInput, SyncManifestOutput};
+use starbase_styles::color;
 use starbase_utils::fs::{self, FsError};
 use std::collections::{BTreeMap, BTreeSet};
-use tracing::{debug, instrument};
+use tracing::{debug, instrument, warn};
 
 #[allow(clippy::large_enum_variant)]
 enum InstallOutcome {
@@ -233,6 +234,37 @@ impl<'tool> Manager<'tool> {
                 return Ok(false);
             }
 
+            // Locate bins and shims before the install directory is removed,
+            // as plugins may scan it to find their executables. If no more
+            // versions in general, delete everything. Otherwise, reconcile the
+            // bins for just this version: orphaned bins are removed and shared
+            // bins are re-pointed to the next highest version.
+            let linker = Linker::new(self.tool, spec)?;
+            let mut unlinks = None;
+
+            if self.tool.is_installed(spec) {
+                let manifest = &self.tool.inventory.manifest;
+                let last_version = manifest.installed_versions.is_empty()
+                    || manifest.is_only_version(&version);
+
+                match linker.locate_unlinks(&version, last_version).await {
+                    Ok(result) => {
+                        unlinks = Some(result);
+                    }
+                    // Don't block the uninstall of a broken install
+                    Err(error) => {
+                        warn!(
+                            tool = self.tool.context.as_str(),
+                            version = %version,
+                            "Failed to locate the shims and binaries of {} {}, they will not be removed. Run {} to remove them. {error}",
+                            self.tool.get_name(),
+                            version,
+                            color::shell("proto regen --bin"),
+                        );
+                    }
+                }
+            }
+
             if !Installer::new(self.tool, spec).uninstall().await? {
                 return Ok(false);
             }
@@ -249,18 +281,8 @@ impl<'tool> Manager<'tool> {
             }
 
             // Delete bins and shims
-            let linker = Linker::new(self.tool, spec)?;
-
-            // If no more versions in general, delete everything. Otherwise,
-            // reconcile the bins for just this version: orphaned bins are
-            // removed and shared bins are re-pointed to the next highest version.
-            if self.tool.inventory.manifest.installed_versions.is_empty()
-                || self.tool.inventory.manifest.is_only_version(&version)
-            {
-                linker.unlink_bins().await?;
-                linker.unlink_shims().await?;
-            } else {
-                linker.unlink_bins_by_version(&version).await?;
+            if let Some(unlinks) = unlinks {
+                linker.unlink(unlinks)?;
             }
 
             // We must do this last because the location resolves above

@@ -19,6 +19,15 @@ pub struct LinkerResponse {
     pub shims: Vec<PathBuf>,
 }
 
+/// Binaries and shims to remove or re-point when uninstalling a version.
+#[derive(Debug, Default)]
+pub struct Unlinks {
+    pub remove_bins: Vec<PathBuf>,
+    /// Pairs of the binary path and the executable it's re-pointed to.
+    pub repoint_bins: Vec<(PathBuf, PathBuf)>,
+    pub remove_shims: Vec<PathBuf>,
+}
+
 /// Link binaries and shims for an installed tool.
 pub struct Linker<'tool> {
     tool: &'tool Tool,
@@ -276,9 +285,55 @@ impl<'tool> Linker<'tool> {
         Ok(bins)
     }
 
-    /// Remove all binaries for the tool across every installed version.
+    /// Locate the binaries and shims to remove or re-point when uninstalling
+    /// a version, which must happen *before* its directory is removed, as
+    /// plugins may scan it to find their executables, and *before* the version
+    /// is removed from the manifest, as the bin buckets are computed from it.
+    /// When it's the last version, all binaries and shims are removed.
     #[instrument(skip(self))]
-    pub async fn unlink_bins(&self) -> Result<(), ProtoLinkError> {
+    pub async fn locate_unlinks(
+        &self,
+        version: &VersionSpec,
+        last_version: bool,
+    ) -> Result<Unlinks, ProtoLinkError> {
+        let mut unlinks = Unlinks::default();
+
+        if last_version {
+            self.locate_bins_to_unlink(&mut unlinks).await?;
+            self.locate_shims_to_unlink(&mut unlinks).await?;
+        } else {
+            self.locate_bins_to_unlink_by_version(version, &mut unlinks)
+                .await?;
+        }
+
+        Ok(unlinks)
+    }
+
+    /// Remove and re-point the binaries and shims that were located
+    /// with [`Linker::locate_unlinks`].
+    #[instrument(skip(self))]
+    pub fn unlink(&self, unlinks: Unlinks) -> Result<(), ProtoLinkError> {
+        let store = &self.tool.proto.store;
+
+        for bin_path in unlinks.remove_bins {
+            store.unlink_bin(&bin_path)?;
+        }
+
+        for (bin_path, src_path) in unlinks.repoint_bins {
+            if src_path.exists() {
+                store.link_bin(&bin_path, &src_path)?;
+            }
+        }
+
+        for shim_path in unlinks.remove_shims {
+            store.remove_shim(&shim_path)?;
+        }
+
+        Ok(())
+    }
+
+    /// Locate all binaries for the tool across every installed version.
+    async fn locate_bins_to_unlink(&self, unlinks: &mut Unlinks) -> Result<(), ProtoLinkError> {
         let bin_manager = BinManager::from_manifest(&self.tool.inventory.manifest);
 
         for bin in Locator::new(self.tool, self.spec)
@@ -289,23 +344,20 @@ impl<'tool> Linker<'tool> {
                 continue;
             }
 
-            self.tool.proto.store.unlink_bin(&bin.path)?;
+            unlinks.remove_bins.push(bin.path);
         }
 
         Ok(())
     }
 
-    /// Reconcile binaries after a version has been removed from the tool. Bins
-    /// whose bucket no longer maps to any version are removed, while bins whose
-    /// bucket is reassigned to a remaining version are re-pointed to it. Must be
-    /// called *before* the version is removed from the manifest, as the buckets
-    /// are recomputed from it.
-    #[instrument(skip(self))]
-    pub async fn unlink_bins_by_version(
+    /// Locate the binaries to reconcile when a version is removed from the tool.
+    /// Bins whose bucket no longer maps to any version are removed, while bins
+    /// whose bucket is reassigned to a remaining version are re-pointed to it.
+    async fn locate_bins_to_unlink_by_version(
         &self,
         version: &VersionSpec,
+        unlinks: &mut Unlinks,
     ) -> Result<(), ProtoLinkError> {
-        let store = &self.tool.proto.store;
         let locator = Locator::new(self.tool, self.spec);
         let mut bin_manager = BinManager::from_manifest(&self.tool.inventory.manifest);
 
@@ -336,7 +388,7 @@ impl<'tool> Linker<'tool> {
             match new_bins_by_path.get(&old_bin.path) {
                 // Bucket no longer exists, remove the orphaned bin
                 None => {
-                    store.unlink_bin(&old_bin.path)?;
+                    unlinks.remove_bins.push(old_bin.path.clone());
                 }
                 // Bucket reassigned to another version, re-point it
                 Some(new_bin) if new_bin.version != old_bin.version => {
@@ -354,9 +406,7 @@ impl<'tool> Linker<'tool> {
                             .get_product_dir(new_version)
                             .join(path::normalize_separators(exe_path));
 
-                        if src_path.exists() {
-                            store.link_bin(&new_bin.path, &src_path)?;
-                        }
+                        unlinks.repoint_bins.push((new_bin.path.clone(), src_path));
                     }
                 }
                 // Bucket unchanged, leave the bin as-is
@@ -367,15 +417,14 @@ impl<'tool> Linker<'tool> {
         Ok(())
     }
 
-    /// Remove all shims for the tool.
-    #[instrument(skip(self))]
-    pub async fn unlink_shims(&self) -> Result<(), ProtoLinkError> {
+    /// Locate all shims for the tool.
+    async fn locate_shims_to_unlink(&self, unlinks: &mut Unlinks) -> Result<(), ProtoLinkError> {
         for shim in Locator::new(self.tool, self.spec).locate_shims().await? {
             if self.is_owned_by_other_tool(&shim.name) {
                 continue;
             }
 
-            self.tool.proto.store.remove_shim(&shim.path)?;
+            unlinks.remove_shims.push(shim.path);
         }
 
         Ok(())
