@@ -1129,15 +1129,20 @@ requires = ["protostar"]
             fs::write(&registry_path, "{ invalid json }}")
                 .expect("Should be able to write corrupted registry");
 
-            // Try to run npx - should fall back gracefully
+            // Try to run npx - the registry is treated as empty, so npx isn't
+            // mapped to npm. Use a `PATH` without npx, so that the fallback
+            // doesn't run a global npx from the machine.
             let assert = sandbox
                 .run_bin(|cmd| {
-                    cmd.args(["run", "npx"]);
+                    cmd.args(["run", "npx"])
+                        .env("PATH", sandbox.path().join("empty"));
                 })
                 .failure();
 
             // Should handle the error gracefully (not panic)
-            assert.code(1);
+            assert
+                .code(1)
+                .stderr(predicate::str::contains("Shims registry file is invalid"));
         }
 
         #[test]

@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use starbase_styles::color;
 use starbase_utils::fs;
-use starbase_utils::json::{self, JsonError};
+use starbase_utils::json;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -151,13 +151,22 @@ fn read_shims_map(path: &Path) -> Result<ShimsMap, ProtoLayoutError> {
         return Ok(ShimsMap::default());
     }
 
-    let shims: ShimsMap =
-        json::serde_json::from_str(&content).map_err(|error| JsonError::ReadFile {
-            path: path.to_path_buf(),
-            error: Box::new(error),
-        })?;
+    // An invalid file is also treated as an empty registry, otherwise every
+    // install would fail when linking (after the version was recorded as
+    // installed), and so would uninstalls. The entries of other tools are
+    // lost, so their secondary shims don't work until they're relinked.
+    match json::serde_json::from_str::<ShimsMap>(&content) {
+        Ok(shims) => Ok(shims),
+        Err(error) => {
+            warn!(
+                file = ?path,
+                "Shims registry file is invalid ({error}), treating it as an empty registry. Run {} to recreate the shims of all tools",
+                color::shell("proto regen"),
+            );
 
-    Ok(shims)
+            Ok(ShimsMap::default())
+        }
+    }
 }
 
 /// Apply a single shim entry to the map, enforcing "the primary tool owns its
