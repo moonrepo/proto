@@ -774,6 +774,57 @@ mod loader {
             assert_eq!(first.path, second.path);
         }
 
+        fn serve_archived_plugin(sandbox: &Sandbox) -> String {
+            let source_root = sandbox.path().join("src");
+            let archive_path = sandbox.path().join("plugin.tar.gz");
+
+            fs::write_file(source_root.join("plugin.wasm"), b"\0asm archived").unwrap();
+
+            let mut archiver = Archiver::new(&source_root, &archive_path);
+            archiver.add_source_file("plugin.wasm", None);
+            archiver
+                .pack(|path| Ok(TarPacker::new(Gz::new(fs::create_file(path).unwrap()))))
+                .unwrap();
+
+            let addr = spawn_http_server(fs::read_file_bytes(&archive_path).unwrap());
+
+            format!("http://{addr}/plugin.tar.gz")
+        }
+
+        // The temporary archive of `my.tool` was named `my.tar.gz`, which
+        // every plugin with an ID starting with `my.` shared (like `my.other`)
+        #[tokio::test]
+        async fn doesnt_share_the_temp_archive_of_an_id_with_a_dot() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+            sandbox.create_file("temp/my.tar.gz/other", "");
+
+            let url = serve_archived_plugin(&sandbox);
+            let path = loader
+                .load_plugin(Id::raw("my.tool"), make_locator(&url))
+                .await
+                .unwrap();
+
+            assert_eq!(fs::read_file_bytes(path).unwrap(), b"\0asm archived");
+        }
+
+        // The archive of `my.tool` was unpacked into `my`, which every
+        // plugin with an ID starting with `my.` shared (like `my.other`)
+        #[tokio::test]
+        async fn doesnt_share_the_unpack_dir_of_an_id_with_a_dot() {
+            let (sandbox, mut loader) = create_loader();
+            loader.set_offline_checker(|| false);
+            sandbox.create_file("temp/my", "");
+
+            let url = serve_archived_plugin(&sandbox);
+            let path = loader
+                .load_plugin(Id::raw("my.tool"), make_locator(&url))
+                .await
+                .unwrap();
+
+            assert_eq!(fs::read_file_bytes(path).unwrap(), b"\0asm archived");
+        }
+
         #[tokio::test]
         #[should_panic(expected = "NotFound")]
         async fn errors_broken_url() {

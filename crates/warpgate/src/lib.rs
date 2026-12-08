@@ -9,6 +9,7 @@ mod plugin;
 mod plugin_error;
 mod protocols;
 mod registry;
+mod security;
 pub mod test_utils;
 
 pub use clients::*;

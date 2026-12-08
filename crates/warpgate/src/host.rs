@@ -3,6 +3,7 @@
 
 use crate::clients::{HttpClient, WarpgateHttpClientError};
 use crate::plugin_error::WarpgatePluginError;
+use crate::security::{redact_input, redact_map, redact_value};
 use extism::{CurrentPlugin, Error, Function, UserData, Val, ValType};
 use rustc_hash::FxHashMap;
 use starbase_console::EmptyReporter;
@@ -24,6 +25,36 @@ use warpgate_api::{
     HostLogTarget, SendRequestInput, SendRequestMethod, SendRequestOutput,
     convert_to_real_native_path, convert_to_real_path,
 };
+
+/// Split a list of paths from a plugin. Plugins may delimit them with `:` or `;`
+/// whatever the host's OS (the PDK's `add_host_paths` uses `:`), so both are
+/// delimiters, except for the `:` of a Windows drive letter (like `C:\` or `C:/`).
+/// Empty paths are skipped, as they'd add the current directory to `PATH`.
+fn split_plugin_paths(value: &str, is_windows: bool) -> Vec<&str> {
+    let mut paths = vec![];
+
+    for list in value.split(';') {
+        let mut start = 0;
+
+        for (index, _) in list.match_indices(':') {
+            let bytes = list.as_bytes();
+            let is_drive = is_windows
+                && index == start + 1
+                && bytes[start].is_ascii_alphabetic()
+                && matches!(bytes.get(index + 1), Some(b'/' | b'\\'));
+
+            if !is_drive {
+                paths.push(&list[start..index]);
+                start = index + 1;
+            }
+        }
+
+        paths.push(&list[start..]);
+    }
+
+    paths.retain(|path| !path.is_empty());
+    paths
+}
 
 /// Data passed to each host function.
 #[derive(Clone)]
@@ -169,7 +200,7 @@ fn exec_command(
 
     trace!(
         plugin = &uuid,
-        input = %input_raw,
+        input = %redact_input(&input_raw, "env"),
         "Calling host function {}",
         color::label("exec_command"),
     );
@@ -354,7 +385,7 @@ fn send_request(
 
     trace!(
         plugin = &uuid,
-        input = %input_raw,
+        input = %redact_input(&input_raw, "headers"),
         "Calling host function {}",
         color::label("send_request"),
     );
@@ -440,7 +471,7 @@ fn download_file(
 
     trace!(
         plugin = &uuid,
-        input = %input_raw,
+        input = %redact_input(&input_raw, "headers"),
         "Calling host function {}",
         color::label("download_file"),
     );
@@ -519,7 +550,7 @@ fn get_env_var(
 
     trace!(
         plugin = &uuid,
-        value = &value,
+        value = redact_value(&name, &value),
         "Called host function {}",
         color::label("get_env_var"),
     );
@@ -556,7 +587,7 @@ fn get_env_vars(
 
     trace!(
         plugin = &uuid,
-        vars = ?vars,
+        vars = ?redact_map(&vars),
         "Called host function {}",
         color::label("get_env_vars"),
     );
@@ -580,7 +611,7 @@ fn set_env_var(
     trace!(
         plugin = &uuid,
         name = &name,
-        value = &value,
+        value = redact_value(&name, &value),
         "Calling host function {}",
         color::label("set_env_var"),
     );
@@ -603,7 +634,7 @@ fn set_env_vars(
 
     trace!(
         plugin = &uuid,
-        vars = ?vars,
+        vars = ?redact_map(&vars),
         "Calling host function {}",
         color::label("set_env_vars"),
     );
@@ -628,11 +659,8 @@ fn set_host_env_var(
     value: String,
 ) -> Result<(), Error> {
     if name == "PATH" {
-        // The WASM plugin has no context into what OS they are really
-        // running on, so handle both delimiters for convenience.
-        let new_path = value
-            .replace(';', ":")
-            .split(':')
+        let new_path = split_plugin_paths(&value, cfg!(windows))
+            .into_iter()
             .map(|path| convert_to_real_native_path(path, &data.virtual_paths))
             .collect::<Vec<_>>();
 
@@ -652,7 +680,7 @@ fn set_host_env_var(
         trace!(
             plugin = uuid,
             name = &name,
-            value = &value,
+            value = redact_value(&name, &value),
             "Called host function {}",
             color::label(func),
         );
@@ -661,4 +689,47 @@ fn set_host_env_var(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod split_paths {
+        use super::*;
+
+        #[test]
+        fn splits_on_both_delimiters() {
+            assert_eq!(
+                split_plugin_paths("/a/bin:/b/bin;/c/bin", false),
+                ["/a/bin", "/b/bin", "/c/bin"]
+            );
+        }
+
+        #[test]
+        fn skips_empty_paths() {
+            assert_eq!(
+                split_plugin_paths(":/a/bin::/b/bin;;", false),
+                ["/a/bin", "/b/bin"]
+            );
+        }
+
+        #[test]
+        fn keeps_drive_letters_on_windows() {
+            assert_eq!(
+                split_plugin_paths("C:\\Users\\a\\.cargo\\bin:/userhome/bin;D:/tools", true),
+                ["C:\\Users\\a\\.cargo\\bin", "/userhome/bin", "D:/tools"]
+            );
+        }
+
+        #[test]
+        fn splits_drive_letters_elsewhere() {
+            assert_eq!(
+                split_plugin_paths("C:\\Users\\a", false),
+                ["C", "\\Users\\a"]
+            );
+            assert_eq!(split_plugin_paths("ab:/c", true), ["ab", "/c"]);
+            assert_eq!(split_plugin_paths("C:", true), ["C"]);
+        }
+    }
 }

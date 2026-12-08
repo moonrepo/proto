@@ -129,6 +129,13 @@
   - Checking a relative file (like `file://./plugin.wasm`) from the current directory, though it's loaded from the directory of the config it's written to. These differ with `--to`, or when the closest config is in a parent directory. It's now checked from the config's directory.
   - Checking a URL without applying `url-rewrites`, so it failed behind a mirror, though the plugin loads once configured.
 - Fixed a `file://` plugin that's a directory, or a file that isn't a plugin (like `plugin.txt`), crashing proto. It now fails with an error that lists the supported extensions.
+- Fixed plugin paths being converted wrongly between the paths that plugins see (like `/userhome`) and real paths:
+  - When the home directory is the root (`HOME=/`, like in a container that runs as a user without a home directory), a path within the home directory from a plugin (like `/userhome/.rustup`) was used as-is, instead of being converted to the real path (`/.rustup`).
+  - A path with `..` (like `/userhome/../../etc`) was treated as within the directories that plugins can access, though it's outside of them. Paths are now resolved before they're converted.
+- Fixed a plugin adding a Windows path with a drive letter (like `C:\Users\me\.cargo\bin`) to `PATH`, which was split at the drive letter. Empty paths are now skipped too, as they added the current directory to `PATH`.
+- Fixed trace logs (`--log trace`) of the host functions that plugins call including the values of environment variables and headers that are likely credentials (like `GITHUB_TOKEN` or `Authorization`). Values are now redacted when their name contains `auth`, `cookie`, `credential`, `key`, `pass`, `private`, `secret`, `session`, `signature` or `token` (or `bearer` or `jwt`).
+- Fixed a plugin that requires host functions proto doesn't have (like one built for a newer version of proto) failing to load with a WebAssembly error ("unknown import"), instead of an error that says the plugin is incompatible.
+- Fixed plugins from archives (like `.tar.gz` URLs or GitHub release assets) sharing temporary files when their IDs contained a dot (like `my.tool` and `my.other`), including the versions of a plugin, which could corrupt them when loaded at the same time.
 
 #### ⚙️ Internal
 

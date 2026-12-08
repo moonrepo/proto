@@ -1,5 +1,7 @@
 use crate::loader_error::WarpgateLoaderError;
-use starbase_archive::{Archiver, is_supported_archive_extension};
+use starbase_archive::{
+    Archiver, get_supported_archive_extensions, is_supported_archive_extension,
+};
 use starbase_utils::fs::FsError;
 use starbase_utils::net::{self, DownloadOptions, NetError};
 use starbase_utils::{fs, glob};
@@ -148,13 +150,19 @@ pub fn move_or_unpack_file(
     if is_supported_archive_extension(temp_file) {
         let mut out_dir = temp_file.to_path_buf();
 
-        // Unpack the archive into a temporary directory, using the same
-        // name as the file, so we can easily reference it if needed
+        // Unpack the archive into a temporary directory, using the same name as
+        // the file without its archive extension, so we can easily reference it
+        // if needed. Not the name up to the first dot, which may be within the ID
         out_dir.set_file_name(
             temp_file
-                .file_prefix()
-                .and_then(|prefix| prefix.to_str())
-                .unwrap_or("out"),
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| {
+                    get_supported_archive_extensions()
+                        .into_iter()
+                        .find_map(|ext| name.strip_suffix(&format!(".{ext}")).map(String::from))
+                })
+                .unwrap_or_else(|| "out".into()),
         );
 
         Archiver::new(&out_dir, temp_file).unpack_from_ext()?;

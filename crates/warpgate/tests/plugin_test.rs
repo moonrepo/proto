@@ -221,3 +221,36 @@ mod cache_func_with {
         assert_eq!(calls.load(Ordering::SeqCst), count);
     }
 }
+
+mod new {
+    use super::*;
+    use warpgate::WarpgatePluginError;
+
+    // The plugin imports `extism:host/user::load_tool_versions`, which
+    // isn't provided, like a plugin built for a newer host
+    #[test]
+    fn errors_as_incompatible_when_a_host_function_is_missing() {
+        let sandbox = create_empty_sandbox();
+        let id = Id::raw("test");
+        let mut manifest = PluginManifest::new([Wasm::file(find_api_usage_wasm())]);
+
+        inject_default_manifest_config(&id, &sandbox.path().join("home"), &mut manifest).unwrap();
+
+        let functions = create_host_functions(HostData {
+            cache_dir: sandbox.path().join("cache"),
+            foreign_platform: None,
+            http_client: Arc::new(create_http_client().unwrap()),
+            virtual_paths: vec![],
+            working_dir: sandbox.path().to_path_buf(),
+        });
+
+        let Err(error) = PluginContainer::new(id, manifest, functions) else {
+            panic!("expected an error");
+        };
+
+        assert!(
+            matches!(error, WarpgatePluginError::IncompatibleRuntime { .. }),
+            "{error:?}"
+        );
+    }
+}

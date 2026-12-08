@@ -22,8 +22,10 @@ use warpgate_api::{
 
 fn is_incompatible_runtime(error: &Error) -> bool {
     let check = |message: String| {
-        // unknown import: `env::exec_command` has not been defined
-        message.contains("unknown import") && message.contains("env::")
+        // unknown import: `extism:host/user::exec_command` has not been defined,
+        // or `env::exec_command` for plugins built with an old PDK
+        message.contains("unknown import")
+            && (message.contains("extism:host/") || message.contains("env::"))
     };
 
     if let Some(source) = error.source()
@@ -468,3 +470,29 @@ impl PluginContainer {
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct Empty {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_missing_host_functions() {
+        for message in [
+            "unknown import: `extism:host/user::exec_command` has not been defined",
+            "unknown import: `extism:host/env::var_get` has not been defined",
+            "unknown import: `env::exec_command` has not been defined",
+        ] {
+            assert!(is_incompatible_runtime(&Error::msg(message)), "{message}");
+        }
+    }
+
+    #[test]
+    fn ignores_other_errors() {
+        for message in [
+            "unknown import: `wasi_snapshot_preview1::fd_write` has not been defined",
+            "failed to parse WebAssembly module",
+        ] {
+            assert!(!is_incompatible_runtime(&Error::msg(message)), "{message}");
+        }
+    }
+}
