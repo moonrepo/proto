@@ -528,14 +528,7 @@ impl<'tool> Locator<'tool> {
                 }
             }
 
-            let dir = if let Some(dir_suffix) = dir.strip_prefix('~') {
-                self.tool
-                    .proto
-                    .home_dir
-                    .join(path::normalize_separators(dir_suffix))
-            } else {
-                PathBuf::from(path::normalize_separators(dir))
-            };
+            let dir = expand_home_dir(&dir, &self.tool.proto.home_dir);
 
             // A relative directory would resolve against the current working
             // directory, which may be an untrusted repository
@@ -679,6 +672,26 @@ fn is_within_dir(path: &Path) -> bool {
     true
 }
 
+/// Expand a leading `~`, `~/` or `~\` to the home directory. Other forms,
+/// like `~user/bin`, are kept as-is, and are skipped as relative paths.
+fn expand_home_dir(dir: &str, home_dir: &Path) -> PathBuf {
+    if dir == "~" {
+        return home_dir.to_path_buf();
+    }
+
+    if let Some(dir_suffix) = dir
+        .strip_prefix("~/")
+        .or_else(|| dir.strip_prefix("~\\"))
+    {
+        // Joining an absolute path would replace the home directory
+        return home_dir.join(path::normalize_separators(
+            dir_suffix.trim_start_matches(['/', '\\']),
+        ));
+    }
+
+    PathBuf::from(path::normalize_separators(dir))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -741,6 +754,40 @@ mod tests {
         ] {
             assert!(!is_within_dir(Path::new(path)), "{path}");
         }
+    }
+
+    #[test]
+    fn expands_home_dir() {
+        let home_dir = env::temp_dir().join("home");
+
+        assert_eq!(expand_home_dir("~", &home_dir), home_dir);
+        assert_eq!(expand_home_dir("~/", &home_dir), home_dir);
+
+        for dir in ["~/.tool/bin", "~\\.tool\\bin", "~//.tool/bin", "~/\\.tool/bin"] {
+            assert_eq!(
+                expand_home_dir(dir, &home_dir),
+                home_dir.join(".tool").join("bin"),
+                "{dir}"
+            );
+        }
+    }
+
+    #[test]
+    fn doesnt_expand_other_home_dir_forms() {
+        let home_dir = env::temp_dir().join("home");
+
+        // Skipped as relative paths
+        for dir in ["~user/bin", "~user", "~.tool/bin", "bin/~/tool"] {
+            let path = expand_home_dir(dir, &home_dir);
+
+            assert!(!path.is_absolute(), "{dir}");
+            assert!(!path.starts_with(&home_dir), "{dir}");
+        }
+
+        assert_eq!(
+            expand_home_dir("/opt/tool/bin", &home_dir),
+            PathBuf::from("/opt/tool/bin")
+        );
     }
 
     #[cfg(windows)]
