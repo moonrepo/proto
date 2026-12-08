@@ -184,6 +184,76 @@ mod shim_bin {
         let mut cmd = starbase_sandbox::assert_cmd::Command::from_std(shim);
         cmd.assert().success();
     }
+
+    #[test]
+    #[cfg(windows)]
+    fn kills_the_tool_when_the_shim_is_killed() {
+        use std::process::Command;
+        use std::thread::sleep;
+        use std::time::{Duration, Instant};
+
+        let is_running = |pid: &str| {
+            let output = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .output()
+                .unwrap();
+
+            String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+        };
+
+        let sandbox = create_empty_proto_sandbox();
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install").arg("node").arg("--pin");
+            })
+            .success();
+
+        let pid_file = sandbox.path().join("node.pid");
+        let mut shim = create_shim_command_std(sandbox.path(), "node");
+        shim.arg(get_fixture("shim-pid.mjs"));
+        shim.arg(&pid_file);
+        shim.env_remove("PROTO_LOG");
+
+        let mut child = shim.spawn().unwrap();
+
+        // Wait for the tool (not proto) to start
+        let started = Instant::now();
+        let pid = loop {
+            if let Ok(pid) = std::fs::read_to_string(&pid_file)
+                && !pid.trim().is_empty()
+            {
+                break pid.trim().to_owned();
+            }
+
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "tool did not start"
+            );
+
+            sleep(Duration::from_millis(100));
+        };
+
+        assert!(is_running(&pid));
+
+        // Terminate only the shim, like `taskkill /F` or Node.js `subprocess.kill()`
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        let killed = Instant::now();
+
+        while is_running(&pid) && killed.elapsed() < Duration::from_secs(10) {
+            sleep(Duration::from_millis(100));
+        }
+
+        let still_running = is_running(&pid);
+
+        if still_running {
+            let _ = Command::new("taskkill").args(["/F", "/PID", &pid]).output();
+        }
+
+        assert!(!still_running, "tool should be terminated with the shim");
+    }
 }
 
 // Shims are named after executables, which are case-sensitive on Unix

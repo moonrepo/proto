@@ -140,6 +140,8 @@
 - Fixed shims for an executable or tool with uppercase letters in its name (like `Rscript`) failing with "is not a built-in plugin" on macOS and Linux, as shims lowercased their own name. A shim now uses its name as is, and only falls back to a name that differs in case (like running `NODE` on a case-insensitive file system). On Windows, only a trailing `.exe` is removed from the name, instead of every `.exe` within it. Existing shims are recreated with the fix the next time their tool is installed, or with `proto regen`.
 - Fixed a globals directory from a plugin that starts with `~/` (like `~/.tool/bin`) resolving against the root of the file system (like `/.tool/bin`, or `C:\.tool\bin` on Windows), which proto could create and add to `PATH`. Only `~`, `~/` and `~\` are expanded to the home directory, and other forms (like `~user/bin`) are skipped.
 - Fixed uninstalling a version of a tool that finds its executables in the install directory (like `npm:` and `cargo:` tools) leaving its shims and bins behind, as the directory was removed before they were located. If they can't be located, a warning is shown, and the version is still uninstalled.
+- Fixed terminating a shim on Windows (like with `taskkill /F`, or when a tool like nodemon restarts it) leaving proto and the tool running. The tool is now terminated with the shim, while processes that the tool starts in the background keep running.
+- Fixed recreating a shim on Windows failing when a previous copy of it was still running, as the copy was renamed to the same file name every time.
 
 #### ⚙️ Internal
 
