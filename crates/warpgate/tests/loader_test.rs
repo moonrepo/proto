@@ -341,15 +341,38 @@ mod loader {
 
             set_cache_file_times(&path, modified, accessed);
 
+            let before = path.metadata().unwrap();
+
+            // Let the clock move on, so that setting the times would change them
+            tokio::time::sleep(Duration::from_millis(20)).await;
+
             loader
                 .load_plugin(Id::raw("test"), make_locator(&wasm))
                 .await
                 .unwrap();
 
-            let metadata = path.metadata().unwrap();
+            let after = path.metadata().unwrap();
 
-            assert_eq!(metadata.accessed().unwrap(), accessed);
-            assert_eq!(metadata.modified().unwrap(), modified);
+            // Reading the file (to check it's WASM) updates its access time on Linux,
+            // as `relatime` does when it's older than the status change time (which
+            // setting the times above changed), so there check that the status change
+            // time, which setting the times changes but reading doesn't, is the same.
+            // On macOS, setting only the access time doesn't change the status
+            // change time, but reading doesn't change the access time either.
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::MetadataExt;
+
+                assert_eq!(
+                    (after.ctime(), after.ctime_nsec()),
+                    (before.ctime(), before.ctime_nsec())
+                );
+            }
+
+            #[cfg(not(target_os = "linux"))]
+            assert_eq!(after.accessed().unwrap(), before.accessed().unwrap());
+
+            assert_eq!(after.modified().unwrap(), modified);
         }
 
         // Concurrent calls with the same blob data must all resolve to the same
