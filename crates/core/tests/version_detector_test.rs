@@ -1,10 +1,11 @@
 use proto_core::{
-    ProtoConfig, ProtoEnvironment, ProtoFileManager, Tool, ToolContext, UnresolvedVersionSpec,
+    DetectStrategy, ProtoConfig, ProtoEnvironment, ProtoFileManager, Tool, ToolContext,
+    UnresolvedVersionSpec,
     flow::detect::{Detector, ProtoDetectError},
     load_tool_from_locator,
 };
 use starbase_sandbox::create_empty_sandbox;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod version_detector {
     use super::*;
@@ -327,6 +328,156 @@ mod version_detector {
             assert_eq!(
                 detector.source,
                 Some(sandbox.path().join(".protostar.after-stop"))
+            );
+        }
+    }
+
+    // With an environment, every directory has an entry for its environment
+    // config, before its base config, whether the file exists or not
+    mod env_mode {
+        use super::*;
+
+        fn spec(version: &str) -> UnresolvedVersionSpec {
+            UnresolvedVersionSpec::parse(version).unwrap()
+        }
+
+        async fn detect_with(
+            root: &Path,
+            dir: &str,
+            strategy: DetectStrategy,
+        ) -> (Option<UnresolvedVersionSpec>, Option<PathBuf>) {
+            let tool = create_mocked_tool(root).await;
+            let env = "ci".to_owned();
+            let manager = ProtoFileManager::load(root.join(dir), None, Some(&env)).unwrap();
+            let files = manager.get_config_files();
+            let mut detector = Detector::new(&tool);
+            let version = match strategy {
+                DetectStrategy::FirstAvailable => {
+                    detector.detect_version_first_available(&files).await
+                }
+                DetectStrategy::PreferPrototools => {
+                    detector.detect_version_prefer_prototools(&files).await
+                }
+                DetectStrategy::OnlyPrototools => {
+                    detector.detect_version_only_prototools(&files).await
+                }
+            };
+
+            (version.unwrap(), detector.source)
+        }
+
+        async fn detect(
+            root: &Path,
+            dir: &str,
+        ) -> (Option<UnresolvedVersionSpec>, Option<PathBuf>) {
+            detect_with(root, dir, DetectStrategy::FirstAvailable).await
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn prefers_base_config_over_ecosystem_without_env_config() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "protostar = \"1.0.0\"");
+            sandbox.create_file(".protostarrc", "2.0.0");
+
+            assert_eq!(
+                detect(sandbox.path(), "").await,
+                (
+                    Some(spec("1.0.0")),
+                    Some(sandbox.path().join(".prototools"))
+                )
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn prefers_base_config_over_ecosystem_when_env_config_has_no_version() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "protostar = \"1.0.0\"");
+            sandbox.create_file(".prototools.ci", "other = \"3.0.0\"");
+            sandbox.create_file(".protostarrc", "2.0.0");
+
+            assert_eq!(
+                detect(sandbox.path(), "").await,
+                (
+                    Some(spec("1.0.0")),
+                    Some(sandbox.path().join(".prototools"))
+                )
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn prefers_env_config_over_base_config() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "protostar = \"1.0.0\"");
+            sandbox.create_file(".prototools.ci", "protostar = \"3.0.0\"");
+            sandbox.create_file(".protostarrc", "2.0.0");
+
+            assert_eq!(
+                detect(sandbox.path(), "").await,
+                (
+                    Some(spec("3.0.0")),
+                    Some(sandbox.path().join(".prototools.ci"))
+                )
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn uses_ecosystem_without_a_config_version() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "other = \"1.0.0\"");
+            sandbox.create_file(".protostarrc", "2.0.0");
+
+            assert_eq!(
+                detect(sandbox.path(), "").await,
+                (
+                    Some(spec("2.0.0")),
+                    Some(sandbox.path().join(".protostarrc"))
+                )
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn prefers_ecosystem_of_a_closer_directory() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "protostar = \"1.0.0\"");
+            sandbox.create_file("a/.protostarrc", "2.0.0");
+
+            assert_eq!(
+                detect(sandbox.path(), "a").await,
+                (
+                    Some(spec("2.0.0")),
+                    Some(sandbox.path().join("a/.protostarrc"))
+                )
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn prefers_any_config_over_ecosystem_with_prefer_strategy() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "protostar = \"1.0.0\"");
+            sandbox.create_file("a/.protostarrc", "2.0.0");
+
+            assert_eq!(
+                detect_with(sandbox.path(), "a", DetectStrategy::PreferPrototools).await,
+                (
+                    Some(spec("1.0.0")),
+                    Some(sandbox.path().join(".prototools"))
+                )
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn uses_closest_ecosystem_with_prefer_strategy() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "other = \"1.0.0\"");
+            sandbox.create_file(".protostarrc", "3.0.0");
+            sandbox.create_file("a/.protostarrc", "2.0.0");
+
+            assert_eq!(
+                detect_with(sandbox.path(), "a", DetectStrategy::PreferPrototools).await,
+                (
+                    Some(spec("2.0.0")),
+                    Some(sandbox.path().join("a/.protostarrc"))
+                )
             );
         }
     }
