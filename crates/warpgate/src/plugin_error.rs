@@ -39,7 +39,7 @@ pub enum WarpgatePluginError {
         diagnostic(code(plugin::wasm::incompatible_runtime))
     )]
     #[error(
-        "The loaded {} plugin is incompatible with the current runtime.\nFor plugin consumers, try upgrading to a newer plugin version.\nFor plugin authors, upgrade to the latest runtime and release a new version.",
+        "The loaded {} plugin is incompatible with the current runtime, as it requires host functions that aren't available.\nFor plugin consumers, try upgrading the plugin, or the program loading it (like proto or moon), so that their versions are compatible.\nFor plugin authors, upgrade to the latest runtime and release a new version.",
         .id.to_string().style(Style::Id),
     )]
     IncompatibleRuntime { id: Id },

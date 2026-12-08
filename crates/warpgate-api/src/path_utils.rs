@@ -2,7 +2,7 @@ use crate::real_path::RealPath;
 use crate::virtual_path::VirtualPath;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[cfg(any(unix, target_os = "wasi"))]
 pub(crate) fn prepare_to_path(path: impl AsRef<Path>) -> PathBuf {
@@ -34,6 +34,38 @@ pub fn sort_paths_list(paths_list: &mut [(PathBuf, PathBuf)]) {
     paths_list.sort_by(|a, d| d.0.cmp(&a.0).then(d.1.cmp(&a.1)));
 }
 
+/// Resolve `.` and `..` components lexically, without accessing the file system,
+/// so that a path can't leave a mapped prefix with `..`. A `..` at the root is
+/// dropped, like the file system does, while a leading `..` of a relative path is kept.
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) {
+                    normalized.pop();
+                } else if !normalized.has_root() {
+                    normalized.push(component);
+                }
+            }
+            _ => normalized.push(component),
+        }
+    }
+
+    normalized
+}
+
+/// Return true if the host path is a root (like `/` when the home directory is `/`
+/// in a container), or empty, which every path starts with.
+fn is_root_path(path: &Path) -> bool {
+    path.parent().is_none()
+}
+
 /// Convert the provided real host path to a virtual guest path.
 /// If the host path does not match any of the provided virtual paths,
 /// it will return `None`.
@@ -41,12 +73,12 @@ pub fn convert_to_virtual_path(
     path: impl AsRef<Path>,
     paths_list: &[(PathBuf, PathBuf)],
 ) -> Option<VirtualPath> {
-    let path = path.as_ref();
+    let path = normalize_path(path.as_ref());
 
     for (host_path, guest_path) in paths_list {
         let virtual_path = if path.starts_with(guest_path) {
             path.to_owned()
-        } else if path == host_path {
+        } else if &path == host_path {
             // The prefix itself, otherwise `join` below would
             // append a trailing separator
             guest_path.to_owned()
@@ -62,6 +94,30 @@ pub fn convert_to_virtual_path(
     None
 }
 
+/// Find the host path for a guest path, or the guest path itself when it's
+/// already a host path, returning `None` if neither matches.
+fn find_real_path(path: &Path, paths_list: &[(PathBuf, PathBuf)]) -> Option<PathBuf> {
+    for (host_path, guest_path) in paths_list {
+        // A root host path matches every path, so it's only used when the path
+        // doesn't match any guest path, otherwise a guest path like `/userhome`
+        // would be returned as-is when the home directory is `/`
+        if !is_root_path(host_path) && path.starts_with(host_path) {
+            return Some(path.to_owned());
+        } else if path == guest_path {
+            // The prefix itself, otherwise `join` below would
+            // append a trailing separator
+            return Some(host_path.to_owned());
+        } else if let Ok(rel_path) = path.strip_prefix(guest_path) {
+            return Some(host_path.join(rel_path));
+        }
+    }
+
+    paths_list
+        .iter()
+        .any(|(host_path, _)| is_root_path(host_path) && path.starts_with(host_path))
+        .then(|| path.to_owned())
+}
+
 /// Convert the provided virtual guest path to a real host path.
 /// If the guest path does not match any of the provided virtual paths,
 /// it will return `None`.
@@ -69,25 +125,8 @@ pub fn convert_to_real_path(
     path: impl AsRef<Path>,
     paths_list: &[(PathBuf, PathBuf)],
 ) -> Option<RealPath> {
-    let path = path.as_ref();
-
-    for (host_path, guest_path) in paths_list {
-        let real_path = if path.starts_with(host_path) {
-            path.to_owned()
-        } else if path == guest_path {
-            // The prefix itself, otherwise `join` below would
-            // append a trailing separator
-            host_path.to_owned()
-        } else if let Ok(rel_path) = path.strip_prefix(guest_path) {
-            host_path.join(rel_path)
-        } else {
-            continue;
-        };
-
-        return Some(RealPath::new(prepare_from_path(real_path)));
-    }
-
-    None
+    find_real_path(&normalize_path(path.as_ref()), paths_list)
+        .map(|real_path| RealPath::new(prepare_from_path(real_path)))
 }
 
 /// Convert the provided virtual guest path to a real host path,
@@ -100,23 +139,10 @@ pub fn convert_to_real_native_path(
 ) -> PathBuf {
     let path = path.as_ref();
 
-    for (host_path, guest_path) in paths_list {
-        let real_path = if path.starts_with(host_path) {
-            path.to_owned()
-        } else if path == guest_path {
-            // The prefix itself, otherwise `join` below would
-            // append a trailing separator
-            host_path.to_owned()
-        } else if let Ok(rel_path) = path.strip_prefix(guest_path) {
-            host_path.join(rel_path)
-        } else {
-            continue;
-        };
-
-        return prepare_from_path(real_path);
+    match find_real_path(&normalize_path(path), paths_list) {
+        Some(real_path) => prepare_from_path(real_path),
+        None => path.to_path_buf(),
     }
-
-    path.to_path_buf()
 }
 
 /// Error type for path parsing failures.

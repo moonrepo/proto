@@ -537,7 +537,9 @@ impl PluginLoader {
         let mut is_archive = false;
 
         if let Some(ext) = source.is_archive() {
-            temp_file.set_extension(ext);
+            // Append instead of replacing the extension, which would replace the part of
+            // the file name after a dot in the ID (like `my.tool`), including the hash
+            temp_file.add_extension(ext);
             is_archive = true;
         }
 
