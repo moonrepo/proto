@@ -185,3 +185,62 @@ mod shim_bin {
         cmd.assert().success();
     }
 }
+
+// Shims are named after executables, which are case-sensitive on Unix
+#[cfg(unix)]
+mod shim_name {
+    use super::*;
+    use proto_core::warpgate::{PluginLocator, find_debug_locator};
+    use starbase_sandbox::predicates::prelude::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn runs_tools_with_mixed_case_names() {
+        let sandbox = create_empty_proto_sandbox();
+        let plugin = match find_debug_locator("proto_mocked_tool")
+            .expect("Test plugins not available. Run `just build-wasm` to build them!")
+        {
+            PluginLocator::File(file) => file.file,
+            _ => unreachable!(),
+        };
+
+        sandbox.create_file(
+            ".prototools",
+            format!(
+                r#"
+MockStar = "1.0.0"
+
+[plugins.tools]
+MockStar = "{plugin}"
+"#
+            ),
+        );
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install").arg("MockStar").arg("1.0.0");
+            })
+            .success();
+
+        // The mocked executables are empty files, so make them print their name
+        let install_dir = sandbox.path().join(".proto/tools/MockStar/1.0.0");
+
+        for exe in [
+            install_dir.join("MockStar"),
+            install_dir.join("lib/MockStarx"),
+        ] {
+            std::fs::write(&exe, "#!/bin/sh\necho \"ran $(basename \"$0\")\"\n").unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        for name in ["MockStar", "MockStarx"] {
+            let mut shim = create_shim_command(sandbox.path(), name);
+            shim.env("PATH", "/usr/bin:/bin");
+            shim.current_dir(sandbox.path());
+
+            shim.assert()
+                .success()
+                .stdout(predicate::str::contains(format!("ran {name}\n")));
+        }
+    }
+}
