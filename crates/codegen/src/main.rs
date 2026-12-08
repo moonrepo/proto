@@ -65,8 +65,6 @@ fn generate_types() {
     generator.add::<SyncShellProfileInput>();
     generator.add::<SyncShellProfileOutput>();
     generator.add::<InstallHook>();
-    generator.add::<RunHook>();
-    generator.add::<RunHookResult>();
 
     generator.add::<BuildInstructionsInput>();
     generator.add::<SourceLocation>();

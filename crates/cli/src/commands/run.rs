@@ -640,8 +640,6 @@ pub async fn run(session: ProtoSession, mut args: RunArgs) -> SessionResult {
             ExecWorkflowParams {
                 activate_environment: true,
                 check_process_env: true,
-                passthrough_args: args.passthrough.clone(),
-                pre_run_hook: true,
                 version_env_vars: !use_global_proto,
                 ..Default::default()
             },

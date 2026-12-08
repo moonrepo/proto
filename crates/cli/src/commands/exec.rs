@@ -88,7 +88,6 @@ pub async fn exec(session: ProtoSession, args: ExecArgs) -> SessionResult {
             ExecWorkflowParams {
                 activate_environment: true,
                 fallback_any_spec: true,
-                pre_run_hook: true,
                 version_env_vars: true,
                 ..Default::default()
             },

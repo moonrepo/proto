@@ -127,16 +127,6 @@ impl WasmTestWrapper {
             .unwrap();
     }
 
-    pub async fn pre_run(&self, mut input: RunHook) -> RunHookResult {
-        input.context = self.prepare_context(input.context);
-
-        self.tool
-            .plugin
-            .call_func_with(HookFunction::PreRun, input)
-            .await
-            .unwrap()
-    }
-
     pub async fn post_install(&self, mut input: InstallHook) {
         input.context = self.prepare_context(input.context);
 
