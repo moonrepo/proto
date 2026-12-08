@@ -29,6 +29,12 @@ pub fn register_tool(Json(input): Json<RegisterToolInput>) -> FnResult<Json<Regi
             ignore_os_arch: input.id == "protoform",
             ..Default::default()
         },
+        // Mimics the npm and cargo backends, whose tools are installed into
+        // their own directory instead of the one of a tool with the same id
+        inventory_options: ToolInventoryOptions {
+            scoped_backend_dir: config::get("proto_backend_id")?.is_some(),
+            ..Default::default()
+        },
         self_upgrade_commands: vec!["self upgrade".into()],
         ..RegisterToolOutput::default()
     }))
