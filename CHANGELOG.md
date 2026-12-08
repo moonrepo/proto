@@ -137,6 +137,7 @@
 - Fixed a plugin that requires host functions proto doesn't have (like one built for a newer version of proto) failing to load with a WebAssembly error ("unknown import"), instead of an error that says the plugin is incompatible.
 - Fixed plugins from archives (like `.tar.gz` URLs or GitHub release assets) sharing temporary files when their IDs contained a dot (like `my.tool` and `my.other`), including the versions of a plugin, which could corrupt them when loaded at the same time.
 - Fixed a tool and a backend tool with the same name (like `pnpm` and `npm:pnpm`) replacing or deleting each other's shims and bins. Installing the backend tool re-pointed the tool's bin (like `~/.proto/bin/pnpm`) to itself, and uninstalling either one deleted the shims and bins that both provide, including those the other one owns (like `pnpx`). Shims and bins owned by another tool are now kept.
+- Fixed shims for an executable or tool with uppercase letters in its name (like `Rscript`) failing with "is not a built-in plugin" on macOS and Linux, as shims lowercased their own name. A shim now uses its name as is, and only falls back to a name that differs in case (like running `NODE` on a case-insensitive file system). On Windows, only a trailing `.exe` is removed from the name, instead of every `.exe` within it. Existing shims are recreated with the fix the next time their tool is installed, or with `proto regen`.
 
 #### ⚙️ Internal
 

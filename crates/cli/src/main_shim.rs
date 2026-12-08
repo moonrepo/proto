@@ -59,10 +59,50 @@ fn get_proto_home() -> Result<PathBuf> {
     Ok(home_dir)
 }
 
-fn create_command(args: Vec<OsString>, shim_name: &str) -> Result<Command> {
+/// Return the name of the shim from its file name, which is the name of the
+/// executable it runs, minus the `.exe` extension on Windows.
+fn get_shim_name(file_name: &str, windows: bool) -> &str {
+    if windows {
+        let len = file_name.len();
+
+        if len > 4
+            && file_name.is_char_boundary(len - 4)
+            && file_name[len - 4..].eq_ignore_ascii_case(".exe")
+        {
+            return &file_name[0..len - 4];
+        }
+    }
+
+    file_name
+}
+
+/// Find the key of the shim in the registry, which is the name of the executable
+/// as the plugin wrote it. The shim may be run with a name that differs in case
+/// (Windows and macOS file systems are case-insensitive), so when no key matches
+/// exactly, a key that only differs in case is used.
+fn find_registry_key<'a>(keys: impl IntoIterator<Item = &'a str>, name: &str) -> Option<&'a str> {
+    let lower_name = name.to_lowercase();
+    let mut found: Option<&str> = None;
+
+    for key in keys {
+        if key == name {
+            return Some(key);
+        }
+
+        // Sorted, so that the same key is always used
+        if key.to_lowercase() == lower_name && found.is_none_or(|prev| key < prev) {
+            found = Some(key);
+        }
+    }
+
+    found
+}
+
+fn create_command(args: Vec<OsString>, name: &str) -> Result<(Command, String)> {
     let proto_home_dir = get_proto_home()?;
     let registry_path = proto_home_dir.join("shims").join("registry.json");
     let mut shim = Json::Object(HashMap::default());
+    let mut shim_name = None;
 
     // Load the shims registry if it exists
     if registry_path.exists() {
@@ -72,21 +112,34 @@ fn create_command(args: Vec<OsString>, shim_name: &str) -> Result<Command> {
         let mut registry = json_parse(&file).unwrap_or(Json::Null);
 
         debug!("Loaded: {file}");
-        debug!("Extracting {shim_name} config");
+        debug!("Extracting {name} config");
 
         if let Json::Object(shims) = &mut registry {
-            if let Some(shim_entry) = shims.remove(shim_name) {
+            if let Some(key) =
+                find_registry_key(shims.keys().map(|key| key.as_str()), name).map(String::from)
+            {
+                let shim_entry = shims.remove(&key).unwrap_or(Json::Null);
+
                 if shim_entry.is_object() {
                     shim = shim_entry;
-                    debug!("Extracted");
+                    debug!("Extracted from key {key}");
                 } else {
                     debug!("Not extracted, config is not an object");
                 }
+
+                shim_name = Some(key);
             } else {
                 debug!("Not extracted, key does not exist");
             }
         }
     }
+
+    // Built-in tools are lowercase, so without a registry entry,
+    // assume the shim is for one of them, regardless of its case
+    let resolved_name = shim_name.unwrap_or_else(|| name.to_lowercase());
+    let shim_name = resolved_name.as_str();
+
+    debug!("Using shim name: {shim_name}");
 
     // Determine args to pass to the underlying binary
     let mut passthrough_args = vec![];
@@ -192,7 +245,7 @@ fn create_command(args: Vec<OsString>, shim_name: &str) -> Result<Command> {
 
     debug!("Created proto command");
 
-    Ok(command)
+    Ok((command, resolved_name))
 }
 
 pub fn main() -> Result<()> {
@@ -208,16 +261,15 @@ pub fn main() -> Result<()> {
     debug!("Extracting current executable: {exe_path:?}");
 
     // Extract the tool from the shim's file name
-    let shim_name = exe_path
+    let file_name = exe_path
         .file_name()
         .map(|file| file.to_string_lossy())
-        .unwrap_or_default()
-        .to_lowercase()
-        .replace(".exe", "");
+        .unwrap_or_default();
+    let name = get_shim_name(&file_name, cfg!(windows));
 
-    debug!("Determining tool from shim name: {shim_name}");
+    debug!("Determining tool from shim name: {name}");
 
-    if shim_name.is_empty() || shim_name.contains("proto-shim") {
+    if name.is_empty() || name.to_lowercase().contains("proto-shim") {
         // On error, be very clear that the error was due to proto-shim / proto interaction. The user is expecting to
         // run some external application and may not be aware the the even shim existing.
         return Err(anyhow!(
@@ -228,8 +280,8 @@ pub fn main() -> Result<()> {
     // Create and execute the command
     debug!("Creating proto command with arguments");
 
-    let mut command = match create_command(args, &shim_name) {
-        Ok(cmd) => cmd,
+    let (mut command, shim_name) = match create_command(args, name) {
+        Ok(result) => result,
         Err(err) => {
             return Err(anyhow!(
                 "proto-shim: Failed to prepare proto command for the tool: {err}.\nPlease refer to the documentation or ask for support on Discord."
@@ -258,5 +310,74 @@ pub fn main() -> Result<()> {
         Err(err) => Err(anyhow!(
             "proto-shim: Failed to execute proto for the shimmed command: {err}\nPlease refer to the documentation or ask for support on Discord."
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod shim_name {
+        use super::*;
+
+        #[test]
+        fn keeps_the_name_as_is_on_unix() {
+            assert_eq!(get_shim_name("MyTool", false), "MyTool");
+            assert_eq!(get_shim_name("node", false), "node");
+            assert_eq!(get_shim_name("tool.exe", false), "tool.exe");
+        }
+
+        #[test]
+        fn removes_a_trailing_exe_on_windows() {
+            assert_eq!(get_shim_name("node.exe", true), "node");
+            assert_eq!(get_shim_name("nOde.EXE", true), "nOde");
+            assert_eq!(get_shim_name("MyTool.Exe", true), "MyTool");
+            assert_eq!(get_shim_name("node", true), "node");
+        }
+
+        #[test]
+        fn keeps_exe_within_the_name() {
+            assert_eq!(get_shim_name("run.exec", false), "run.exec");
+            assert_eq!(get_shim_name("run.exec.exe", true), "run.exec");
+            assert_eq!(get_shim_name(".exe", true), ".exe");
+        }
+    }
+
+    mod registry_key {
+        use super::*;
+
+        fn find<'a>(keys: &[&'a str], name: &str) -> Option<&'a str> {
+            find_registry_key(keys.iter().copied(), name)
+        }
+
+        #[test]
+        fn matches_exactly() {
+            assert_eq!(find(&["node", "MyTool"], "MyTool"), Some("MyTool"));
+            assert_eq!(find(&["node", "MyTool"], "node"), Some("node"));
+        }
+
+        #[test]
+        fn matches_a_key_that_differs_in_case() {
+            assert_eq!(find(&["node", "MyTool"], "NODE"), Some("node"));
+            assert_eq!(find(&["node", "MyTool"], "mytool"), Some("MyTool"));
+        }
+
+        #[test]
+        fn prefers_an_exact_match() {
+            assert_eq!(find(&["r", "R"], "R"), Some("R"));
+            assert_eq!(find(&["R", "r"], "r"), Some("r"));
+        }
+
+        #[test]
+        fn picks_the_same_key_when_multiple_differ_in_case() {
+            assert_eq!(find(&["toolX", "ToolX"], "toolx"), Some("ToolX"));
+            assert_eq!(find(&["ToolX", "toolX"], "toolx"), Some("ToolX"));
+        }
+
+        #[test]
+        fn doesnt_match_other_keys() {
+            assert_eq!(find(&["node", "npm"], "npx"), None);
+            assert_eq!(find(&[], "node"), None);
+        }
     }
 }
