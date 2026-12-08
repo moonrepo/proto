@@ -620,11 +620,23 @@ customtool = "file://./custom.wasm"
 
     mod updates {
         use super::*;
+        use proto_core::warpgate::{PluginLocator, find_debug_locator};
+
+        // `proto plugin add` checks that the plugin loads before adding it
+        fn create_custom_plugin(sandbox: &Sandbox) {
+            let Some(PluginLocator::File(file)) = find_debug_locator("proto_mocked_tool") else {
+                panic!("Test plugins not available. Run `just build-wasm` to build them!");
+            };
+
+            std::fs::copy(file.path.unwrap(), sandbox.path().join("custom.wasm")).unwrap();
+        }
 
         #[test]
         fn trusts_changes_made_by_proto_to_configs_without_sensitive_settings() {
             let sandbox = create_empty_proto_sandbox();
             sandbox.create_file(".prototools", "node = \"20\"\n");
+
+            create_custom_plugin(&sandbox);
 
             run(
                 &sandbox,
@@ -649,6 +661,8 @@ customtool = "file://./custom.wasm"
             sandbox.create_file(".prototools", "node = \"20\"\n");
             sandbox.create_file(".prototools.prod", "[env]\nOTHER = \"value\"\n");
 
+            create_custom_plugin(&sandbox);
+
             run(
                 &sandbox,
                 Path::new(""),
@@ -670,6 +684,8 @@ customtool = "file://./custom.wasm"
             sandbox.create_file(".prototools", CONFIG);
 
             trust(&sandbox, &[]).success();
+
+            create_custom_plugin(&sandbox);
 
             run(
                 &sandbox,
@@ -744,6 +760,8 @@ customtool = "file://./custom.wasm"
         fn does_not_trust_changes_made_by_proto_to_untrusted_configs() {
             let sandbox = create_empty_proto_sandbox();
             sandbox.create_file(".prototools", CONFIG);
+
+            create_custom_plugin(&sandbox);
 
             run(
                 &sandbox,

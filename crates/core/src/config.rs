@@ -8,7 +8,7 @@ use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use schematic::{
     Config, ConfigError, ConfigLoader, PartialConfig, Path as ErrorPath, ValidateError,
-    ValidatorError, merge,
+    ValidateResult, ValidatorError, merge,
 };
 use serde::Serialize;
 use starbase_styles::color;
@@ -35,12 +35,55 @@ pub const SCHEMA_PLUGIN_KEY: &str = "internal-schema";
 pub const PROTO_PLUGIN_KEY: &str = "proto";
 pub const ENV_FILE_KEY: &str = "file";
 
+// proto's own plugin can't be replaced, like in `[plugins]`,
+// as it's the plugin that proto installs and upgrades itself with
+fn create_reserved_plugin_error() -> ValidateError {
+    ValidateError::with_path(
+        "proto is a reserved keyword, cannot configure a plugin for it",
+        ErrorPath::default()
+            .join_key(PROTO_PLUGIN_KEY)
+            .join_key("plugin"),
+    )
+}
+
+fn validate_reserved_backend_plugin<T>(
+    value: &BTreeMap<Id, PartialProtoBackendConfig>,
+    _partial: &T,
+    _context: &(),
+    _finalize: bool,
+) -> ValidateResult {
+    if value
+        .get(PROTO_PLUGIN_KEY)
+        .is_some_and(|backend| backend.plugin.is_some())
+    {
+        return Err(create_reserved_plugin_error());
+    }
+
+    Ok(())
+}
+
+fn validate_reserved_tool_plugin<T>(
+    value: &BTreeMap<ToolContext, PartialProtoToolConfig>,
+    _partial: &T,
+    _context: &(),
+    _finalize: bool,
+) -> ValidateResult {
+    if value
+        .get(PROTO_PLUGIN_KEY)
+        .is_some_and(|tool| tool.plugin.is_some())
+    {
+        return Err(create_reserved_plugin_error());
+    }
+
+    Ok(())
+}
+
 #[derive(Clone, Config, Debug, Serialize)]
 #[config(allow_unknown_fields)]
 #[serde(rename_all = "kebab-case")]
 pub struct ProtoConfig {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    #[setting(nested, merge = merge_partials_iter)]
+    #[setting(nested, merge = merge_partials_iter, validate = validate_reserved_backend_plugin)]
     pub backends: BTreeMap<Id, ProtoBackendConfig>,
 
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
@@ -48,7 +91,7 @@ pub struct ProtoConfig {
     pub env: IndexMap<String, EnvVar>,
 
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    #[setting(nested, merge = merge_partials_iter)]
+    #[setting(nested, merge = merge_partials_iter, validate = validate_reserved_tool_plugin)]
     pub tools: BTreeMap<ToolContext, ProtoToolConfig>,
 
     #[setting(nested)]

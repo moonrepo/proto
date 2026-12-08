@@ -510,6 +510,86 @@ mod loader {
 
             assert_eq!(path, fixture.join("test.wasm"));
         }
+
+        fn make_locator(path: PathBuf) -> PluginLocator {
+            PluginLocator::File(Box::new(FileLocator {
+                file: "".into(),
+                path: Some(path),
+            }))
+        }
+
+        #[tokio::test]
+        async fn errors_for_a_directory() {
+            let (sandbox, loader) = create_loader();
+            sandbox.create_file("plugin.wasm/file", "");
+
+            let error = loader
+                .load_plugin(
+                    Id::raw("test"),
+                    make_locator(sandbox.path().join("plugin.wasm")),
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, WarpgateLoaderError::UnsupportedSourceFile { .. }),
+                "{error:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn errors_for_an_unsupported_extension() {
+            let (sandbox, loader) = create_loader();
+            sandbox.create_file("plugin.txt", "");
+
+            let error = loader
+                .load_plugin(
+                    Id::raw("test"),
+                    make_locator(sandbox.path().join("plugin.txt")),
+                )
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, WarpgateLoaderError::UnsupportedSourceFile { .. }),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains(".wasm"), "{error}");
+        }
+
+        #[tokio::test]
+        async fn errors_for_a_file_without_an_extension() {
+            let (sandbox, loader) = create_loader();
+            sandbox.create_file("plugin", "");
+
+            let error = loader
+                .load_plugin(Id::raw("test"), make_locator(sandbox.path().join("plugin")))
+                .await
+                .unwrap_err();
+
+            assert!(
+                matches!(error, WarpgateLoaderError::UnsupportedSourceFile { .. }),
+                "{error:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn returns_a_file_with_an_added_extension() {
+            let (sandbox, mut loader) = create_loader();
+            sandbox.create_file("plugin.toml", "");
+
+            loader.add_extensions(vec!["toml".into()]);
+
+            let path = loader
+                .load_plugin(
+                    Id::raw("test"),
+                    make_locator(sandbox.path().join("plugin.toml")),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(path, sandbox.path().join("plugin.toml"));
+        }
     }
 
     // -------------------------------------------------------------------------

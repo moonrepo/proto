@@ -146,6 +146,14 @@ pub enum ProtoCliError {
     #[error("Unknown migration operation {}.", .op.style(Style::Symbol))]
     MigrateUnknownOperation { op: String },
 
+    // PLUGIN
+    #[diagnostic(code(proto::commands::plugin::reserved_id))]
+    #[error(
+        "Unable to add plugin, {} is reserved for proto's own plugin, which cannot be replaced.",
+        .id.style(Style::Id),
+    )]
+    PluginReservedId { id: String },
+
     // RUN
     #[diagnostic(
         code(proto::commands::run::fallback_loop),

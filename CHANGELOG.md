@@ -28,6 +28,7 @@
 - All backends are now considered untrusted, which means `npm` and `cargo` backends in a config must now be trusted explicitly.
 - All configs are now only trusted in CI when the `CI` environment variable is set, and no longer when only a CI provider's variable is (like `VERCEL`, `BUILD_ID` or `JENKINS_URL`). A trusted config could set one through `[env]`, or a shell profile could, which trusted every directory entered afterwards. On a CI provider that doesn't set `CI` (like Jenkins), set `CI=true` or `PROTO_TRUSTED_PATHS`.
 - Tools are no longer downloaded from insecure `http://` URLs (the download and checksum URLs, after `url-rewrites` are applied), as a download and its checksum can be replaced in transit. The same applies to builds from source (source archives and repositories, builder repositories and request scripts, checked before the build starts), backend sources, plugin URLs rewritten to `http://`, and redirects from a secure URL to an insecure one. Loopback hosts (like `localhost` and `127.0.0.1`) are still allowed. To allow insecure URLs (like for a mirror without TLS), set `allow-insecure-urls = true` in `[settings.http]`.
+- A `plugin` for proto itself, in `[tools.proto]` or `[backends.proto]`, now fails to load the config, like `proto` in `[plugins]` already did. It replaced the plugin that proto installs and upgrades itself with, and `proto plugin add proto <locator>` wrote one. Other settings in `[tools.proto]` are still allowed.
 
 #### 🐞 Fixes
 
@@ -122,6 +123,12 @@
   - Not finding the tag of a project (like `github://org/repo/project`) when it wasn't within the first 100 tags of the repository. Up to 1,000 tags are now searched.
   - Matching the tags of another project with the same prefix, like `project-other-v1.0.0` for `project`.
   - Using the first WASM file or archive of a release, instead of the project's (like `project.wasm` or `project.tar.gz`), when a release has multiple.
+- Fixed `proto plugin add`:
+  - Adding the plugin to the config before checking that it loads, so a plugin that failed to load was added anyway. It's now only added once it loads.
+  - Adding a plugin with the reserved `proto` id, which made the config invalid (with a `[plugins]` table), or replaced proto's own plugin (without one). It now fails without changing the config.
+  - Checking a relative file (like `file://./plugin.wasm`) from the current directory, though it's loaded from the directory of the config it's written to. These differ with `--to`, or when the closest config is in a parent directory. It's now checked from the config's directory.
+  - Checking a URL without applying `url-rewrites`, so it failed behind a mirror, though the plugin loads once configured.
+- Fixed a `file://` plugin that's a directory, or a file that isn't a plugin (like `plugin.txt`), crashing proto. It now fails with an error that lists the supported extensions.
 
 #### ⚙️ Internal
 
