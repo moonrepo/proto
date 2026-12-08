@@ -122,6 +122,22 @@ pub enum WarpgateLoaderError {
     )]
     MissingSourceFile { id: Id, path: PathBuf },
 
+    #[cfg_attr(
+        feature = "miette",
+        diagnostic(code(plugin::loader::file::unsupported))
+    )]
+    #[error(
+        "Cannot load {} plugin, source {} must be a file with one of these extensions: {}",
+        .id.to_string().style(Style::Id),
+        .path.style(Style::Path),
+        .extensions,
+    )]
+    UnsupportedSourceFile {
+        id: Id,
+        path: PathBuf,
+        extensions: String,
+    },
+
     #[cfg_attr(feature = "miette", diagnostic(code(plugin::loader::not_wasm)))]
     #[error(
         "Downloaded plugin file {} is not a WASM file.",

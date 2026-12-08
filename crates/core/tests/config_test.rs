@@ -15,6 +15,26 @@ use warpgate::{FileLocator, GitHubLocator, HttpOptions, Id, PluginLocator, UrlLo
 mod config {
     use super::*;
 
+    fn assert_reserved_plugin_error(error: proto_core::ProtoConfigError, key: &str) {
+        let proto_core::ProtoConfigError::Schematic(error) = error else {
+            panic!("{error:?}");
+        };
+
+        let schematic::ConfigError::Validator { error, .. } = *error else {
+            panic!("{error:?}");
+        };
+
+        assert_eq!(error.errors.len(), 1);
+        assert_eq!(
+            error.errors[0].message,
+            "proto is a reserved keyword, cannot configure a plugin for it"
+        );
+        assert_eq!(
+            error.errors[0].path.to_string(),
+            format!("{key}.proto.plugin")
+        );
+    }
+
     #[test]
     #[should_panic(expected = "node: invalid type: integer `123`, expected a string")]
     fn errors_for_non_version_string() {
@@ -46,6 +66,62 @@ proto = "file://./file.toml"
         );
 
         ProtoConfig::load_from(sandbox.path(), false).unwrap();
+    }
+
+    #[test]
+    fn errors_for_a_proto_tool_plugin() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".prototools",
+            r#"
+[tools.proto]
+plugin = "file://./file.toml"
+"#,
+        );
+
+        let error = ProtoConfig::load_from(sandbox.path(), false).unwrap_err();
+
+        assert_reserved_plugin_error(error, "tools");
+    }
+
+    #[test]
+    fn errors_for_a_proto_backend_plugin() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".prototools",
+            r#"
+[backends.proto]
+plugin = "file://./file.toml"
+"#,
+        );
+
+        let error = ProtoConfig::load_from(sandbox.path(), false).unwrap_err();
+
+        assert_reserved_plugin_error(error, "backends");
+    }
+
+    // Only the plugin is reserved, not the tool's other settings
+    #[test]
+    fn can_configure_the_proto_tool_without_a_plugin() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".prototools",
+            r#"
+proto = "0.60.0"
+
+[tools.proto.aliases]
+stable = "0.60.0"
+
+[tools."asdf:proto"]
+plugin = "file://./file.toml"
+"#,
+        );
+
+        let config = ProtoConfig::load_from(sandbox.path(), false).unwrap();
+        let tools = config.tools.unwrap();
+
+        assert!(tools.get("proto").unwrap().plugin.is_none());
+        assert!(tools.get("asdf:proto").unwrap().plugin.is_some());
     }
 
     #[test]

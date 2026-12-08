@@ -212,13 +212,29 @@ impl PluginLoader {
 
                 // File paths are used as-is and completely ignore the locking and caching system,
                 // as it's assumed the user is managing these themselves
-                match loader.load(id, file).await? {
-                    LoadFrom::File(path) => Ok(LoadedPlugin {
-                        cached: false,
+                let LoadFrom::File(path) = loader.load(id, file).await? else {
+                    unreachable!();
+                };
+
+                // Downloaded plugins are checked when they're saved to the cache, but a file
+                // isn't, so check that it's a supported plugin file, which hosts rely on
+                if !path.is_file() || !self.is_supported_extension(&path) {
+                    return Err(WarpgateLoaderError::UnsupportedSourceFile {
+                        id: id.to_owned(),
                         path,
-                    }),
-                    _ => unreachable!(),
+                        extensions: self
+                            .extensions
+                            .iter()
+                            .map(|ext| format!(".{ext}"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    });
                 }
+
+                Ok(LoadedPlugin {
+                    cached: false,
+                    path,
+                })
             }
             PluginLocator::GitHub(github) => {
                 self.check_cache_or_save(
@@ -495,6 +511,12 @@ impl PluginLoader {
         }
     }
 
+    fn is_supported_extension(&self, path: &Path) -> bool {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| self.extensions.iter().any(|e| e == ext))
+    }
+
     fn determine_cache_extension(&self, value: &str) -> Option<&str> {
         self.extensions
             .iter()
@@ -593,8 +615,9 @@ impl PluginLoader {
                 )
                 .await?;
             }
+            // File plugins are used in place, and never saved to the cache
             LoadFrom::File(_) => {
-                unimplemented!();
+                unreachable!();
             }
         };
 

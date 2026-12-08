@@ -1,6 +1,11 @@
+use crate::error::ProtoCliError;
 use crate::session::{ProtoSession, SessionResult};
 use clap::Args;
-use proto_core::{Id, PinLocation, PluginLocator, PluginType, cfg};
+use proto_core::reporter::NoticeOutput;
+use proto_core::{
+    Id, PROTO_PLUGIN_KEY, PinLocation, PluginLocator, PluginType, ToolContext, cfg,
+    load_tool_from_locator,
+};
 use starbase_console::ui::*;
 use tracing::instrument;
 
@@ -21,66 +26,83 @@ pub struct PluginAddArgs {
 
 #[instrument(skip(session))]
 pub async fn add(session: ProtoSession, args: PluginAddArgs) -> SessionResult {
-    let config_path =
-        session
-            .env
-            .update_config_document(session.env.get_config_dir(args.to)?, |doc| {
-                let key = if args.ty == PluginType::Backend {
-                    "backends"
-                } else {
-                    "tools"
-                };
-
-                // Convert legacy [plugins] to [plugins.tools]
-                if doc.contains_key("plugins")
-                    && doc["plugins"].as_table().is_some_and(|table| {
-                        !table.contains_key("backends") && !table.contains_key("tools")
-                    })
-                {
-                    let existing = doc["plugins"].clone();
-
-                    doc.remove("plugins");
-
-                    let plugins = doc["plugins"].or_insert(cfg::implicit_table());
-                    plugins["tools"] = existing;
-                }
-
-                // Add plugin to nested tables
-                if doc.contains_key("plugins") {
-                    let plugins = doc["plugins"].or_insert(cfg::implicit_table());
-                    let table = plugins[key].or_insert(cfg::table());
-                    table[args.id.as_str()] = cfg::value(args.plugin.to_string());
-                } else {
-                    let plugins = doc[key].or_insert(cfg::implicit_table());
-                    let table = plugins[args.id.as_str()].or_insert(cfg::table());
-                    table["plugin"] = cfg::value(args.plugin.to_string());
-                }
-            })?;
-
-    // Load the tool and verify it works. We can't load the tool with the
-    // session as the config has already been cached, and doesn't reflect
-    // the recent addition!
-    #[cfg(not(debug_assertions))]
-    {
-        use proto_core::ToolContext;
-        use proto_core::reporter::NoticeOutput;
-
-        let tool = proto_core::load_tool_from_locator(
-            ToolContext::parse(&args.id)?,
-            &session.env,
-            &args.plugin,
-        )
-        .await?;
-
-        if !tool.metadata.deprecations.is_empty() {
-            session.console.notice_with(NoticeOutput {
-                variant: Variant::Info,
-                title: Some("Deprecations".into()),
-                items: tool.metadata.deprecations,
-                ..Default::default()
-            })?;
+    // Also rejected when the config is loaded, but check before writing it
+    if args.id == PROTO_PLUGIN_KEY {
+        return Err(ProtoCliError::PluginReservedId {
+            id: args.id.to_string(),
         }
+        .into());
     }
+
+    let config_dir = session.env.get_config_dir(args.to)?;
+    let mut locator = args.plugin.clone();
+
+    // Load the plugin as it will be once configured: a relative file is
+    // resolved from the directory of the config it's written to, and a URL
+    // is rewritten. The config keeps the locator as it was given
+    match &mut locator {
+        PluginLocator::File(file) => {
+            let path = file.get_unresolved_path();
+
+            file.path = Some(if path.is_absolute() {
+                path
+            } else {
+                config_dir.join(path)
+            });
+        }
+        PluginLocator::Url(url) => {
+            url.url = session.env.load_config()?.rewrite_url(&url.url);
+        }
+        _ => {}
+    }
+
+    // Load the tool and verify it works before writing the config, so that a
+    // plugin that fails to load is never added. We can't load the tool with
+    // the session as it loads the plugin configured for the ID, if any!
+    let tool =
+        load_tool_from_locator(ToolContext::parse(&args.id)?, &session.env, &locator).await?;
+
+    if !tool.metadata.deprecations.is_empty() {
+        session.console.notice_with(NoticeOutput {
+            variant: Variant::Info,
+            title: Some("Deprecations".into()),
+            items: tool.metadata.deprecations,
+            ..Default::default()
+        })?;
+    }
+
+    let config_path = session.env.update_config_document(config_dir, |doc| {
+        let key = if args.ty == PluginType::Backend {
+            "backends"
+        } else {
+            "tools"
+        };
+
+        // Convert legacy [plugins] to [plugins.tools]
+        if doc.contains_key("plugins")
+            && doc["plugins"].as_table().is_some_and(|table| {
+                !table.contains_key("backends") && !table.contains_key("tools")
+            })
+        {
+            let existing = doc["plugins"].clone();
+
+            doc.remove("plugins");
+
+            let plugins = doc["plugins"].or_insert(cfg::implicit_table());
+            plugins["tools"] = existing;
+        }
+
+        // Add plugin to nested tables
+        if doc.contains_key("plugins") {
+            let plugins = doc["plugins"].or_insert(cfg::implicit_table());
+            let table = plugins[key].or_insert(cfg::table());
+            table[args.id.as_str()] = cfg::value(args.plugin.to_string());
+        } else {
+            let plugins = doc[key].or_insert(cfg::implicit_table());
+            let table = plugins[args.id.as_str()].or_insert(cfg::table());
+            table["plugin"] = cfg::value(args.plugin.to_string());
+        }
+    })?;
 
     session.console.notice(
         Variant::Success,

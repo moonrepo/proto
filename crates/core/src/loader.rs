@@ -235,7 +235,8 @@ pub fn load_schema_config(plugin_path: &Path) -> Result<json::JsonValue, ProtoLo
         }
         Some("json" | "jsonc") => json::read_file(plugin_path)?,
         Some("yaml" | "yml") => yaml::read_file(plugin_path)?,
-        _ => unimplemented!(),
+        // Only called for plugins with one of the extensions above
+        _ => unreachable!("unsupported schema plugin file {}", plugin_path.display()),
     };
 
     let is_v2_format = schema.get("format").is_some_and(|format| {
@@ -342,8 +343,9 @@ pub async fn load_tool_from_locator(
                 manifest.config.insert("proto_schema".to_string(), schema);
                 manifest
             }
-            // This case is handled by warpgate when loading the plugin
-            _ => unimplemented!(),
+            // The plugin loader only returns files with the extensions above,
+            // as added to it in `ProtoEnvironment::get_plugin_loader`
+            _ => unreachable!("unsupported plugin file {}", plugin_path.display()),
         };
 
         inject_proto_manifest_config(context, proto, &mut manifest)?;
