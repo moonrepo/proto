@@ -146,6 +146,7 @@
 - Fixed recreating a shim on Windows failing when a previous copy of it was still running, as the copy was renamed to the same file name every time.
 - Fixed an invalid `~/.proto/shims/registry.json` failing every install (after the version was recorded as installed, so it had no shims or bins) and uninstall. It's now treated as an empty registry with a warning, and rewritten. Run `proto regen` to recreate the shims of the other tools.
 - Fixed install messages in non-interactive output (like CI logs) stopping after "Downloading", when the download reported progress faster than it was printed. Later steps and the "installed" message are now printed.
+- Fixed the `auto-clean` setting running a full clean (which loads every installed tool) after each `proto activate`, so on every prompt with activation. It now only runs after `proto install`, `outdated`, `regen` and `status`.
 
 #### ⚙️ Internal
 

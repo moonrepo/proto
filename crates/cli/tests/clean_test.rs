@@ -573,4 +573,70 @@ allow-insecure-urls = true
         );
         assert!(!sandbox.path().join(".proto/tools/protostar/4.0.0").exists());
     }
+
+    mod auto_clean {
+        use super::*;
+
+        // Auto-clean removes what `clean --days 30` would
+        fn create_sandbox_with_stale_plugin() -> (ProtoSandbox, PathBuf) {
+            let sandbox = create_empty_proto_sandbox();
+
+            // Cleaning loads every configured tool, so disable the built-ins
+            sandbox.create_file(
+                ".prototools",
+                r#"
+[settings]
+auto-clean = true
+builtin-backends = false
+builtin-tools = false
+"#,
+            );
+            sandbox.create_file(".proto/plugins/stale_plugin.wasm", "{}");
+
+            let plugin = sandbox.path().join(".proto/plugins/stale_plugin.wasm");
+
+            fs::File::options()
+                .write(true)
+                .open(&plugin)
+                .unwrap()
+                .set_times(
+                    fs::FileTimes::new()
+                        .set_modified(days_ago(40))
+                        .set_accessed(days_ago(40)),
+                )
+                .unwrap();
+
+            (sandbox, plugin)
+        }
+
+        #[test]
+        fn runs_after_status() {
+            let (sandbox, plugin) = create_sandbox_with_stale_plugin();
+
+            sandbox.run_bin(|cmd| {
+                cmd.arg("status");
+            });
+
+            assert!(!plugin.exists());
+        }
+
+        // The shell hook runs `activate` on every prompt
+        #[test]
+        fn doesnt_run_after_activate() {
+            let (sandbox, plugin) = create_sandbox_with_stale_plugin();
+
+            for args in [
+                vec!["activate", "bash"],
+                vec!["activate", "bash", "--export"],
+            ] {
+                sandbox
+                    .run_bin(|cmd| {
+                        cmd.args(&args);
+                    })
+                    .success();
+            }
+
+            assert!(plugin.exists());
+        }
+    }
 }
