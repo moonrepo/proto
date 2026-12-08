@@ -136,6 +136,7 @@
 - Fixed trace logs (`--log trace`) of the host functions that plugins call including the values of environment variables and headers that are likely credentials (like `GITHUB_TOKEN` or `Authorization`). Values are now redacted when their name contains `auth`, `cookie`, `credential`, `key`, `pass`, `private`, `secret`, `session`, `signature` or `token` (or `bearer` or `jwt`).
 - Fixed a plugin that requires host functions proto doesn't have (like one built for a newer version of proto) failing to load with a WebAssembly error ("unknown import"), instead of an error that says the plugin is incompatible.
 - Fixed plugins from archives (like `.tar.gz` URLs or GitHub release assets) sharing temporary files when their IDs contained a dot (like `my.tool` and `my.other`), including the versions of a plugin, which could corrupt them when loaded at the same time.
+- Fixed a tool and a backend tool with the same name (like `pnpm` and `npm:pnpm`) replacing or deleting each other's shims and bins. Installing the backend tool re-pointed the tool's bin (like `~/.proto/bin/pnpm`) to itself, and uninstalling either one deleted the shims and bins that both provide, including those the other one owns (like `pnpx`). Shims and bins owned by another tool are now kept.
 
 #### ⚙️ Internal
 

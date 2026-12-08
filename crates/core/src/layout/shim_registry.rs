@@ -29,6 +29,26 @@ pub struct Shim {
     pub env_vars: FxHashMap<String, String>,
 }
 
+impl Shim {
+    /// Return the tool that owns the executable name of this entry: the tool
+    /// referenced by its `context`, or when there is none, the tool that the
+    /// executable is named after.
+    pub fn get_owner<'a>(&'a self, name: &'a str) -> &'a str {
+        self.context
+            .as_ref()
+            .map(|ctx| ctx.as_str())
+            .unwrap_or(name)
+    }
+
+    /// Return true if the executable name of this entry is owned by the
+    /// provided tool. The backend is part of the comparison, as a tool and
+    /// a backend tool with the same id (like `pnpm` and `npm:pnpm`) provide
+    /// the same executables.
+    pub fn is_owned_by(&self, name: &str, context: &ToolContext) -> bool {
+        self.get_owner(name) == context.as_str()
+    }
+}
+
 pub type ShimsMap = BTreeMap<String, Shim>;
 
 pub struct ShimRegistry {
@@ -257,6 +277,27 @@ mod tests {
             detect_shim_conflict("foo", &secondary("b"), &secondary("a")),
             Some(ShimConflict::Ignored { owner, provider }) if owner == "a" && provider == "b"
         ));
+    }
+
+    #[test]
+    fn entry_without_context_is_owned_by_tool_named_after_it() {
+        let entry = primary();
+
+        assert!(entry.is_owned_by("pnpm", &ToolContext::parse("pnpm").unwrap()));
+        assert!(!entry.is_owned_by("pnpm", &ToolContext::parse("npm:pnpm").unwrap()));
+        assert!(!entry.is_owned_by("pnpx", &ToolContext::parse("pnpm").unwrap()));
+    }
+
+    #[test]
+    fn entry_with_context_is_owned_by_that_tool() {
+        let entry = Shim {
+            context: Some(ToolContext::parse("npm:pnpm").unwrap()),
+            ..Default::default()
+        };
+
+        assert!(entry.is_owned_by("pnpm", &ToolContext::parse("npm:pnpm").unwrap()));
+        assert!(!entry.is_owned_by("pnpm", &ToolContext::parse("pnpm").unwrap()));
+        assert!(!entry.is_owned_by("pnpm", &ToolContext::parse("cargo:pnpm").unwrap()));
     }
 
     #[test]

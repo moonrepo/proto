@@ -314,4 +314,159 @@ inventory-override-dir = "toolchains"
             );
         }
     }
+
+    // The mocked tool is loaded as both the `protostar` tool and the `mock:protostar`
+    // backend tool, which provide the same executables (`protostar` and `protostarx`),
+    // like the `pnpm` tool and the `npm:pnpm` backend tool
+    mod exes_provided_by_another_tool {
+        use super::*;
+        use proto_core::warpgate::{PluginLocator, find_debug_locator};
+        use proto_shim::{get_exe_file_name, get_shim_file_name};
+
+        fn create_backend_sandbox() -> ProtoSandbox {
+            let sandbox = create_empty_proto_sandbox();
+            let plugin = match find_debug_locator("proto_mocked_tool")
+                .expect("Test plugins not available. Run `just build-wasm` to build them!")
+            {
+                PluginLocator::File(file) => file.file.replace('\\', "/"),
+                _ => unreachable!(),
+            };
+
+            sandbox.create_file(
+                ".prototools",
+                format!(
+                    r#"
+[plugins.backends]
+mock = "{plugin}"
+"#
+                ),
+            );
+
+            sandbox
+        }
+
+        fn run(sandbox: &ProtoSandbox, args: &[&str]) {
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.args(args);
+                })
+                .success();
+        }
+
+        fn has_shim(sandbox: &ProtoSandbox, name: &str) -> bool {
+            sandbox
+                .path()
+                .join(".proto/shims")
+                .join(get_shim_file_name(name))
+                .exists()
+        }
+
+        // Bins are symlinks on Unix, and copies on Windows,
+        // where only their existence can be checked
+        fn assert_bin(sandbox: &ProtoSandbox, name: &str, target: Option<&str>) {
+            let bin = sandbox
+                .path()
+                .join(".proto/bin")
+                .join(get_exe_file_name(name));
+
+            let Some(target) = target else {
+                assert!(!bin.exists(), "bin {name} should not exist");
+                return;
+            };
+
+            assert!(bin.exists(), "bin {name} should exist");
+
+            if cfg!(unix) {
+                let link = std::fs::read_link(&bin).unwrap();
+
+                assert!(
+                    link.ends_with(target),
+                    "bin {name} should point to {target}, but points to {link:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn doesnt_link_bins_provided_by_another_tool() {
+            let sandbox = create_backend_sandbox();
+
+            run(&sandbox, &["install", "protostar", "1.0.0"]);
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.args(["install", "mock:protostar", "2.0.0"]);
+                })
+                .success()
+                .stderr(predicate::str::contains(
+                    "Skipping linking binary protostar, already provided by protostar",
+                ));
+
+            assert_bin(&sandbox, "protostar", Some("protostar/1.0.0/protostar"));
+            assert_bin(
+                &sandbox,
+                "protostarx",
+                Some("protostar/1.0.0/lib/protostarx"),
+            );
+        }
+
+        #[test]
+        fn keeps_shims_and_bins_provided_by_another_tool() {
+            let sandbox = create_backend_sandbox();
+
+            run(&sandbox, &["install", "protostar", "1.0.0"]);
+            run(&sandbox, &["install", "mock:protostar", "2.0.0"]);
+            run(&sandbox, &["uninstall", "mock:protostar", "2.0.0", "--yes"]);
+
+            assert!(has_shim(&sandbox, "protostar"));
+            assert!(has_shim(&sandbox, "protostarx"));
+            assert_bin(&sandbox, "protostar", Some("protostar/1.0.0/protostar"));
+            assert_bin(
+                &sandbox,
+                "protostarx",
+                Some("protostar/1.0.0/lib/protostarx"),
+            );
+        }
+
+        #[test]
+        fn keeps_shims_and_bins_provided_by_another_tool_when_installed_first() {
+            let sandbox = create_backend_sandbox();
+
+            run(&sandbox, &["install", "mock:protostar", "2.0.0"]);
+            run(&sandbox, &["install", "protostar", "1.0.0"]);
+            run(&sandbox, &["uninstall", "protostar", "1.0.0", "--yes"]);
+
+            // Owned by the uninstalled tool, as it's named after it
+            assert!(!has_shim(&sandbox, "protostar"));
+            assert_bin(&sandbox, "protostar", None);
+
+            // Owned by the backend tool, as it was linked first
+            assert!(has_shim(&sandbox, "protostarx"));
+            assert_bin(
+                &sandbox,
+                "protostarx",
+                Some("mock__protostar/2.0.0/lib/protostarx"),
+            );
+        }
+
+        #[test]
+        fn doesnt_repoint_bins_provided_by_another_tool() {
+            let sandbox = create_backend_sandbox();
+
+            run(&sandbox, &["install", "protostar", "1.0.0"]);
+            run(&sandbox, &["install", "mock:protostar", "1.1.0"]);
+            run(&sandbox, &["install", "mock:protostar", "1.2.0"]);
+
+            // Not the last version, so the bins are re-pointed to 1.1.0
+            run(&sandbox, &["uninstall", "mock:protostar", "1.2.0", "--yes"]);
+
+            assert!(has_shim(&sandbox, "protostar"));
+            assert!(has_shim(&sandbox, "protostarx"));
+            assert_bin(&sandbox, "protostar", Some("protostar/1.0.0/protostar"));
+            assert_bin(
+                &sandbox,
+                "protostarx",
+                Some("protostar/1.0.0/lib/protostarx"),
+            );
+        }
+    }
 }

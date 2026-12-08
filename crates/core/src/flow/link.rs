@@ -204,32 +204,19 @@ impl<'tool> Linker<'tool> {
             };
 
             // Skip bins for executables owned by a different tool. The registry
-            // is keyed by the bare executable name, so this naturally targets
-            // the primary `*`-bucket bins; versioned bins are uniquely named.
-            if let Some(entry) = self.shim_registry.get(&bin.name) {
-                let owned_by_this = match &entry.context {
-                    Some(owner) => owner == &self.tool.context,
-                    None => self.tool.context.id.as_str() == bin.name,
-                };
+            // is keyed by the bare executable name, so this targets the primary
+            // `*`-bucket bins, and not the versioned bins (like `tool-1`).
+            if let Some(owner) = self.get_other_owner(&bin.name) {
+                warn!(
+                    tool = self.tool.context.as_str(),
+                    exe = bin.name.as_str(),
+                    owner = owner,
+                    "Skipping linking binary {}, already provided by {}",
+                    color::file(&bin.name),
+                    color::id(owner)
+                );
 
-                if !owned_by_this {
-                    let owner = entry
-                        .context
-                        .as_ref()
-                        .map(|ctx| ctx.as_str())
-                        .unwrap_or(bin.name.as_str());
-
-                    warn!(
-                        tool = self.tool.context.as_str(),
-                        exe = bin.name.as_str(),
-                        owner = owner,
-                        "Skipping linking binary {}, already provided by {}",
-                        color::file(&bin.name),
-                        color::id(owner)
-                    );
-
-                    continue;
-                }
+                continue;
             }
 
             // Create a new product since we need to change the version for each bin
@@ -298,6 +285,10 @@ impl<'tool> Linker<'tool> {
             .locate_bins_with_manager(&bin_manager, None)
             .await?
         {
+            if self.is_owned_by_other_tool(&bin.name) {
+                continue;
+            }
+
             self.tool.proto.store.unlink_bin(&bin.path)?;
         }
 
@@ -337,6 +328,11 @@ impl<'tool> Linker<'tool> {
             .collect::<FxHashMap<_, _>>();
 
         for old_bin in &old_bins {
+            // Neither removed nor re-pointed
+            if self.is_owned_by_other_tool(&old_bin.name) {
+                continue;
+            }
+
             match new_bins_by_path.get(&old_bin.path) {
                 // Bucket no longer exists, remove the orphaned bin
                 None => {
@@ -375,9 +371,42 @@ impl<'tool> Linker<'tool> {
     #[instrument(skip(self))]
     pub async fn unlink_shims(&self) -> Result<(), ProtoLinkError> {
         for shim in Locator::new(self.tool, self.spec).locate_shims().await? {
+            if self.is_owned_by_other_tool(&shim.name) {
+                continue;
+            }
+
             self.tool.proto.store.remove_shim(&shim.path)?;
         }
 
         Ok(())
+    }
+
+    /// Return the tool that owns the executable name in the shims registry,
+    /// when it's not the current tool. A name without an entry isn't owned.
+    fn get_other_owner<'a>(&'a self, name: &'a str) -> Option<&'a str> {
+        self.shim_registry
+            .get(name)
+            .filter(|entry| !entry.is_owned_by(name, &self.tool.context))
+            .map(|entry| entry.get_owner(name))
+    }
+
+    /// Return true if the executable name is owned by another tool, in which
+    /// case its shim and bin must not be removed (or re-pointed), as both
+    /// tools provide an executable with that name (like `pnpm` and `npm:pnpm`).
+    fn is_owned_by_other_tool(&self, name: &str) -> bool {
+        let Some(owner) = self.get_other_owner(name) else {
+            return false;
+        };
+
+        debug!(
+            tool = self.tool.context.as_str(),
+            exe = name,
+            owner = owner,
+            "Not removing the shim or binary {}, as it's provided by {}",
+            color::file(name),
+            color::id(owner)
+        );
+
+        true
     }
 }
