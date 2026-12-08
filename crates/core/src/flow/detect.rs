@@ -221,12 +221,16 @@ impl<'tool> Detector<'tool> {
         &mut self,
         config_files: &[&ProtoConfigFile],
     ) -> Result<Option<UnresolvedVersionSpec>, ProtoDetectError> {
-        for file in config_files {
-            if let Some(version) = self.detect_from_proto_config(file)? {
-                return Ok(Some(version));
+        // Check every config of a directory before its ecosystem files,
+        // as an environment config comes before the base config
+        for (dir, dir_files) in group_by_dir(config_files) {
+            for file in dir_files {
+                if let Some(version) = self.detect_from_proto_config(file)? {
+                    return Ok(Some(version));
+                }
             }
 
-            if let Some(version) = self.detect_from_tool_ecosystem(file).await? {
+            if let Some(version) = self.detect_from_tool_ecosystem(dir).await? {
                 return Ok(Some(version));
             }
         }
@@ -258,9 +262,9 @@ impl<'tool> Detector<'tool> {
             return Ok(Some(version));
         }
 
-        // Then check the ecosystem
-        for file in config_files {
-            if let Some(version) = self.detect_from_tool_ecosystem(file).await? {
+        // Then check the ecosystem, once per directory
+        for (dir, _) in group_by_dir(config_files) {
+            if let Some(version) = self.detect_from_tool_ecosystem(dir).await? {
                 return Ok(Some(version));
             }
         }
@@ -294,12 +298,9 @@ impl<'tool> Detector<'tool> {
     #[instrument(skip(self))]
     async fn detect_from_tool_ecosystem(
         &mut self,
-        file: &ProtoConfigFile,
+        dir: &Path,
     ) -> Result<Option<UnresolvedVersionSpec>, ProtoDetectError> {
-        if let Some((version, file)) = self
-            .detect_version_from(file.path.parent().unwrap())
-            .await?
-        {
+        if let Some((version, file)) = self.detect_version_from(dir).await? {
             debug!(
                 tool = self.tool.context.as_str(),
                 version = version.to_string(),
@@ -314,4 +315,15 @@ impl<'tool> Detector<'tool> {
 
         Ok(None)
     }
+}
+
+/// Group config files by their directory, keeping their order of precedence.
+/// With an environment, a directory has an entry for its environment config
+/// and its base config, whether they exist or not.
+fn group_by_dir<'files, 'file>(
+    config_files: &'files [&'file ProtoConfigFile],
+) -> impl Iterator<Item = (&'files Path, &'files [&'file ProtoConfigFile])> {
+    config_files
+        .chunk_by(|a, b| a.path.parent() == b.path.parent())
+        .map(|files| (files[0].path.parent().unwrap(), files))
 }
