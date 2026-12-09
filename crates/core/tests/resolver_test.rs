@@ -1,6 +1,6 @@
+use proto_core::flow::resolve::{ProtoResolveError, Resolver, is_valid_alias_name};
 use proto_core::{
-    ProtoConfig, ProtoEnvironment, Tool, ToolContext, ToolSpec, flow::resolve::Resolver,
-    load_tool_from_locator,
+    ProtoConfig, ProtoEnvironment, Tool, ToolContext, ToolSpec, load_tool_from_locator,
 };
 use starbase_sandbox::create_empty_sandbox;
 use std::path::{Path, PathBuf};
@@ -24,9 +24,13 @@ async fn create_node(_root: &Path) -> Tool {
 // "stable" -> 5.0.0, "unstable" -> 6.0.0-rc.1, and "legacy" -> 4.10.15,
 // while `load_versions` returns 1.0.0 through 5.10.15 plus 6.0.0 pre-releases
 async fn create_mocked_tool(root: &Path) -> Tool {
+    // Load configs from the sandbox, not the current directory
+    let mut proto = ProtoEnvironment::new_testing(root).unwrap();
+    proto.working_dir = root.to_path_buf();
+
     load_tool_from_locator(
         ToolContext::parse("protostar").unwrap(),
-        ProtoEnvironment::new_testing(root).unwrap(),
+        proto,
         ProtoConfig::default()
             .builtin_plugins()
             .tools
@@ -897,6 +901,146 @@ mod resolver {
                 .unwrap();
 
             assert_eq!(result, VersionSpec::parse("5.10.15").unwrap());
+        }
+
+        async fn resolve_with_config_aliases(
+            aliases: &str,
+            seed: Option<(&str, &str)>,
+            value: &str,
+        ) -> Result<VersionSpec, ProtoResolveError> {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                format!("[tools.protostar.aliases]\n{aliases}"),
+            );
+
+            let tool = create_mocked_tool(sandbox.path()).await;
+
+            if let Some((scope, contents)) = seed {
+                seed_remote_versions(&tool, Some(scope), contents);
+            }
+
+            Resolver::new(&tool)
+                .resolve_version_candidate(
+                    &UnresolvedVersionSpec::parse(value).unwrap(),
+                    false,
+                    false,
+                )
+                .await
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn resolves_scope_and_major_as_a_config_alias() {
+            let result = resolve_with_config_aliases(r#""lts-20" = "1.2.3""#, None, "lts-20").await;
+
+            assert_eq!(result.unwrap(), VersionSpec::parse("1.2.3").unwrap());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn resolves_scope_major_and_minor_as_a_config_alias() {
+            let result =
+                resolve_with_config_aliases(r#""lts-20.1" = "2.3.4""#, None, "lts-20.1").await;
+
+            assert_eq!(result.unwrap(), VersionSpec::parse("2.3.4").unwrap());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn resolves_a_config_alias_that_points_to_another_alias() {
+            let result = resolve_with_config_aliases(
+                "\"lts-20\" = \"work\"\nwork = \"3.4.5\"",
+                None,
+                "lts-20",
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), VersionSpec::parse("3.4.5").unwrap());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn prefers_a_config_alias_over_the_plugins() {
+            let result = resolve_with_config_aliases(
+                r#""next-12" = "2.0.0""#,
+                Some((
+                    "next",
+                    r#"{
+                        "aliases": { "next-12": "1.2.3" },
+                        "versions": ["1.0.0", "1.2.3", "2.0.0"]
+                    }"#,
+                )),
+                "next-12",
+            )
+            .await;
+
+            assert_eq!(result.unwrap(), VersionSpec::parse("2.0.0").unwrap());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn still_resolves_scoped_requirements_when_no_config_alias_matches() {
+            let result = resolve_with_config_aliases(
+                r#""temurin-6" = "temurin-6.0.0""#,
+                Some((
+                    "temurin",
+                    r#"{
+                        "versions": ["temurin-5.0.0", "temurin-5.1.0", "temurin-6.0.0"]
+                    }"#,
+                )),
+                "temurin-5",
+            )
+            .await;
+
+            assert_eq!(
+                result.unwrap(),
+                VersionSpec::parse("temurin-5.1.0").unwrap()
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn does_not_apply_config_aliases_to_excluding_operators() {
+            for value in ["!=lts-20", "<lts-20"] {
+                let result =
+                    resolve_with_config_aliases(r#""lts-20" = "1.2.3""#, None, value).await;
+
+                assert!(result.is_err(), "expected {value} to not resolve");
+            }
+        }
+    }
+
+    mod alias_names {
+        use super::*;
+
+        #[test]
+        fn accepts_names_looked_up_as_aliases() {
+            for name in [
+                "work", "my-alias", "a1", "lts/iron", "latest", "stable", "lts-20", "lts-20.1",
+                "next-12",
+            ] {
+                assert!(is_valid_alias_name(name), "expected {name} to be valid");
+            }
+        }
+
+        #[test]
+        fn rejects_names_read_as_versions() {
+            for name in [
+                "",
+                "x",
+                "X",
+                "*",
+                "v1",
+                "v1.2",
+                "1",
+                "1.2",
+                "1.2.3",
+                "^1",
+                "~1",
+                ">=1",
+                "canary",
+                "lts-20.1.2",
+                "lts-x",
+                "1 || 2",
+                "-work",
+            ] {
+                assert!(!is_valid_alias_name(name), "expected {name} to be invalid");
+            }
         }
     }
 

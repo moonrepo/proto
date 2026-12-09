@@ -403,39 +403,59 @@ impl<'tool> Resolver<'tool> {
     }
 
     // Some requirements like `next-12` are actually aliases for a specific version,
-    // and should not be treated as a scoped requirement like `~next-12`. Only
-    // operators that match the alias's own versions apply, as resolving `!=next-12`
-    // or `<next-12` to the alias would do the opposite of what was requested.
+    // and should not be treated as a scoped requirement like `~next-12`. The
+    // alias may be defined by the plugin, or in the tool's config.
     fn is_scoped_req_an_alias(&self, candidate: &UnresolvedVersionSpec) -> Option<String> {
-        match candidate {
-            UnresolvedVersionSpec::Requirement(req)
-                if matches!(req.op, Op::Tilde | Op::Exact | Op::Wildcard) =>
-            {
-                let mut alias = String::new();
+        get_scoped_alias_names(candidate)
+            .into_iter()
+            .find(|alias| self.data.has_alias(alias))
+    }
+}
 
-                if let Some(scope) = &req.scope {
-                    alias.push_str(scope);
+/// Return the alias names that a scoped requirement (like `next-12` or
+/// `next-12.3`) may refer to, in the order they're checked. Only operators
+/// that match the alias's own versions apply, as resolving `!=next-12` or
+/// `<next-12` to the alias would do the opposite of what was requested.
+fn get_scoped_alias_names(candidate: &UnresolvedVersionSpec) -> Vec<String> {
+    let mut names = vec![];
 
-                    if let Some(major) = &req.major {
-                        alias.push_str(&format!("-{major}"));
-                    }
+    if let UnresolvedVersionSpec::Requirement(req) = candidate
+        && matches!(req.op, Op::Tilde | Op::Exact | Op::Wildcard)
+        && let Some(scope) = &req.scope
+    {
+        let mut alias = scope.to_string();
 
-                    if self.data.aliases.contains_key(&alias) {
-                        return Some(alias);
-                    }
-
-                    if let Some(minor) = &req.minor {
-                        alias.push_str(&format!(".{minor}"));
-                    }
-
-                    if self.data.aliases.contains_key(&alias) {
-                        return Some(alias);
-                    }
-                }
-
-                None
-            }
-            _ => None,
+        if let Some(major) = &req.major {
+            alias.push_str(&format!("-{major}"));
         }
+
+        names.push(alias.clone());
+
+        if let Some(minor) = &req.minor {
+            alias.push_str(&format!(".{minor}"));
+            names.push(alias);
+        }
+    }
+
+    names
+}
+
+/// Return true if the name can be used as an alias, like in a config's
+/// `[tools.*.aliases]`. A version is first parsed as a version, requirement,
+/// or range, and only then as an alias, so names like `v1` or `x` are never
+/// looked up as an alias, nor is `canary`. The exceptions are scoped
+/// requirements like `lts-20` or `lts-20.1`, which are resolved to an alias
+/// of the same name when one exists.
+pub fn is_valid_alias_name(name: &str) -> bool {
+    let Ok(spec) = UnresolvedVersionSpec::parse(name) else {
+        return false;
+    };
+
+    match &spec {
+        UnresolvedVersionSpec::Alias(alias) => alias == name,
+        UnresolvedVersionSpec::Requirement(_) => get_scoped_alias_names(&spec)
+            .iter()
+            .any(|alias| alias == name),
+        _ => false,
     }
 }

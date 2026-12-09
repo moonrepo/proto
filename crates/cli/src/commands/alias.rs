@@ -1,9 +1,8 @@
 use crate::error::ProtoCliError;
 use crate::session::{ProtoSession, SessionResult};
 use clap::Args;
-use proto_core::{
-    PinLocation, ToolContext, ToolSpec, UnresolvedVersionSpec, cfg, version_spec::parse_alias,
-};
+use proto_core::flow::resolve::is_valid_alias_name;
+use proto_core::{PinLocation, ToolContext, ToolSpec, UnresolvedVersionSpec, cfg};
 use starbase_console::ui::*;
 use starbase_styles::encode_style_tags;
 use tracing::instrument;
@@ -31,7 +30,7 @@ pub async fn alias(session: ProtoSession, args: AliasArgs) -> SessionResult {
         return Err(ProtoCliError::AliasNoMatchingToVersion.into());
     }
 
-    if parse_alias(&args.alias).is_err() {
+    if !is_valid_alias_name(&args.alias) {
         return Err(ProtoCliError::AliasInvalidName {
             alias: args.alias.clone(),
         }
