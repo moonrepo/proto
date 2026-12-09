@@ -226,3 +226,45 @@ mod link_bin {
         assert!(store.link_bin(&bin_path, &src_path).is_err());
     }
 }
+
+mod create_inventory {
+    use super::*;
+    use proto_core::Id;
+    use proto_core::layout::ProtoLayoutError;
+    use proto_pdk_api::ToolInventoryOptions;
+
+    #[test]
+    fn creates_a_directory_per_id() {
+        let sandbox = create_empty_sandbox();
+        let store = Store::new(sandbox.path());
+
+        for (id, name) in [
+            ("node", "node"),
+            ("npm__foo", "npm__foo"),
+            ("-node-", "node"),
+        ] {
+            let inventory = store
+                .create_inventory(&Id::raw(id), &ToolInventoryOptions::default())
+                .unwrap();
+
+            assert_eq!(inventory.dir, store.inventory_dir.join(name));
+            assert_eq!(inventory.temp_dir, store.temp_dir.join(name));
+        }
+    }
+
+    #[test]
+    fn errors_for_ids_without_a_directory_name() {
+        let sandbox = create_empty_sandbox();
+        let store = Store::new(sandbox.path());
+
+        // These would otherwise use the directory of every tool
+        for id in [".", "..", "-", "@-", "*", "-.-"] {
+            let result = store.create_inventory(&Id::raw(id), &ToolInventoryOptions::default());
+
+            assert!(
+                matches!(result, Err(ProtoLayoutError::InvalidDirName { .. })),
+                "expected {id} to error"
+            );
+        }
+    }
+}

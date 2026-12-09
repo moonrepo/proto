@@ -16,6 +16,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
 use tracing::{debug, instrument};
 
+/// Encode a value (like a tool identifier) into a directory name. Errors when
+/// nothing remains, like for `.`, `..`, or `-`, as an empty name refers to the
+/// parent directory itself, which holds the directories of every other tool.
+pub fn encode_dir_name(value: impl AsRef<str>) -> Result<String, ProtoLayoutError> {
+    let value = value.as_ref();
+    let name = path::encode_component(value);
+
+    if name.is_empty() {
+        return Err(ProtoLayoutError::InvalidDirName {
+            value: value.to_owned(),
+        });
+    }
+
+    Ok(name)
+}
+
 /// Create a unique path alongside a bin, to create it at before renaming it
 /// into place. The name is hidden, and differs for every process and call.
 fn create_temp_bin_path(bin_path: &Path) -> PathBuf {
@@ -107,13 +123,14 @@ impl Store {
         id: &Id,
         config: &ToolInventoryOptions,
     ) -> Result<Inventory, ProtoLayoutError> {
-        let dir = self.inventory_dir.join(path::encode_component(id));
+        let name = encode_dir_name(id)?;
+        let dir = self.inventory_dir.join(&name);
 
         Ok(Inventory {
             manifest: ToolManifest::load_from(&dir)?,
             dir,
             dir_original: None,
-            temp_dir: self.temp_dir.join(path::encode_component(id)),
+            temp_dir: self.temp_dir.join(name),
             config: config.to_owned(),
         })
     }

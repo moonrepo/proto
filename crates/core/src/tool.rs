@@ -3,7 +3,7 @@ use crate::env::ProtoEnvironment;
 use crate::helpers::get_proto_version;
 use crate::host::create_proto_host_functions;
 use crate::id::Id;
-use crate::layout::Inventory;
+use crate::layout::{Inventory, encode_dir_name};
 use crate::lockfile::LockRecord;
 use crate::tool_context::ToolContext;
 use crate::tool_error::ProtoToolError;
@@ -492,8 +492,8 @@ impl Tool {
             .proto
             .store
             .backends_dir
-            .join(path::encode_component(backend)) // asdf
-            .join(path::encode_component(&backend_id)); // node
+            .join(encode_dir_name(backend)?) // asdf
+            .join(encode_dir_name(&backend_id)?); // node
         let update_perms = !backend_dir.exists();
         let config = self.proto.load_config()?;
 
