@@ -1131,3 +1131,50 @@ python 3.12.1  main   2023-12-08 10:00:00
         assert_eq!(packages.len(), 2);
     }
 }
+
+mod package_arguments {
+    use super::*;
+
+    #[test]
+    fn errors_for_a_name_that_starts_with_a_dash() {
+        let pm = System::with_manager(SystemPackageManager::Apt);
+        let cfg = SystemDependency::names(["foo", "--allow-unauthenticated"]).to_config();
+
+        assert!(matches!(
+            pm.get_install_packages_command(&[cfg], false),
+            Err(Error::InvalidPackageArgument(name)) if name == "--allow-unauthenticated"
+        ));
+    }
+
+    #[test]
+    fn errors_for_a_version_that_starts_with_a_dash() {
+        let pm = System::with_manager(SystemPackageManager::Choco);
+        let mut cfg = one_dep();
+        cfg.version = Some("-force".into());
+
+        assert!(matches!(
+            pm.get_install_package_command(&cfg, false),
+            Err(Error::InvalidPackageArgument(version)) if version == "-force"
+        ));
+    }
+
+    #[test]
+    fn allows_dashes_within_names() {
+        let pm = System::with_manager(SystemPackageManager::Apt);
+        let cfg = SystemDependency::names(["g++", "libglib2.0-dev"]).to_config();
+
+        assert_eq!(
+            pm.get_install_packages_command(&[cfg], false)
+                .unwrap()
+                .unwrap(),
+            vec![
+                "apt",
+                "install",
+                "--install-recommends",
+                "g++",
+                "libglib2.0-dev",
+                "-y"
+            ]
+        );
+    }
+}

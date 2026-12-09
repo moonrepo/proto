@@ -482,11 +482,63 @@ impl Builder<'_> {
 
 // STEP 1
 
+#[derive(Debug, PartialEq)]
 enum InstallSystemDepsChoice {
     NoAndAbort = 0,
     NoButContinue = 1,
     Yes = 2,
     YesButElevated = 3,
+}
+
+/// Return the default choice for installing missing system packages. When
+/// installing multiple tools, which can't prompt, packages are only installed
+/// in CI with elevated privileges, and otherwise a build is tried anyways.
+/// Package managers (other than Homebrew) require root, so they're run with
+/// elevated privileges, unless already root.
+fn get_default_install_choice(
+    skip_ui: bool,
+    ci: bool,
+    can_elevate: bool,
+    root: bool,
+) -> InstallSystemDepsChoice {
+    if skip_ui && !(ci && can_elevate) {
+        InstallSystemDepsChoice::NoButContinue
+    } else if can_elevate && !root {
+        InstallSystemDepsChoice::YesButElevated
+    } else {
+        InstallSystemDepsChoice::Yes
+    }
+}
+
+fn is_root() -> bool {
+    #[cfg(unix)]
+    {
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Return the arguments to run a package manager command with. When its
+/// prompts can't be answered, apt is run through `env` with
+/// `DEBIAN_FRONTEND=noninteractive`, so that packages like `tzdata` don't
+/// wait for input, as `sudo` and `doas` don't pass the environment through.
+fn get_package_manager_args(
+    pm: SystemPackageManager,
+    args: Vec<String>,
+    can_prompt: bool,
+) -> Vec<String> {
+    if pm == SystemPackageManager::Apt && !can_prompt {
+        ["env".into(), "DEBIAN_FRONTEND=noninteractive".into()]
+            .into_iter()
+            .chain(args)
+            .collect()
+    } else {
+        args
+    }
 }
 
 impl Builder<'_> {
@@ -632,23 +684,17 @@ impl Builder<'_> {
             SelectOption::new("Yes, as current user"),
         ];
 
-        // When installing multiple tools, we can't prompt the user to install
-        // deps, but we should try to build anyways
-        let mut default_index = if self.options.skip_ui {
-            InstallSystemDepsChoice::NoButContinue
-        } else {
-            InstallSystemDepsChoice::Yes
-        };
+        let default_index = get_default_install_choice(
+            self.options.skip_ui,
+            is_ci(),
+            elevated_command.is_some(),
+            is_root(),
+        );
 
         if let Some(sudo) = elevated_command {
             select_options.push(SelectOption::new(format!(
                 "Yes, with elevated privileges ({sudo})"
             )));
-
-            // Always run with elevated in CI
-            if is_ci() {
-                default_index = InstallSystemDepsChoice::YesButElevated;
-            }
         }
 
         match self
@@ -671,11 +717,15 @@ impl Builder<'_> {
             _ => {}
         }
 
+        // Output is piped when installing multiple tools
+        let can_prompt = !self.options.skip_prompts && !self.options.skip_ui;
+
         // 3) Update the current registry index
-        if let Some(mut index_args) = self
+        if let Some(index_args) = self
             .get_system()
             .get_update_index_command(!self.options.skip_prompts)?
         {
+            let mut index_args = get_package_manager_args(pm, index_args, can_prompt);
             let _lock = self.acquire_lock(&pm).await;
 
             self.render_checkpoint("Updating package manager index")?;
@@ -699,10 +749,11 @@ impl Builder<'_> {
             .collect::<Vec<_>>();
 
         // 4) Install the missing packages
-        if let Some(mut install_args) = self
+        if let Some(install_args) = self
             .get_system()
             .get_install_packages_command(&dep_configs, !self.options.skip_prompts)?
         {
+            let mut install_args = get_package_manager_args(pm, install_args, can_prompt);
             let _lock = self.acquire_lock(&pm).await;
 
             self.render_checkpoint(format!("Installing <shell>{pm}</shell> packages"))?;
@@ -1209,5 +1260,108 @@ impl Builder<'_> {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod default_install_choice {
+        use super::*;
+
+        #[test]
+        fn elevates_when_not_root() {
+            assert_eq!(
+                get_default_install_choice(false, false, true, false),
+                InstallSystemDepsChoice::YesButElevated
+            );
+            assert_eq!(
+                get_default_install_choice(false, true, true, false),
+                InstallSystemDepsChoice::YesButElevated
+            );
+        }
+
+        #[test]
+        fn doesnt_elevate_when_root() {
+            assert_eq!(
+                get_default_install_choice(false, false, true, true),
+                InstallSystemDepsChoice::Yes
+            );
+            assert_eq!(
+                get_default_install_choice(false, true, true, true),
+                InstallSystemDepsChoice::Yes
+            );
+        }
+
+        #[test]
+        fn doesnt_elevate_without_an_elevated_program() {
+            // Homebrew, Windows, or no `sudo` or `doas`
+            assert_eq!(
+                get_default_install_choice(false, false, false, false),
+                InstallSystemDepsChoice::Yes
+            );
+        }
+
+        #[test]
+        fn only_installs_multiple_tools_in_ci_with_an_elevated_program() {
+            assert_eq!(
+                get_default_install_choice(true, false, true, false),
+                InstallSystemDepsChoice::NoButContinue
+            );
+            assert_eq!(
+                get_default_install_choice(true, true, false, false),
+                InstallSystemDepsChoice::NoButContinue
+            );
+            assert_eq!(
+                get_default_install_choice(true, true, true, false),
+                InstallSystemDepsChoice::YesButElevated
+            );
+            assert_eq!(
+                get_default_install_choice(true, true, true, true),
+                InstallSystemDepsChoice::Yes
+            );
+        }
+    }
+
+    mod package_manager_args {
+        use super::*;
+
+        fn args() -> Vec<String> {
+            vec!["apt".into(), "install".into(), "foo".into(), "-y".into()]
+        }
+
+        #[test]
+        fn runs_apt_through_env_when_it_cant_prompt() {
+            assert_eq!(
+                get_package_manager_args(SystemPackageManager::Apt, args(), false),
+                [
+                    "env",
+                    "DEBIAN_FRONTEND=noninteractive",
+                    "apt",
+                    "install",
+                    "foo",
+                    "-y"
+                ]
+            );
+        }
+
+        #[test]
+        fn runs_apt_as_is_when_it_can_prompt() {
+            assert_eq!(
+                get_package_manager_args(SystemPackageManager::Apt, args(), true),
+                args()
+            );
+        }
+
+        #[test]
+        fn runs_other_package_managers_as_is() {
+            let args = vec!["dnf".to_owned(), "install".into(), "foo".into()];
+
+            assert_eq!(
+                get_package_manager_args(SystemPackageManager::Dnf, args.clone(), false),
+                args
+            );
+        }
     }
 }

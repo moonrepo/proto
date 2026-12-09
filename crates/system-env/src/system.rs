@@ -210,6 +210,17 @@ impl System {
         let mut args = vec![];
 
         for dep in dep_config.get_package_names(pm)? {
+            // Arguments are passed without a shell, but one that starts with
+            // `-` would be an option of the package manager (or `sudo`)
+            for value in [Some(&dep), dep_config.version.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                if value.starts_with('-') {
+                    return Err(Error::InvalidPackageArgument(value.to_owned()));
+                }
+            }
+
             if let Some(ver) = &dep_config.version {
                 match &pm_config.version_arg {
                     VersionArgument::None => {
