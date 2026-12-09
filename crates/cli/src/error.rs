@@ -243,6 +243,17 @@ pub enum ProtoCliError {
     #[error("Failed to upgrade proto, {} binary could not be located after download!", .bin.style(Style::Shell))]
     UpgradeFailed { bin: String },
 
+    #[diagnostic(
+        code(proto::commands::upgrade::unmanaged),
+        help = "Upgrade it with the package manager that installed it, or reinstall proto with an install script from https://moonrepo.dev/docs/proto/install"
+    )]
+    #[error(
+        "Unable to upgrade proto, as the running executable {} is outside of {}, where proto upgrades itself.",
+        .exe.style(Style::Path),
+        .bin_dir.style(Style::Path),
+    )]
+    UpgradeUnmanagedExe { exe: PathBuf, bin_dir: PathBuf },
+
     #[diagnostic(code(proto::commands::upgrade::offline))]
     #[error("Upgrading proto requires an internet connection!")]
     UpgradeRequiresInternet,
