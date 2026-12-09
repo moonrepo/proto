@@ -1,3 +1,4 @@
+use crate::details::SystemDistro;
 use crate::error::Error;
 use crate::pm_vendor::*;
 use serde::{Deserialize, Serialize};
@@ -37,24 +38,38 @@ impl SystemPackageManager {
     /// Detect the package manager from the current system environment
     /// using the following rules:
     ///
-    /// - On Linux, parses `/etc/os-release`.
+    /// - On Linux, maps the distribution in the `os-release` file (see
+    ///   [`SystemPackageManager::from_distro`]), and otherwise checks for
+    ///   commands on `PATH`.
     /// - On MacOS and BSD, checks for commands on `PATH`.
     /// - On Windows, checks for programs on `PATH`, using `PATHEXT`.
     pub fn detect() -> Result<Self, Error> {
         #[cfg(target_os = "linux")]
         {
-            let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+            use crate::is_command_on_path;
 
-            if let Some(id) = release.lines().find(|l| l.starts_with("ID=")) {
-                return match id[3..].trim_matches('"') {
-                    "debian" | "ubuntu" | "pop-os" | "deepin" | "elementary OS" | "kali"
-                    | "linuxmint" => Ok(SystemPackageManager::Apt),
-                    "arch" | "manjaro" => Ok(SystemPackageManager::Pacman),
-                    "centos" | "redhat" | "rhel" => Ok(SystemPackageManager::Yum),
-                    "fedora" => Ok(SystemPackageManager::Dnf),
-                    "alpine" => Ok(SystemPackageManager::Apk),
-                    name => Err(Error::UnknownPackageManager(name.to_owned())),
-                };
+            let distro = SystemDistro::detect();
+
+            if let Some(pm) = distro.as_ref().and_then(Self::from_distro) {
+                return Ok(pm);
+            }
+
+            // `apt-get` instead of `apt`, as old JDKs have an `apt` command,
+            // and `dnf` before `yum`, as both are available on Fedora
+            for (command, pm) in [
+                ("apt-get", SystemPackageManager::Apt),
+                ("dnf", SystemPackageManager::Dnf),
+                ("yum", SystemPackageManager::Yum),
+                ("pacman", SystemPackageManager::Pacman),
+                ("apk", SystemPackageManager::Apk),
+            ] {
+                if is_command_on_path(command) {
+                    return Ok(pm);
+                }
+            }
+
+            if let Some(distro) = distro {
+                return Err(Error::UnknownPackageManager(distro.id));
             }
         }
 
@@ -99,6 +114,26 @@ impl SystemPackageManager {
         }
 
         Err(Error::MissingPackageManager)
+    }
+
+    /// Return the package manager of a Linux distribution, by its identifier,
+    /// or otherwise the first identifier it's like (the `ID_LIKE` field), so
+    /// that derived distributions, like Rocky Linux and Pop!_OS, are matched.
+    /// Returns none if no identifier is known.
+    pub fn from_distro(distro: &SystemDistro) -> Option<Self> {
+        [&distro.id]
+            .into_iter()
+            .chain(&distro.id_like)
+            .find_map(|id| match id.as_str() {
+                "debian" | "ubuntu" | "linuxmint" | "pop" | "elementary" | "deepin" | "kali" => {
+                    Some(SystemPackageManager::Apt)
+                }
+                "arch" | "manjaro" => Some(SystemPackageManager::Pacman),
+                "rhel" | "centos" => Some(SystemPackageManager::Yum),
+                "fedora" => Some(SystemPackageManager::Dnf),
+                "alpine" => Some(SystemPackageManager::Apk),
+                _ => None,
+            })
     }
 
     /// Return vendor configuration for the current package manager.
