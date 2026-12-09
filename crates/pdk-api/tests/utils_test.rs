@@ -20,6 +20,9 @@ mod extract_version_from_file {
             "",
             "  \n\n",
             "# only a comment",
+            "\u{FEFF}20.18.0\n",
+            "\u{FEFF}# pinned for CI\n20",
+            "\u{FEFF}",
         ] {
             std::fs::write(&path, content).unwrap();
 
@@ -84,6 +87,9 @@ mod extract_version_from_text {
             ("lts/* // LTS", "lts/*"),
             (">=18 <20 # range", ">=18 <20"),
             ("\t3.12.1\r\n", "3.12.1"),
+            ("\u{FEFF}20.18.0", "20.18.0"),
+            ("\u{FEFF}20.18.0\r\n", "20.18.0"),
+            ("\u{FEFF}# pinned for CI\n20", "20"),
         ] {
             assert_eq!(
                 extract_version_from_text(content),
@@ -101,6 +107,8 @@ mod extract_version_from_text {
             "# only a comment",
             "// only a comment",
             "  # indented\n  // indented",
+            "\u{FEFF}",
+            "\u{FEFF}\n# only a comment",
         ] {
             assert_eq!(extract_version_from_text(content), None, "for {content:?}");
         }
