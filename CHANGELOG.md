@@ -161,6 +161,7 @@
 - Fixed trust for a path that no longer exists only being removed by `proto clean`, so a different repository cloned at that path later was trusted. `proto trust` now removes it too, and its help explains that trust is recorded by path.
 - Fixed a home directory reached through a symlink (like `HOME=/home/me` where `/home` links to `/data/home`) not being recognized on Unix. `~/.prototools` was treated as a project config, so it had to be trusted before its `[env]`, plugins, and most settings applied (with a warning on every command, and every prompt with activation), configs in the directories above the home directory were loaded, and `proto pin` could write to it. The same applied to a symlinked `PROTO_HOME`.
 - Fixed the `auto-clean` setting running a full clean (which loads every installed tool) after each `proto activate`, so on every prompt with activation. It now only runs after `proto install`, `outdated`, `regen` and `status`.
+- Fixed `proto upgrade <version>` failing when the latest version of proto couldn't be looked up (like when the GitHub API's rate limit was reached), although the version to install was given. The latest version is now only looked up without a version, or for JSON output, which includes it.
 
 #### ⚙️ Internal
 

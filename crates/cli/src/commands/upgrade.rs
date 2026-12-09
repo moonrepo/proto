@@ -38,14 +38,28 @@ pub async fn upgrade(session: ProtoSession, args: UpgradeArgs) -> SessionResult 
         return Err(ProtoCliError::UpgradeRequiresInternet.into());
     }
 
-    let latest_version = fetch_latest_version(&session.env).await?;
-    let latest = latest_version.to_string();
-
     let current_version = session.cli_version.clone();
     let current = current_version.to_string();
 
+    // An explicit target doesn't need the latest version, so only look it up
+    // for the JSON output, which includes it
     let has_explicit_target = args.target.is_some();
-    let target_version = args.target.unwrap_or(latest_version);
+    let (target_version, latest_version) = match args.target {
+        Some(target) => {
+            let latest = if session.is_json_format() {
+                Some(fetch_latest_version(&session.env).await?)
+            } else {
+                None
+            };
+
+            (target, latest)
+        }
+        None => {
+            let latest = fetch_latest_version(&session.env).await?;
+
+            (latest.clone(), Some(latest))
+        }
+    };
     let target = target_version.to_string();
 
     debug!(
@@ -62,7 +76,9 @@ pub async fn upgrade(session: ProtoSession, args: UpgradeArgs) -> SessionResult 
         session.console.write_json_for_format(UpgradeOutput {
             available: !not_available,
             current_version: current,
-            latest_version: latest,
+            latest_version: latest_version
+                .map(|version| version.to_string())
+                .unwrap_or_default(),
             target_version: target,
         })?;
 
