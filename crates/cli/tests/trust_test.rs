@@ -294,6 +294,22 @@ customtool = "file://./custom.wasm"
         }
 
         #[test]
+        fn ignores_relative_trusted_paths() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", CONFIG);
+
+            // Would trust whichever directory a command runs in
+            let activation = activate_in(&sandbox, Path::new(""), &[("PROTO_TRUSTED_PATHS", ".")]);
+
+            assert_untrusted(&activation);
+            assert!(
+                activation
+                    .stderr
+                    .contains("Ignoring . in PROTO_TRUSTED_PATHS, as it's a relative path")
+            );
+        }
+
+        #[test]
         fn ignores_trusted_paths_set_by_a_previous_activation() {
             let sandbox = create_empty_proto_sandbox();
             sandbox.create_file(".prototools", CONFIG);
