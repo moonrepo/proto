@@ -7,7 +7,7 @@ use iocraft::element;
 use proto_core::flow::lock::Locker;
 use proto_core::flow::manage::Manager;
 use proto_core::flow::resolve::Resolver;
-use proto_core::{ProtoConfigError, Tool, ToolContext, ToolSpec};
+use proto_core::{ProtoConfigError, Tool, ToolContext, ToolSpec, UnresolvedVersionSpec};
 use starbase_console::ui::*;
 use starbase_utils::fs;
 use tracing::{debug, instrument};
@@ -38,10 +38,11 @@ fn unpin_version(session: &ProtoSession, args: &UninstallArgs) -> Result<(), Pro
                     .get(args.context.as_str())
                     .and_then(|item| item.as_str())
                     && (args.spec.is_none()
-                        || args
-                            .spec
-                            .as_ref()
-                            .is_some_and(|spec| spec.to_string() == version))
+                        || args.spec.as_ref().is_some_and(|spec| {
+                            // Compare parsed, as the same requirement may be
+                            // written differently, like `20` and `~20`
+                            UnresolvedVersionSpec::parse(version).is_ok_and(|req| req == spec.req)
+                        }))
                 {
                     doc.as_table_mut().remove(args.context.as_str());
                 }

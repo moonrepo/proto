@@ -162,6 +162,61 @@ mod uninstall {
         );
     }
 
+    #[test]
+    fn unpins_from_config_when_written_differently() {
+        // The same requirement, written with and without its operator
+        for (pinned, arg) in [("1", "~1"), ("~1", "1"), ("1.0", "~1.0")] {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", format!(r#"protostar = "{pinned}""#));
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg(arg);
+                })
+                .success();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("uninstall").arg("protostar").arg(arg).arg("--yes");
+                })
+                .success();
+
+            assert_eq!(
+                std::fs::read_to_string(sandbox.path().join(".prototools")).unwrap(),
+                "",
+                "for {pinned} and {arg}"
+            );
+        }
+    }
+
+    #[test]
+    fn doesnt_unpin_a_different_version() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file(".prototools", r#"protostar = "2""#);
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("install").arg("protostar").arg("1.0.0");
+            })
+            .success();
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("uninstall")
+                    .arg("protostar")
+                    .arg("1.0.0")
+                    .arg("--yes");
+            })
+            .success();
+
+        assert_eq!(
+            std::fs::read_to_string(sandbox.path().join(".prototools"))
+                .unwrap()
+                .trim(),
+            r#"protostar = "2""#
+        );
+    }
+
     #[allow(deprecated)]
     #[cfg(not(windows))]
     #[test]
