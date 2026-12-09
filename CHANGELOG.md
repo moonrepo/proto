@@ -153,6 +153,7 @@
 - Fixed a version with surrounding whitespace, like `" canary "`, being read as an alias named `canary` instead of a canary release.
 - Fixed a tool or backend with an identifier like `.`, `..`, or `-` (or a plugin that chose one as its directory name) using `~/.proto/tools` or `~/.proto/backends/<backend>` itself as its directory, which holds the installs of every other tool. These identifiers now fail with an error when the tool is loaded.
 - Fixed an invalid `PROTO_OFFLINE_TIMEOUT` (like `1s`) crashing proto. It now warns and uses the default of 750 milliseconds.
+- Fixed an install retrying forever, using a full CPU core, when its temporary directory couldn't be created. It now pauses between attempts, and fails after 5 seconds.
 - Fixed a home directory reached through a symlink (like `HOME=/home/me` where `/home` links to `/data/home`) not being recognized on Unix. `~/.prototools` was treated as a project config, so it had to be trusted before its `[env]`, plugins, and most settings applied (with a warning on every command, and every prompt with activation), configs in the directories above the home directory were loaded, and `proto pin` could write to it. The same applied to a symlinked `PROTO_HOME`.
 - Fixed the `auto-clean` setting running a full clean (which loads every installed tool) after each `proto activate`, so on every prompt with activation. It now only runs after `proto install`, `outdated`, `regen` and `status`.
 

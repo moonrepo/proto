@@ -12,7 +12,16 @@ use proto_pdk_api::{InstallStrategy, PluginFunction, SyncManifestInput, SyncMani
 use starbase_styles::color;
 use starbase_utils::fs::{self, FsError};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 use tracing::{debug, instrument, warn};
+
+/// How long to wait between attempts to lock an install's temporary
+/// directory, while another process is removing it.
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+
+/// How long to keep retrying to lock an install's temporary directory,
+/// before failing with the last error.
+const LOCK_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[allow(clippy::large_enum_variant)]
 enum InstallOutcome {
@@ -58,18 +67,31 @@ impl<'tool> Manager<'tool> {
         // the tail end of this method, or from `cleanup`), failing as
         // `NotFound` or `InvalidArgument` (macOS) when the removal wins the
         // open, or as `RequireDir` when it wins the directory probe, so retry
-        // until the lock file sticks.
+        // until the lock file sticks. Waiting for the lock itself isn't an
+        // error, so the time limit only applies to these failures, which
+        // otherwise repeat forever when the directory can never be created.
+        let lock_started = Instant::now();
+
         let mut install_lock = loop {
-            match fs::lock_directory(&temp_dir) {
+            let error = match fs::lock_directory(&temp_dir) {
                 Ok(lock) => break lock,
-                Err(FsError::Create { error, .. })
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
-                    ) => {}
-                Err(FsError::RequireDir { .. }) => {}
-                Err(error) => return Err(error.into()),
+                Err(error) => error,
+            };
+
+            let retry = match &error {
+                FsError::Create { error, .. } => matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+                ),
+                FsError::RequireDir { .. } => true,
+                _ => false,
+            };
+
+            if !retry || lock_started.elapsed() >= LOCK_RETRY_TIMEOUT {
+                return Err(error.into());
             }
+
+            tokio::time::sleep(LOCK_RETRY_INTERVAL).await;
         };
 
         let result = async {
