@@ -173,6 +173,7 @@
 - Fixed `proto setup` on Windows changing the type of the user's `PATH` registry value to one that expands variables (`REG_EXPAND_SZ`). Its type is now kept.
 - Fixed `proto setup` on Windows not notifying other programs that the user's `PATH` changed, so terminals started from Explorer (like from the Start menu or taskbar) didn't have proto on `PATH` until signing out. It now broadcasts the change, like the environment variables dialog does.
 - Fixed building from source (`--build`) not detecting the system package manager on Linux distributions that are derived from another one, like Rocky Linux, AlmaLinux, Oracle Linux, Amazon Linux, and Pop!_OS, so system dependencies were silently not installed, and the build failed later. It now also checks the distributions in the `ID_LIKE` field of `os-release`, then the package managers on `PATH`, and warns when none was detected.
+- Fixed building from source (`--build`) not finding installed system packages whose name contains `+`, `.`, or `@`, like `g++`, `libstdc++6`, `libglib2.0-dev`, and `openssl@3`, or whose architecture isn't one of 4, like `noarch`, so they were installed again on every build. Installed versions are also compared without their epoch and distribution revision, which made `1:2.38.1-5` count as `1`, and `2.38.1-5` as a pre-release that doesn't satisfy `>=2.38.1`. Scoop's list of installed packages is now parsed too.
 
 #### ⚙️ Internal
 

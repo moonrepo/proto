@@ -14,22 +14,33 @@ pub struct ListParser {
 }
 
 impl ListParser {
+    /// Create a parser for the lines of a "list installed packages" command,
+    /// from a pattern with the following placeholders:
+    ///
+    /// - `<package>` - The package name, like `g++`, `libglib2.0-dev`, or
+    ///   `openssl@3`.
+    /// - `<version>` - The installed version, with an optional epoch (`1:`),
+    ///   of which only the upstream version (`1.2.3`) is captured, without
+    ///   distribution revisions or build metadata (`-1ubuntu2`, `-r0`, `_1`).
+    /// - `<distro>` - The distribution channels of the package, like
+    ///   `stable,now`.
+    /// - `<arch>` - The architecture of the package, like `x86_64` or `noarch`.
     pub fn new(pattern: &str) -> Self {
         let pattern = pattern
-            .replace("<package>", "(?<package>[a-zA-Z0-9-_]+)")
-            .replace(
-                "<version>",
-                "(?<version>(\\d+)(\\.\\d+)?(\\.\\d+)?(-[a-z0-9-_+.]+)?)",
-            )
-            .replace("<distro>", "(?<distro>[a-zA-Z0-9-_,]+)")
-            .replace("<tag>", "(?<tag>@[0-9.]+)?")
-            .replace("<arch>", "(x86_64|amd64|aarch64|arm64)");
+            .replace("<package>", "(?<package>[A-Za-z0-9@+._-]+)")
+            .replace("<version>", "(?:\\d+:)?(?<version>\\d+(?:\\.\\d+)*)")
+            .replace("<distro>", "(?<distro>[A-Za-z0-9._,-]+)")
+            .replace("<arch>", "(?<arch>[A-Za-z0-9_]+)");
 
         ListParser {
             regex: regex::Regex::new(&pattern).unwrap(),
         }
     }
 
+    /// Parse the output of a "list installed packages" command into a map
+    /// of package names to their installed version, which has at least 3
+    /// parts (`1.2` is `1.2.0`), without leading zeros, so that it can be
+    /// compared with a version requirement.
     pub fn parse(&self, output: &str) -> HashMap<String, Option<String>> {
         let mut packages = HashMap::default();
 
@@ -47,13 +58,30 @@ impl ListParser {
 
                 packages.insert(
                     name.as_str().to_string(),
-                    caps.name("version").map(|cap| cap.as_str().to_string()),
+                    caps.name("version")
+                        .map(|cap| normalize_version(cap.as_str())),
                 );
             }
         }
 
         packages
     }
+}
+
+fn normalize_version(version: &str) -> String {
+    let mut parts = version
+        .split('.')
+        .map(|part| match part.trim_start_matches('0') {
+            "" => "0",
+            part => part,
+        })
+        .collect::<Vec<_>>();
+
+    while parts.len() < 3 {
+        parts.push("0");
+    }
+
+    parts.join(".")
 }
 
 /// The types of commands that are currently supported by package managers.
@@ -164,7 +192,7 @@ pub(crate) fn brew() -> PackageManagerConfig {
             ),
             (CommandType::UpdateIndex, string_vec!["brew", "update"]),
         ]),
-        list_parser: ListParser::new("^<package><tag> <version>"),
+        list_parser: ListParser::new("^<package> <version>"),
         prompt_arg: PromptArgument::None, // Interactive("-i".into()),
         prompt_for: vec![CommandType::InstallPackage],
         version_arg: VersionArgument::Inline("@".into()),
@@ -204,7 +232,7 @@ pub(crate) fn dnf() -> PackageManagerConfig {
             // `makecache`, which only exits non-zero when refreshing fails
             (CommandType::UpdateIndex, string_vec!["dnf", "makecache"]),
         ]),
-        list_parser: ListParser::new("^<package>.<arch>\\s+<version>"),
+        list_parser: ListParser::new("^<package>\\.<arch>\\s+<version>"),
         prompt_arg: PromptArgument::Skip("-y".into()),
         prompt_for: vec![CommandType::InstallPackage, CommandType::UpdateIndex],
         version_arg: VersionArgument::Inline("-".into()),
@@ -290,7 +318,7 @@ pub(crate) fn scoop() -> PackageManagerConfig {
             (CommandType::ListPackages, string_vec!["scoop", "list"]),
             (CommandType::UpdateIndex, string_vec!["scoop", "update"]),
         ]),
-        list_parser: ListParser::new("^<package> <version>"),
+        list_parser: ListParser::new("^<package>\\s+<version>"),
         prompt_arg: PromptArgument::None,
         prompt_for: vec![],
         version_arg: VersionArgument::Inline("@".into()),
@@ -313,7 +341,7 @@ pub(crate) fn yum() -> PackageManagerConfig {
             // `makecache`, which only exits non-zero when refreshing fails
             (CommandType::UpdateIndex, string_vec!["yum", "makecache"]),
         ]),
-        list_parser: ListParser::new("^<package>.<arch>\\s+<version>"),
+        list_parser: ListParser::new("^<package>\\.<arch>\\s+<version>"),
         prompt_arg: PromptArgument::Skip("-y".into()),
         prompt_for: vec![CommandType::InstallPackage],
         version_arg: VersionArgument::Inline("-".into()),
