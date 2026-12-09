@@ -13,6 +13,7 @@ use starbase_utils::{fs, fs::FsError, path};
 use std::env;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use tracing::{debug, instrument};
 
 #[derive(Args, Clone, Debug)]
@@ -169,8 +170,22 @@ pub async fn upgrade(session: ProtoSession, args: UpgradeArgs) -> SessionResult 
     )
     .await?;
 
+    // Check that the new version runs on this machine before replacing
+    // the current binaries with it
+    let source_dir = tool_dir.join(target_version.to_string());
+    let proto_path = source_dir.join(path::exe_name("proto"));
+
+    if !proto_path.exists() {
+        return Err(ProtoCliError::UpgradeFailed {
+            bin: "proto".into(),
+        }
+        .into());
+    }
+
+    verify_binary(&proto_path, &target_version)?;
+
     // Replace the global binaries
-    let upgraded = replace_binaries(tool_dir.join(target_version.to_string()), bin_dir)?;
+    let upgraded = replace_binaries(source_dir, bin_dir)?;
 
     // Track usage metrics
     track_usage(
@@ -287,6 +302,43 @@ fn check_unmanaged_exe(exe: PathBuf, bin_dir: &Path, tool_dir: &Path) -> Option<
         || tool_dir.is_some_and(|dir| exe.starts_with(dir));
 
     if is_managed { None } else { Some(exe) }
+}
+
+/// Run the new binary to check that it works on this machine (it may require
+/// a newer libc, for example), and is the expected version.
+#[instrument]
+fn verify_binary(exe: &Path, version: &Version) -> Result<(), ProtoCliError> {
+    let reason = match Command::new(exe)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+    {
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+
+            if !output.status.success() {
+                format!(
+                    "{}, {}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )
+            } else if stdout
+                .split_whitespace()
+                .any(|word| word == version.to_string())
+            {
+                return Ok(());
+            } else {
+                format!("printed {}", stdout.trim())
+            }
+        }
+        Err(error) => error.to_string(),
+    };
+
+    Err(ProtoCliError::UpgradeVerifyFailed {
+        exe: exe.to_path_buf(),
+        version: version.to_string(),
+        reason,
+    })
 }
 
 #[instrument]
@@ -520,6 +572,55 @@ mod tests {
             check_unmanaged_exe(link, &bin_dir, &tool_dir),
             Some(exe.canonicalize().unwrap())
         );
+    }
+
+    #[cfg(unix)]
+    mod verify {
+        use super::*;
+
+        fn create_exe(script: &str) -> (Sandbox, PathBuf) {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("proto", format!("#!/bin/sh\n{script}\n"));
+
+            let exe = sandbox.path().join("proto");
+            fs::update_perms(&exe, None).unwrap();
+
+            (sandbox, exe)
+        }
+
+        #[test]
+        fn passes_for_the_expected_version() {
+            let (_sandbox, exe) = create_exe("echo 'proto 1.2.3'");
+
+            verify_binary(&exe, &Version::new(1, 2, 3)).unwrap();
+        }
+
+        #[test]
+        fn fails_for_another_version() {
+            let (_sandbox, exe) = create_exe("echo 'proto 1.2.30'");
+
+            let error = verify_binary(&exe, &Version::new(1, 2, 3)).unwrap_err();
+
+            assert!(error.to_string().contains("printed proto 1.2.30"));
+        }
+
+        #[test]
+        fn fails_when_it_errors() {
+            let (_sandbox, exe) =
+                create_exe("echo 'proto 1.2.3'; echo 'GLIBC_2.39 not found' >&2; exit 1");
+
+            let error = verify_binary(&exe, &Version::new(1, 2, 3)).unwrap_err();
+
+            assert!(error.to_string().contains("GLIBC_2.39 not found"));
+        }
+
+        #[test]
+        fn fails_when_it_cant_run() {
+            let (_sandbox, exe) = create_exe("echo 'proto 1.2.3'");
+            fs::update_perms(&exe, Some(0o644)).unwrap();
+
+            assert!(verify_binary(&exe, &Version::new(1, 2, 3)).is_err());
+        }
     }
 
     #[cfg(unix)]

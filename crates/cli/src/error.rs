@@ -254,6 +254,22 @@ pub enum ProtoCliError {
     )]
     UpgradeUnmanagedExe { exe: PathBuf, bin_dir: PathBuf },
 
+    #[diagnostic(
+        code(proto::commands::upgrade::verify_failed),
+        help = "The current binaries were kept."
+    )]
+    #[error(
+        "Failed to upgrade proto, as the new executable {} didn't run as version {}: {}",
+        .exe.style(Style::Path),
+        .version.style(Style::Hash),
+        .reason
+    )]
+    UpgradeVerifyFailed {
+        exe: PathBuf,
+        version: String,
+        reason: String,
+    },
+
     #[diagnostic(code(proto::commands::upgrade::offline))]
     #[error("Upgrading proto requires an internet connection!")]
     UpgradeRequiresInternet,
