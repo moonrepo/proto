@@ -279,3 +279,67 @@ mod general {
         }
     }
 }
+
+#[cfg(unix)]
+mod version_check {
+    use super::*;
+    use starbase_sandbox::assert_cmd::Command;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    // The check is skipped in tests (by `PROTO_TEST`, and the testing
+    // environment of `PROTO_SANDBOX`), so those are removed, and requests
+    // are routed through a proxy that refuses connections
+    fn enable_version_check(sandbox: &ProtoSandbox, cmd: &mut Command) {
+        let home = sandbox.path().join(".home");
+
+        fs::create_dir_all(&home).unwrap();
+
+        cmd.args(["debug", "env"])
+            .env_remove("PROTO_TEST")
+            .env_remove("PROTO_SANDBOX")
+            .env_remove("PROTO_VERSION_CHECK")
+            .env("HOME", home)
+            .env("PROTO_OFFLINE", "false")
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("HTTPS_PROXY", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy");
+    }
+
+    #[test]
+    fn saves_the_time_of_the_check() {
+        let sandbox = create_empty_proto_sandbox();
+
+        sandbox
+            .run_bin(|cmd| {
+                enable_version_check(&sandbox, cmd);
+            })
+            .success();
+
+        assert!(
+            sandbox
+                .path()
+                .join(".proto/temp/.last-version-check")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn doesnt_fail_when_the_time_of_the_check_cant_be_saved() {
+        let sandbox = create_empty_proto_sandbox();
+        let temp_dir = sandbox.path().join(".proto/temp");
+
+        fs::create_dir_all(&temp_dir).unwrap();
+        fs::set_permissions(&temp_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let assert = sandbox.run_bin(|cmd| {
+            enable_version_check(&sandbox, cmd);
+        });
+
+        fs::set_permissions(&temp_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert.success();
+        assert!(!temp_dir.join(".last-version-check").exists());
+    }
+}

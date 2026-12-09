@@ -280,6 +280,13 @@ pub enum ProtoCliError {
     )]
     #[error("Failed to fetch the latest available version.")]
     FailedToFetchVersion,
+
+    #[diagnostic(
+        code(proto::commands::upgrade::invalid_version),
+        help = "Is a proxy or firewall changing the responses from github.com?"
+    )]
+    #[error("The latest available version of proto isn't a valid version.")]
+    InvalidLatestVersion,
 }
 
 impl From<ProtoConfigError> for ProtoCliError {
