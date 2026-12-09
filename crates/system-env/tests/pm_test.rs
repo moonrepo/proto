@@ -799,3 +799,122 @@ mod pm {
         }
     }
 }
+
+mod from_distro {
+    use super::*;
+
+    fn detect(os_release: &str) -> Option<SystemPackageManager> {
+        SystemPackageManager::from_distro(&SystemDistro::parse_os_release(os_release).unwrap())
+    }
+
+    #[test]
+    fn matches_the_id() {
+        assert_eq!(detect("ID=debian"), Some(SystemPackageManager::Apt));
+        assert_eq!(
+            detect("ID=ubuntu\nID_LIKE=debian"),
+            Some(SystemPackageManager::Apt)
+        );
+        assert_eq!(detect("ID=fedora"), Some(SystemPackageManager::Dnf));
+        assert_eq!(detect("ID=arch"), Some(SystemPackageManager::Pacman));
+        assert_eq!(detect("ID=alpine"), Some(SystemPackageManager::Apk));
+        assert_eq!(
+            detect("ID=\"rhel\"\nID_LIKE=\"fedora\""),
+            Some(SystemPackageManager::Yum)
+        );
+    }
+
+    #[test]
+    fn matches_the_id_before_the_ids_its_like() {
+        assert_eq!(
+            detect("ID=manjaro\nID_LIKE=arch"),
+            Some(SystemPackageManager::Pacman)
+        );
+        assert_eq!(
+            detect("ID=fedora\nID_LIKE=rhel"),
+            Some(SystemPackageManager::Dnf)
+        );
+    }
+
+    #[test]
+    fn matches_derived_distros() {
+        // Rocky Linux and AlmaLinux
+        assert_eq!(
+            detect("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\""),
+            Some(SystemPackageManager::Yum)
+        );
+        assert_eq!(
+            detect("ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\""),
+            Some(SystemPackageManager::Yum)
+        );
+
+        // Oracle Linux and Amazon Linux 2023
+        assert_eq!(
+            detect("ID=\"ol\"\nID_LIKE=\"fedora\""),
+            Some(SystemPackageManager::Dnf)
+        );
+        assert_eq!(
+            detect("ID=\"amzn\"\nID_LIKE=\"fedora\""),
+            Some(SystemPackageManager::Dnf)
+        );
+
+        // Amazon Linux 2
+        assert_eq!(
+            detect("ID=\"amzn\"\nID_LIKE=\"centos rhel fedora\""),
+            Some(SystemPackageManager::Yum)
+        );
+
+        // Pop!_OS, elementary OS, and Linux Mint
+        assert_eq!(
+            detect("ID=pop\nID_LIKE=\"ubuntu debian\""),
+            Some(SystemPackageManager::Apt)
+        );
+        assert_eq!(
+            detect("ID=elementary\nID_LIKE=ubuntu"),
+            Some(SystemPackageManager::Apt)
+        );
+        assert_eq!(
+            detect("ID=linuxmint\nID_LIKE=\"ubuntu debian\""),
+            Some(SystemPackageManager::Apt)
+        );
+
+        // EndeavourOS and postmarketOS
+        assert_eq!(
+            detect("ID=endeavouros\nID_LIKE=arch"),
+            Some(SystemPackageManager::Pacman)
+        );
+        assert_eq!(
+            detect("ID=\"postmarketos\"\nID_LIKE=\"alpine\""),
+            Some(SystemPackageManager::Apk)
+        );
+    }
+
+    #[test]
+    fn matches_distros_without_an_id_like() {
+        assert_eq!(detect("ID=kali"), Some(SystemPackageManager::Apt));
+        assert_eq!(detect("ID=deepin"), Some(SystemPackageManager::Apt));
+    }
+
+    #[test]
+    fn matches_single_quoted_values() {
+        assert_eq!(
+            detect("ID='rocky'\nID_LIKE='rhel centos fedora'"),
+            Some(SystemPackageManager::Yum)
+        );
+    }
+
+    #[test]
+    fn matches_an_uppercase_id() {
+        assert_eq!(detect("ID=Deepin"), Some(SystemPackageManager::Apt));
+    }
+
+    #[test]
+    fn doesnt_match_unsupported_distros() {
+        // openSUSE uses zypper
+        assert_eq!(
+            detect("ID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\""),
+            None
+        );
+        assert_eq!(detect("ID=nixos"), None);
+        assert_eq!(detect("ID=gentoo"), None);
+    }
+}

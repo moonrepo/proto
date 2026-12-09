@@ -172,6 +172,7 @@
 - Fixed `proto setup` on Windows not adding `~\.proto\shims` or `~\.proto\bin` to the user's `PATH` when an entry only contained it, like `~\.proto\bin\old`, and adding it again when an existing entry differed in case or by a trailing `\`. Entries are now compared whole, case-insensitively, regardless of quotes and a trailing separator, and with variables like `%USERPROFILE%` expanded.
 - Fixed `proto setup` on Windows changing the type of the user's `PATH` registry value to one that expands variables (`REG_EXPAND_SZ`). Its type is now kept.
 - Fixed `proto setup` on Windows not notifying other programs that the user's `PATH` changed, so terminals started from Explorer (like from the Start menu or taskbar) didn't have proto on `PATH` until signing out. It now broadcasts the change, like the environment variables dialog does.
+- Fixed building from source (`--build`) not detecting the system package manager on Linux distributions that are derived from another one, like Rocky Linux, AlmaLinux, Oracle Linux, Amazon Linux, and Pop!_OS, so system dependencies were silently not installed, and the build failed later. It now also checks the distributions in the `ID_LIKE` field of `os-release`, then the package managers on `PATH`, and warns when none was detected.
 
 #### ⚙️ Internal
 

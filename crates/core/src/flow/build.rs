@@ -30,7 +30,7 @@ use system_env::{
     is_command_on_path,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
-use tracing::{debug, error, instrument};
+use tracing::{debug, error, instrument, warn};
 use version_spec::{MatchesVersion, Requirement, Version, VersionSpec};
 use warpgate::{HttpClient, extract_file_name_from_url, is_insecure_url};
 
@@ -231,6 +231,27 @@ impl<'tool> Builder<'tool> {
 
         if !passed {
             self.errors += 1;
+        }
+
+        Ok(())
+    }
+
+    pub fn render_warning(&mut self, message: impl AsRef<str>) -> Result<(), ConsoleError> {
+        let context = &self.tool.context;
+        let message = message.as_ref();
+
+        if self.options.skip_ui || self.options.console.is_none() {
+            warn!(tool = context.as_str(), "{}", apply_style_tags(message));
+        } else if let Some(console) = self.options.console {
+            if console.is_json_format() {
+                console.message(message)?;
+            } else {
+                console.render(element! {
+                    ListItem(bullet: "!".to_owned()) {
+                        StyledText(content: message, style: Style::Caution)
+                    }
+                })?;
+            }
         }
 
         Ok(())
@@ -475,6 +496,29 @@ impl Builder<'_> {
         build: &BuildInstructionsOutput,
     ) -> Result<(), ProtoBuildError> {
         let Some(pm) = self.options.system.manager else {
+            let system = self.get_system();
+            let disabled = self
+                .options
+                .config
+                .settings
+                .build
+                .system_package_manager
+                .get(&system.os)
+                .is_some_and(|pm| pm.is_none());
+
+            // Only when the package manager couldn't be detected, as the
+            // build would otherwise fail later without a hint
+            if !disabled
+                && !system
+                    .resolve_dependencies(&build.system_dependencies)
+                    .is_empty()
+            {
+                self.render_header("Installing system dependencies")?;
+                self.render_warning(
+                    "No system package manager was detected, so system dependencies weren't checked or installed. If the build fails, install them manually, or set <property>settings.build.system-package-manager</property>.",
+                )?;
+            }
+
             return Ok(());
         };
 
