@@ -9,7 +9,7 @@ use std::env;
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock};
 use std::time::SystemTime;
-use tracing::debug;
+use tracing::{debug, warn};
 use version_spec::Version;
 use warpgate::{HttpClient, RegistryConfig, WarpgateHttpClientError};
 
@@ -83,6 +83,23 @@ pub async fn fetch_from_github(
         .map_err(|error| HttpClient::map_error(url.to_owned(), error))
 }
 
+/// Parse the `PROTO_OFFLINE_TIMEOUT` value (in milliseconds), falling back
+/// to the default when it's not set, or not a number.
+pub fn parse_offline_timeout(value: Option<&str>) -> u64 {
+    const DEFAULT: u64 = 750;
+
+    match value.map(|value| value.trim()) {
+        None | Some("") => DEFAULT,
+        Some(value) => value.parse().unwrap_or_else(|_| {
+            warn!(
+                "Invalid PROTO_OFFLINE_TIMEOUT value {value:?}, expected a number of milliseconds, using the default of {DEFAULT}"
+            );
+
+            DEFAULT
+        }),
+    }
+}
+
 pub fn is_offline() -> bool {
     static OFFLINE_CACHE: OnceLock<bool> = OnceLock::new();
 
@@ -105,9 +122,7 @@ pub fn is_offline() -> bool {
 
         let override_default = envx::bool_var("PROTO_OFFLINE_OVERRIDE_HOSTS");
 
-        let timeout: u64 = env::var("PROTO_OFFLINE_TIMEOUT")
-            .map(|value| value.parse().expect("Invalid offline timeout."))
-            .unwrap_or(750);
+        let timeout = parse_offline_timeout(env::var("PROTO_OFFLINE_TIMEOUT").ok().as_deref());
 
         let custom_hosts: Vec<String> = env::var("PROTO_OFFLINE_HOSTS")
             .map(|value| {

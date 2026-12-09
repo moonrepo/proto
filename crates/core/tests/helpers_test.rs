@@ -97,3 +97,27 @@ mod fetch_from_github {
         assert_eq!(requests.lock().unwrap().len(), 2);
     }
 }
+
+mod parse_offline_timeout {
+    use proto_core::parse_offline_timeout;
+
+    #[test]
+    fn uses_the_value() {
+        assert_eq!(parse_offline_timeout(Some("1500")), 1500);
+        assert_eq!(parse_offline_timeout(Some(" 200 ")), 200);
+    }
+
+    #[test]
+    fn falls_back_to_the_default() {
+        for value in [
+            None,
+            Some(""),
+            Some("abc"),
+            Some("1.5"),
+            Some("-1"),
+            Some("1s"),
+        ] {
+            assert_eq!(parse_offline_timeout(value), 750, "for {value:?}");
+        }
+    }
+}
