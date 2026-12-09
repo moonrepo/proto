@@ -164,6 +164,7 @@
 - Fixed the `auto-clean` setting running a full clean (which loads every installed tool) after each `proto activate`, so on every prompt with activation. It now only runs after `proto install`, `outdated`, `regen` and `status`.
 - Fixed `proto upgrade <version>` failing when the latest version of proto couldn't be looked up (like when the GitHub API's rate limit was reached), although the version to install was given. The latest version is now only looked up without a version, or for JSON output, which includes it.
 - Fixed `proto upgrade` replacing `proto` and `proto-shim` in `~/.proto/bin` one at a time, by moving each aside and then copying the new one in. A failure, like a full disk, left a truncated `proto`, or a new `proto` without its `proto-shim`, and on Unix `proto` was briefly missing. Both are now copied next to the current ones first, and only then moved into place. On Unix, that replaces them atomically, and no longer leaves `.backup` files.
+- Fixed `proto upgrade` replacing proto with a binary that can't run on the machine, like a Linux build that requires a newer glibc. It now runs `proto --version` of the new version first, and keeps the current binaries when that fails, or prints another version.
 
 #### ⚙️ Internal
 
