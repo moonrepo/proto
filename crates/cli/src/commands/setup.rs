@@ -15,6 +15,7 @@ use std::env;
 use std::path::PathBuf;
 use tracing::{debug, instrument};
 
+mod path_entry;
 #[cfg(windows)]
 mod windows;
 
