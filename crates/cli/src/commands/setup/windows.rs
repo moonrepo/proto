@@ -37,6 +37,7 @@ pub(crate) fn do_add_to_path(dirs: Vec<PathBuf>) -> Result<bool> {
     } else {
         debug!("Updating system PATH");
         set_path_var(&new_path, value_type)?;
+        broadcast_environment_change();
         Ok(true)
     }
 }
@@ -131,6 +132,39 @@ fn set_path_var(new_path: &[u16], value_type: REG_VALUE_TYPE) -> Result<()> {
         Ok(())
     } else {
         Err(io::Error::from_raw_os_error(code as i32)).into_diagnostic()
+    }
+}
+
+/// Notify other programs that the user's environment changed, so that
+/// Explorer passes the new `PATH` to the terminals it starts, instead of
+/// the previous one until signing out.
+fn broadcast_environment_change() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    };
+
+    let area = to_wide("Environment");
+    let mut result = 0;
+
+    // Hung windows are skipped, and others have up to 5 seconds each to
+    // respond, like rustup does
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            area.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            5000,
+            &mut result,
+        )
+    };
+
+    if sent == 0 {
+        debug!(
+            "Failed to notify other programs of the PATH change: {}",
+            io::Error::last_os_error()
+        );
     }
 }
 
