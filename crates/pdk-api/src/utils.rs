@@ -18,8 +18,10 @@ fn extract_version_from_line(line: &str) -> Option<&str> {
 /// whole line, or follow the version, as version managers allow) and surrounding
 /// whitespace are removed. A byte order mark at the start is ignored.
 pub fn extract_version_from_text(content: &str) -> Option<&str> {
+    // Not `trim_prefix`, which needs a newer Rust than the crate's MSRV
     content
-        .trim_prefix(BYTE_ORDER_MARK)
+        .strip_prefix(BYTE_ORDER_MARK)
+        .unwrap_or(content)
         .lines()
         .find_map(extract_version_from_line)
 }
@@ -31,7 +33,7 @@ pub fn extract_version_from_file(path: impl AsRef<Path>) -> io::Result<Option<St
     for (index, line) in BufReader::new(File::open(path)?).lines().enumerate() {
         let line = line?;
         let line = match index {
-            0 => line.trim_prefix(BYTE_ORDER_MARK),
+            0 => line.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&line),
             _ => &line,
         };
 
