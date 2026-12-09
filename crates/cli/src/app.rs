@@ -471,7 +471,7 @@ pub enum Commands {
     #[command(
         name = "trust",
         about = "Trust a config file, or the config files within a directory.",
-        long_about = "Trust a config file, or the config files within a directory, so that their security-sensitive settings, like environment variables, shell aliases, and plugins, are applied. Local configs are untrusted by default, as they may come from a cloned repository.\n\nTrusting a directory also trusts its sub-directories. Trust is recorded by path, so it's not affected by changes to the configs, and a different repository cloned later at a trusted path is trusted too. Trust for paths that no longer exist is removed by this command, and by proto clean.\n\nAll configs are trusted when running in CI (when the CI environment variable is set), and within the directories listed in the PROTO_TRUSTED_PATHS environment variable."
+        long_about = "Trust a config file, or the config files within a directory, so that their security-sensitive settings, like environment variables, shell aliases, and plugins, are applied. Local configs are untrusted by default, as they may come from a cloned repository.\n\nTrusting a directory also trusts its sub-directories. Trust is recorded by path, so it's not affected by changes to the configs, and a different repository cloned later at a trusted path is trusted too. Trust for paths that no longer exist is removed by this command, and by proto clean.\n\nAll configs are trusted when running in CI (when the CI environment variable is set), and within the directories listed in the PROTO_TRUSTED_PATHS environment variable, which must be absolute paths."
     )]
     Trust(TrustArgs),
 

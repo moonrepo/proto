@@ -11,9 +11,10 @@ use starbase_utils::json::{self, JsonError, JsonValue};
 use starbase_utils::{fs, hash};
 use std::collections::BTreeMap;
 use std::env;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use tracing::{debug, trace};
+use tracing::{debug, trace, warn};
 
 derive_enum!(
     /// The trust state of a config file.
@@ -221,6 +222,32 @@ fn is_ci(get_var: impl Fn(&str) -> Option<String>) -> bool {
         && get_var("CI").is_some_and(|value| !value.is_empty() && value != "false")
 }
 
+/// Parse the paths of `PROTO_TRUSTED_PATHS`. Relative paths are ignored with a
+/// warning, as they would be resolved against the current directory, so an
+/// entry like `.` would trust every directory that a command runs in.
+fn parse_trusted_paths(value: &OsStr) -> Vec<PathBuf> {
+    let mut paths = vec![];
+
+    for path in env::split_paths(value) {
+        if path.as_os_str().is_empty() {
+            continue;
+        }
+
+        if path.is_relative() {
+            warn!(
+                "Ignoring {} in PROTO_TRUSTED_PATHS, as it's a relative path, which would trust a different directory depending on the current directory. Use an absolute path instead.",
+                path.display()
+            );
+
+            continue;
+        }
+
+        paths.push(normalize_path(&path));
+    }
+
+    paths
+}
+
 /// A record that a config file, or the configs within a directory,
 /// have been trusted by the user.
 #[derive(Deserialize, Serialize)]
@@ -257,11 +284,7 @@ impl TrustStore {
         if from_shell("PROTO_TRUSTED_PATHS")
             && let Some(value) = env::var_os("PROTO_TRUSTED_PATHS")
         {
-            for path in env::split_paths(&value) {
-                if !path.as_os_str().is_empty() {
-                    trusted_paths.push(normalize_path(&path));
-                }
-            }
+            trusted_paths.extend(parse_trusted_paths(&value));
         }
 
         Self {
@@ -709,6 +732,48 @@ node = "20"
                 ("CI", "true"),
                 ("_PROTO_ACTIVATED_ENV", "KEY,CI")
             ]));
+        }
+    }
+
+    mod trusted_paths {
+        use super::*;
+        use std::ffi::OsString;
+
+        #[test]
+        fn keeps_absolute_paths() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("a/.prototools", "");
+            sandbox.create_file("b/.prototools", "");
+
+            let value =
+                env::join_paths([sandbox.path().join("a"), sandbox.path().join("b")]).unwrap();
+
+            assert_eq!(
+                parse_trusted_paths(&value),
+                vec![
+                    normalize_path(&sandbox.path().join("a")),
+                    normalize_path(&sandbox.path().join("b"))
+                ]
+            );
+        }
+
+        #[test]
+        fn ignores_relative_and_empty_paths() {
+            let sandbox = create_empty_sandbox();
+            let absolute = sandbox.path().to_path_buf();
+
+            let value = env::join_paths([
+                PathBuf::from("."),
+                PathBuf::from(".."),
+                PathBuf::from("repo"),
+                PathBuf::from("~/work"),
+                PathBuf::new(),
+                absolute.clone(),
+            ])
+            .unwrap();
+
+            assert_eq!(parse_trusted_paths(&value), vec![normalize_path(&absolute)]);
+            assert!(parse_trusted_paths(&OsString::new()).is_empty());
         }
     }
 
