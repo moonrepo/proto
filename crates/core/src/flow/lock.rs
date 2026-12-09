@@ -928,9 +928,6 @@ impl<'tool> Locker<'tool> {
     /// proto. Records for tools that the owning config does not define are ad-hoc
     /// installs, and are never pruned.
     ///
-    /// Specs that are currently being installed can be provided, so that records
-    /// the running command depends on are never pruned.
-    ///
     /// Lockfiles that their config doesn't enable are also removed (see
     /// [`crate::ProtoFileManager::remove_disabled_lockfiles`]).
     ///
