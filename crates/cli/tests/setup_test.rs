@@ -4,25 +4,41 @@
 mod setup {
     use proto_core::test_utils::*;
     use starbase_sandbox::assert_cmd::Command;
+    use starbase_sandbox::predicates::prelude::*;
     use starbase_sandbox::{Sandbox, SandboxAssert};
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    const PROTO_SETUP: &str = "set -gx PROTO_HOME \"$HOME/.proto\";\n";
+    const PROTO_HOME_SETUP: &str = "set -gx PROTO_HOME \"$HOME/.proto\";\n";
+
+    const PROTO_SETUP: &str = "set -gx PROTO_HOME \"$HOME/.proto\";\nset -gx PATH \"$PROTO_HOME/shims\" \"$PROTO_HOME/bin\" $PATH;\n";
+
+    const PATH_SETUP: &str = "set -gx PATH \"$PROTO_HOME/shims\" \"$PROTO_HOME/bin\" $PATH;";
 
     fn run_fish_setup(sandbox: &Sandbox, handler: impl FnOnce(&mut Command)) -> SandboxAssert<'_> {
+        run_base_fish_setup(sandbox, |cmd| {
+            cmd.arg("--no-modify-path");
+
+            handler(cmd);
+        })
+    }
+
+    fn run_base_fish_setup(
+        sandbox: &Sandbox,
+        handler: impl FnOnce(&mut Command),
+    ) -> SandboxAssert<'_> {
         sandbox.run_bin(|cmd| {
             cmd.arg("setup")
                 .arg("--shell")
                 .arg("fish")
-                .arg("--no-modify-path")
                 .arg("--yes")
                 .env("HOME", sandbox.path().join(".home"))
                 // Otherwise setup is skipped, as proto is already on PATH
                 .env("PATH", "/usr/bin:/bin")
                 .env_remove("XDG_CONFIG_HOME")
                 .env_remove("PROTO_SHELL_PROFILE")
-                .env_remove("PROTO_NO_MODIFY_PROFILE");
+                .env_remove("PROTO_NO_MODIFY_PROFILE")
+                .env_remove("PROTO_NO_MODIFY_PATH");
 
             handler(cmd);
         })
@@ -124,5 +140,101 @@ mod setup {
         assert_eq!(read_file(&config_path), "# mine\n");
         assert_eq!(read_file(&conf_path), PROTO_SETUP);
         assert_eq!(preferred_profile(&sandbox), conf_path);
+    }
+
+    #[test]
+    fn reports_a_profile_that_is_already_set_up() {
+        let sandbox = create_empty_proto_sandbox();
+        let config_path = fish_dir(&sandbox).join("config.fish");
+
+        write_file(&config_path, PROTO_SETUP);
+
+        run_fish_setup(&sandbox, |_| {})
+            .success()
+            .stdout(predicate::str::contains("is already set up"))
+            .stdout(predicate::str::contains("updated the shell profile").not());
+
+        assert_eq!(read_file(&config_path), PROTO_SETUP);
+    }
+
+    #[test]
+    fn reports_an_updated_profile() {
+        let sandbox = create_empty_proto_sandbox();
+
+        run_fish_setup(&sandbox, |_| {})
+            .success()
+            .stdout(predicate::str::contains("updated the shell profile"))
+            .stdout(predicate::str::contains("Launch a new terminal"));
+    }
+
+    #[test]
+    fn adds_path_to_a_profile_that_only_sets_proto_home() {
+        let sandbox = create_empty_proto_sandbox();
+        let config_path = fish_dir(&sandbox).join("config.fish");
+
+        write_file(&config_path, PROTO_HOME_SETUP);
+
+        run_fish_setup(&sandbox, |_| {})
+            .success()
+            .stdout(predicate::str::contains("updated the shell profile"));
+
+        let config = read_file(&config_path);
+
+        // The existing `PROTO_HOME` is kept, and not set again
+        assert!(config.starts_with(PROTO_HOME_SETUP));
+        assert_eq!(config.matches("PROTO_HOME \"").count(), 1);
+        assert!(config.ends_with(PATH_SETUP));
+    }
+
+    #[test]
+    fn ignores_commented_lines() {
+        let sandbox = create_empty_proto_sandbox();
+        let config_path = fish_dir(&sandbox).join("config.fish");
+        let commented = "# set -gx PROTO_HOME \"$HOME/.proto\";\n  # set -gx PATH \"$PROTO_HOME/shims\" $PATH;\n";
+
+        write_file(&config_path, commented);
+
+        run_fish_setup(&sandbox, |_| {}).success();
+
+        let config = read_file(&config_path);
+
+        assert!(config.starts_with(commented));
+        assert!(config.contains("\nset -gx PROTO_HOME"));
+        assert!(config.ends_with(PATH_SETUP));
+    }
+
+    #[test]
+    fn prefers_a_profile_that_only_sets_proto_home() {
+        let sandbox = create_empty_proto_sandbox();
+        let config_path = fish_dir(&sandbox).join("config.fish");
+        let conf_path = fish_dir(&sandbox).join("conf.d/proto.fish");
+
+        write_file(&config_path, "# mine\n");
+        write_file(&conf_path, PROTO_HOME_SETUP);
+
+        run_fish_setup(&sandbox, |_| {}).success();
+
+        assert_eq!(read_file(&config_path), "# mine\n");
+        assert!(read_file(&conf_path).ends_with(PATH_SETUP));
+        assert_eq!(preferred_profile(&sandbox), conf_path);
+    }
+
+    #[test]
+    fn prints_exports_without_modifying_a_profile() {
+        let sandbox = create_empty_proto_sandbox();
+
+        // Without `--no-modify-path`, as there's no system path on Unix
+        run_base_fish_setup(&sandbox, |cmd| {
+            cmd.arg("--no-modify-profile");
+        })
+        .success()
+        .stdout(predicate::str::contains(
+            "Add the following to your shell profile",
+        ))
+        .stdout(predicate::str::contains(PATH_SETUP))
+        .stdout(predicate::str::contains("Launch a new terminal").not());
+
+        assert!(!fish_dir(&sandbox).exists());
+        assert!(!sandbox.path().join(".proto/profile").exists());
     }
 }

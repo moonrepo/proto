@@ -165,6 +165,10 @@
 - Fixed `proto upgrade <version>` failing when the latest version of proto couldn't be looked up (like when the GitHub API's rate limit was reached), although the version to install was given. The latest version is now only looked up without a version, or for JSON output, which includes it.
 - Fixed `proto upgrade` replacing `proto` and `proto-shim` in `~/.proto/bin` one at a time, by moving each aside and then copying the new one in. A failure, like a full disk, left a truncated `proto`, or a new `proto` without its `proto-shim`, and on Unix `proto` was briefly missing. Both are now copied next to the current ones first, and only then moved into place. On Unix, that replaces them atomically, and no longer leaves `.backup` files.
 - Fixed `proto upgrade` replacing proto with a binary that can't run on the machine, like a Linux build that requires a newer glibc. It now runs `proto --version` of the new version first, and keeps the current binaries when that fails, or prints another version.
+- Fixed `proto setup` treating any line that contains `PROTO_HOME` as the profile already being set up, including a comment, or a profile that only sets `PROTO_HOME`, so proto was never added to `PATH`. It now looks for the `PATH` line, ignoring comments, and when the profile already sets `PROTO_HOME`, only adds the `PATH` line, which keeps a custom `PROTO_HOME`.
+  - It no longer says it updated the profile when nothing was added, but that the profile is already set up.
+  - With `--no-modify-profile` on Unix, it now prints the lines to add to a profile, instead of only saying to launch a new terminal.
+  - Comments are also ignored when a plugin adds its environment variables to the profile when installing a tool.
 
 #### ⚙️ Internal
 

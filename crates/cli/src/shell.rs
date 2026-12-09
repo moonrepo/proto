@@ -53,20 +53,23 @@ pub fn find_profiles(shell_type: ShellType, home_dir: &Path) -> Vec<PathBuf> {
 /// Find the profile to set up when not prompting. The profile from
 /// `PROTO_SHELL_PROFILE` is used as-is, even when it doesn't exist yet.
 /// Otherwise a profile that has already been set up is preferred, so that
-/// another profile isn't set up as well, then the first profile that exists,
-/// and lastly the common profile for setting env vars.
-pub fn find_setup_profile(shell_type: ShellType, home_dir: &Path, env_var: &str) -> PathBuf {
+/// another profile isn't set up as well, then one that only sets
+/// `PROTO_HOME`, then the first profile that exists, and lastly the common
+/// profile for setting env vars.
+pub fn find_setup_profile(shell_type: ShellType, home_dir: &Path) -> PathBuf {
     if let Some(profile) = get_profile_from_env() {
         return profile;
     }
 
     let profiles = find_profiles(shell_type, home_dir);
 
-    if let Some(profile) = profiles
-        .iter()
-        .find(|profile| is_profile_setup(profile, env_var))
-    {
-        return profile.to_path_buf();
+    for setup in [ProfileSetup::Complete, ProfileSetup::HomeOnly] {
+        if let Some(profile) = profiles
+            .iter()
+            .find(|profile| detect_profile_setup(profile) == setup)
+        {
+            return profile.to_path_buf();
+        }
     }
 
     if let Some(profile) = profiles.iter().find(|profile| profile.exists()) {
@@ -76,10 +79,44 @@ pub fn find_setup_profile(shell_type: ShellType, home_dir: &Path, env_var: &str)
     shell_type.build().get_env_path(home_dir)
 }
 
-// Only used to inform the choice of a profile, so one that can't be read
-// counts as not set up
-fn is_profile_setup(profile: &Path, env_var: &str) -> bool {
-    profile.exists() && has_profile_setup(profile, env_var).unwrap_or(false)
+/// How much of proto's setup a shell profile contains.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ProfileSetup {
+    None,
+    /// Sets `PROTO_HOME`, but doesn't add proto's directories to `PATH`.
+    HomeOnly,
+    /// Adds proto's directories to `PATH`.
+    Complete,
+}
+
+/// Detect proto's setup in a profile, by the lines that `proto setup` writes,
+/// ignoring comments. In every shell, the `PATH` statement has a line with
+/// both `PROTO_HOME` and the shims directory. A profile that can't be read
+/// counts as not set up.
+pub fn detect_profile_setup(profile: &Path) -> ProfileSetup {
+    let Ok(file) = fs::open_file(profile) else {
+        return ProfileSetup::None;
+    };
+
+    let mut setup = ProfileSetup::None;
+
+    for line in io::BufReader::new(file).lines().map_while(Result::ok) {
+        if is_comment(&line) || !line.contains("PROTO_HOME") {
+            continue;
+        }
+
+        if line.contains("shims") {
+            return ProfileSetup::Complete;
+        }
+
+        setup = ProfileSetup::HomeOnly;
+    }
+
+    setup
+}
+
+fn is_comment(line: &str) -> bool {
+    line.trim_start().starts_with('#')
 }
 
 fn has_profile_setup(profile: &Path, env_var: &str) -> Result<bool, FsError> {
@@ -87,7 +124,7 @@ fn has_profile_setup(profile: &Path, env_var: &str) -> Result<bool, FsError> {
 
     Ok(io::BufReader::new(file)
         .lines()
-        .any(|line| line.is_ok_and(|l| l.contains(env_var))))
+        .any(|line| line.is_ok_and(|l| !is_comment(&l) && l.contains(env_var))))
 }
 
 pub fn format_exports(shell: &BoxedShell, comment: &str, exports: Vec<Export>) -> String {
@@ -171,7 +208,6 @@ pub async fn prompt_for_shell_profile(
     console: &ProtoConsole,
     shell_type: ShellType,
     home_dir: &Path,
-    env_var: &str,
 ) -> Result<Option<PathBuf>, ProtoCliError> {
     let profiles = find_profiles(shell_type, home_dir);
     let fish_conf_path =
@@ -182,8 +218,12 @@ pub async fn prompt_for_shell_profile(
         .map(|path| {
             let option = SelectOption::new(path.to_string_lossy());
 
-            if is_profile_setup(path, env_var) {
+            let setup = detect_profile_setup(path);
+
+            if setup == ProfileSetup::Complete {
                 option.description("Already set up")
+            } else if setup == ProfileSetup::HomeOnly {
+                option.description("Sets PROTO_HOME, but not PATH")
             } else if fish_conf_path.as_ref().is_some_and(|conf| conf == path) {
                 option.description("Loaded before config.fish, so PATH changes there come first")
             } else {
