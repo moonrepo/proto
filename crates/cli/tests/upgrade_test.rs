@@ -56,13 +56,14 @@ mod upgrade {
         .success()
         .stdout(predicate::str::contains("proto 0.39.0"));
 
-        assert!(
-            sandbox
-                .path()
-                .join(".proto/bin")
-                .join(get_exe_file_name("proto-shim"))
-                .exists()
-        );
+        // Without temporary or backup files
+        let mut files = fs::read_dir(sandbox.path().join(".proto/bin"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect::<Vec<_>>();
+        files.sort();
+
+        assert_eq!(files, ["proto", "proto-shim"]);
     }
 
     #[test]
