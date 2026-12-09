@@ -23,4 +23,9 @@ pub enum Error {
 
     #[error("Unknown or unsupported system package manager `{0}`.")]
     UnknownPackageManager(String),
+
+    #[error(
+        "Invalid system package `{0}`, a package name or version can't start with `-`, as it would be passed as an option."
+    )]
+    InvalidPackageArgument(String),
 }
