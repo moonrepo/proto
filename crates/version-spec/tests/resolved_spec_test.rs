@@ -6,7 +6,13 @@ mod resolved_spec {
 
     #[test]
     fn canary() {
-        assert_eq!(VersionSpec::parse("canary").unwrap(), VersionSpec::Canary);
+        for input in ["canary", " canary ", "\tcanary\n"] {
+            assert_eq!(
+                VersionSpec::parse(input).unwrap(),
+                VersionSpec::Canary,
+                "for {input:?}"
+            );
+        }
     }
 
     #[test]
