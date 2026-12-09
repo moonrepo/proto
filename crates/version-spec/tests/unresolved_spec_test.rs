@@ -12,10 +12,13 @@ mod unresolved_spec {
 
     #[test]
     fn canary() {
-        assert_eq!(
-            UnresolvedVersionSpec::parse("canary").unwrap(),
-            UnresolvedVersionSpec::Canary
-        );
+        for input in ["canary", " canary ", "\tcanary\n"] {
+            assert_eq!(
+                UnresolvedVersionSpec::parse(input).unwrap(),
+                UnresolvedVersionSpec::Canary,
+                "for {input:?}"
+            );
+        }
     }
 
     #[test]

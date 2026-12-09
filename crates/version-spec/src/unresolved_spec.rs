@@ -200,6 +200,10 @@ impl FromStr for UnresolvedVersionSpec {
     type Err = SpecError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
+        // Every shape below is matched without surrounding whitespace,
+        // so canary must be too
+        let value = value.trim();
+
         if value == "canary" {
             return Ok(UnresolvedVersionSpec::Canary);
         }
