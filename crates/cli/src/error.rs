@@ -99,7 +99,15 @@ pub enum ProtoCliError {
 
     // ALIAS
     #[diagnostic(code(proto::commands::alias::invalid))]
-    #[error("Invalid alias name {}. Use alpha-numeric words instead.", .alias.style(Style::Id))]
+    #[error(
+        "Invalid alias name {}, as it's read as a version instead of an alias (like {}, {}, or {}). Use words instead, like {} or {}.",
+        .alias.style(Style::Id),
+        "v1".style(Style::Id),
+        "x".style(Style::Id),
+        "canary".style(Style::Id),
+        "work".style(Style::Id),
+        "lts-20".style(Style::Id),
+    )]
     AliasInvalidName { alias: String },
 
     #[diagnostic(code(proto::commands::alias::no_mapping))]

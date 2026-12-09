@@ -98,6 +98,12 @@ impl<'tool> VersionResolver<'tool> {
         resolve_version(candidate, &self.versions, &self.aliases, None, self.config)
     }
 
+    /// Return true if an alias with the provided name exists, in the config's
+    /// aliases or the plugin's.
+    pub fn has_alias(&self, alias: &str) -> bool {
+        get_alias_value(alias, &self.aliases, self.config).is_some()
+    }
+
     /// If the provided candidate is an alias that refers back to itself, directly
     /// or through other aliases, return the chain of aliases that were followed,
     /// ending with the alias that was repeated (like `a`, `b`, `a`).

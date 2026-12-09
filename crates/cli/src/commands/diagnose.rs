@@ -5,6 +5,7 @@ use crate::session::{ProtoSession, SessionResult};
 use crate::utils::tool_record::sort_contexts_by_dependency;
 use clap::Args;
 use iocraft::prelude::{FlexDirection, View, element};
+use proto_core::flow::resolve::is_valid_alias_name;
 use proto_core::layout::Store;
 use proto_core::{Id, PluginType, ProtoConfig, ProtoConfigFile, ToolContext, TrustState};
 use rustc_hash::FxHashMap;
@@ -294,6 +295,7 @@ async fn gather_warnings(
 
     // After the tip, as these can't be resolved by `proto setup`
     warnings.extend(gather_requirement_warnings(config));
+    warnings.extend(gather_alias_warnings(config));
     warnings.extend(gather_trust_warnings(session)?);
 
     // Other platforms use symlinks for bins
@@ -385,6 +387,35 @@ fn gather_requirement_warnings(config: &ProtoConfig) -> Vec<Issue> {
             ),
             comment: Some("Installing or running these tools will fail".into()),
         });
+    }
+
+    warnings
+}
+
+// Configs with these aliases still load, as they did before names were
+// validated, but the aliases are never used
+fn gather_alias_warnings(config: &ProtoConfig) -> Vec<Issue> {
+    let mut warnings = vec![];
+
+    for (context, tool_config) in &config.tools {
+        for name in tool_config.aliases.keys() {
+            if is_valid_alias_name(name) {
+                continue;
+            }
+
+            warnings.push(Issue {
+                issue: format!(
+                    "Alias <id>{name}</id> of <id>{context}</id> is never used, as it's read as a version instead of an alias"
+                ),
+                resolution: Some(format!(
+                    "Rename it in <property>[tools.\"{context}\".aliases]</property>, and in the versions that refer to it"
+                )),
+                comment: Some(
+                    "Names like <id>v1</id>, <id>x</id>, or <id>canary</id> are versions, while names like <id>work</id> or <id>lts-20</id> are aliases"
+                        .into(),
+                ),
+            });
+        }
     }
 
     warnings
@@ -667,6 +698,47 @@ mod tests {
         assert_eq!(
             gather(&config),
             ["Tool requirements form a cycle: a → b → a"]
+        );
+    }
+
+    fn create_config_with_aliases(aliases: &[&str]) -> ProtoConfig {
+        let mut config = ProtoConfig::default();
+        let mut tool_config = ProtoToolConfig::default();
+
+        for alias in aliases {
+            tool_config
+                .aliases
+                .insert(alias.to_string(), ToolSpec::parse("1.2.3").unwrap());
+        }
+
+        config.tools.insert(ctx("node"), tool_config);
+        config
+    }
+
+    fn gather_aliases(config: &ProtoConfig) -> Vec<String> {
+        gather_alias_warnings(config)
+            .into_iter()
+            .map(|warning| warning.issue)
+            .collect()
+    }
+
+    #[test]
+    fn no_warnings_if_aliases_are_usable() {
+        let config = create_config_with_aliases(&["work", "lts-20", "lts-20.1", "lts/iron"]);
+
+        assert!(gather_aliases(&config).is_empty());
+    }
+
+    #[test]
+    fn warns_if_alias_is_read_as_a_version() {
+        let config = create_config_with_aliases(&["v1", "work", "x"]);
+
+        assert_eq!(
+            gather_aliases(&config),
+            [
+                "Alias <id>v1</id> of <id>node</id> is never used, as it's read as a version instead of an alias",
+                "Alias <id>x</id> of <id>node</id> is never used, as it's read as a version instead of an alias",
+            ]
         );
     }
 }

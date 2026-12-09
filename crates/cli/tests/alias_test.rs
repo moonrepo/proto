@@ -95,9 +95,49 @@ mod alias_local {
             cmd.arg("alias").arg("protostar").arg("1.2.3").arg("4.5.6");
         });
 
-        assert.failure().stderr(predicate::str::contains(
-            "Invalid alias name 1.2.3. Use alpha-numeric words instead.",
-        ));
+        assert
+            .failure()
+            .stderr(predicate::str::contains("Invalid alias name 1.2.3,"));
+    }
+
+    #[test]
+    fn errors_when_name_is_read_as_a_version() {
+        // These parse as a requirement or as canary, so would never be
+        // looked up as an alias when used as a version
+        for name in ["x", "v1", "1.2", "canary", "node-20.1.2"] {
+            let sandbox = create_empty_proto_sandbox();
+
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("alias").arg("protostar").arg(name).arg("1.2.3");
+            });
+
+            assert.failure().stderr(predicate::str::contains(format!(
+                "Invalid alias name {name},"
+            )));
+
+            assert!(!sandbox.path().join(".prototools").exists());
+        }
+    }
+
+    #[test]
+    fn accepts_names_that_are_looked_up_as_aliases() {
+        let sandbox = create_empty_proto_sandbox();
+        let names = ["work", "lts-20", "lts-20.1", "lts/iron", "latest"];
+
+        for name in names {
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("alias").arg("protostar").arg(name).arg("1.2.3");
+                })
+                .success();
+        }
+
+        let config = load_config(sandbox.path());
+        let aliases = &config.tools.get("protostar").unwrap().aliases;
+
+        for name in names {
+            assert!(aliases.contains_key(name), "missing alias {name}");
+        }
     }
 
     #[test]
