@@ -12,7 +12,7 @@ rust-version = "1.85.0"
 dirs = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", default-features = false, features = [
+windows-sys = { workspace = true, default-features = false, features = [
 	"Win32_Foundation",
 	"Win32_Security",
 	"Win32_System_Console",
