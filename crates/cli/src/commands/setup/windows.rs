@@ -1,13 +1,20 @@
 use super::path_entry::path_has_entry;
 use miette::{IntoDiagnostic, Result, miette};
+use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::ptr;
 use tracing::debug;
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, RegType};
-use winreg::{RegKey, RegValue};
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, ERROR_UNSUPPORTED_TYPE,
+};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
+    RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
+};
 
 pub(crate) fn do_add_to_path(dirs: Vec<PathBuf>) -> Result<bool> {
-    let current_path = get_path_var()?;
+    let (current_path, value_type) = get_path_var()?;
 
     // Only decoded to compare entries, the value that's written back keeps
     // the current entries as-is
@@ -29,50 +36,102 @@ pub(crate) fn do_add_to_path(dirs: Vec<PathBuf>) -> Result<bool> {
         Ok(false)
     } else {
         debug!("Updating system PATH");
-        set_path_var(&new_path)?;
+        set_path_var(&new_path, value_type)?;
         Ok(true)
     }
 }
 
-fn get_path_var() -> Result<Vec<u16>> {
-    use std::io::{Error, ErrorKind};
-
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags("Environment", KEY_READ)
-        .and_then(|env| env.get_raw_value("PATH"))
-        .and_then(|value| {
-            winreg_ext::from_winreg_value(&value).ok_or(Error::new(
-                ErrorKind::InvalidData,
-                "The registry key `HKEY_CURRENT_USER\\Environment\\PATH` is not a string",
-            ))
-        })
-        .or_else(|err| {
-            if err.kind() == ErrorKind::NotFound {
-                Ok(vec![])
-            } else {
-                Err(err)
-            }
-        })
-        .into_diagnostic()
+/// Encode a string as a null-terminated UTF-16 string.
+fn to_wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain([0]).collect()
 }
 
-fn set_path_var(new_path: &[u16]) -> Result<()> {
+/// Return the value of the user's `PATH` in `HKEY_CURRENT_USER\Environment`,
+/// and its type (whether it expands variables), which is kept when writing it.
+fn get_path_var() -> Result<(Vec<u16>, REG_VALUE_TYPE)> {
+    let key = to_wide("Environment");
+    let name = to_wide("PATH");
+    let mut value_type = 0;
+    let mut buffer: Vec<u16> = vec![];
+
+    loop {
+        let mut size = (buffer.len() * 2) as u32;
+
+        // Variables aren't expanded, so that they're written back as-is.
+        // Without a buffer, this only returns the size of the value.
+        let code = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                &mut value_type,
+                if buffer.is_empty() {
+                    ptr::null_mut()
+                } else {
+                    buffer.as_mut_ptr().cast()
+                },
+                &mut size,
+            )
+        };
+
+        match code {
+            ERROR_SUCCESS if !buffer.is_empty() => {
+                buffer.truncate(size as usize / 2);
+
+                while buffer.last() == Some(&0) {
+                    buffer.pop();
+                }
+
+                return Ok((buffer, value_type));
+            }
+            // The size was returned, or the value grew since, so try again
+            // with room for it and its null terminator
+            ERROR_SUCCESS | ERROR_MORE_DATA => {
+                buffer.resize((size as usize).div_ceil(2) + 1, 0);
+            }
+            ERROR_FILE_NOT_FOUND => {
+                return Ok((vec![], REG_EXPAND_SZ));
+            }
+            ERROR_UNSUPPORTED_TYPE => {
+                return Err(miette!(
+                    "The registry key `HKEY_CURRENT_USER\\Environment\\PATH` is not a string"
+                ));
+            }
+            code => {
+                return Err(io::Error::from_raw_os_error(code as i32)).into_diagnostic();
+            }
+        }
+    }
+}
+
+fn set_path_var(new_path: &[u16], value_type: REG_VALUE_TYPE) -> Result<()> {
     if new_path.is_empty() {
         return Err(miette!(
             "New system path is empty, this shouldn't be possible!"
         ));
     }
 
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey_with_flags("Environment", KEY_READ | KEY_WRITE)
-        .and_then(|environment| {
-            let reg_value = RegValue {
-                bytes: winreg_ext::to_winreg_bytes(new_path).into(),
-                vtype: RegType::REG_EXPAND_SZ,
-            };
-            environment.set_raw_value("PATH", &reg_value)
-        })
-        .into_diagnostic()
+    let key = to_wide("Environment");
+    let name = to_wide("PATH");
+    let data = new_path.iter().copied().chain([0]).collect::<Vec<u16>>();
+
+    let code = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            value_type,
+            data.as_ptr().cast(),
+            (data.len() * 2) as u32,
+        )
+    };
+
+    if code == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(code as i32)).into_diagnostic()
+    }
 }
 
 fn path_join(left: &[u16], right: &[u16]) -> Vec<u16> {
@@ -83,69 +142,5 @@ fn path_join(left: &[u16], right: &[u16]) -> Vec<u16> {
     } else {
         let sep = b';' as u16;
         [left, right].join(&sep)
-    }
-}
-
-// This is copied from:
-// https://github.com/rust-lang/rustup/blob/a49059082a7b5cd2a59c1d8adf1b9a5a64402203/src/cli/self_update/windows.rs
-//
-// License:
-//
-// Copyright (c) 2016 The Rust Project Developers
-//
-// Permission is hereby granted, free of charge, to any
-// person obtaining a copy of this software and associated
-// documentation files (the "Software"), to deal in the
-// Software without restriction, including without
-// limitation the rights to use, copy, modify, merge,
-// publish, distribute, sublicense, and/or sell copies of
-// the Software, and to permit persons to whom the Software
-// is furnished to do so, subject to the following
-// conditions:
-//
-// The above copyright notice and this permission notice
-// shall be included in all copies or substantial portions
-// of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-// ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-// TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-// PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-// SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-// CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-// OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-// IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-// DEALINGS IN THE SOFTWARE.
-mod winreg_ext {
-    use winreg::enums::RegType;
-
-    /// Convert a slice of UCS-2 chars to a null-terminated UCS-2 string in bytes
-    pub fn to_winreg_bytes(val: &[u16]) -> Vec<u8> {
-        let mut v = val.to_owned();
-        v.push(0);
-        unsafe { std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len() * 2).to_vec() }
-    }
-
-    /// This is used to decode the value of HKCU\Environment\PATH. If that key is
-    /// not REG_SZ | REG_EXPAND_SZ then this returns None. The winreg library itself
-    /// does a lossy unicode conversion.
-    pub fn from_winreg_value(val: &winreg::RegValue) -> Option<Vec<u16>> {
-        use std::slice;
-
-        match val.vtype {
-            RegType::REG_SZ | RegType::REG_EXPAND_SZ => {
-                // Copied from winreg
-                let mut words = unsafe {
-                    #[allow(clippy::cast_ptr_alignment)]
-                    slice::from_raw_parts(val.bytes.as_ptr().cast::<u16>(), val.bytes.len() / 2)
-                        .to_owned()
-                };
-                while words.last() == Some(&0) {
-                    words.pop();
-                }
-                Some(words)
-            }
-            _ => None,
-        }
     }
 }
