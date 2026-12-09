@@ -14,6 +14,13 @@ pub enum ProtoLayoutError {
     #[error(transparent)]
     Json(#[from] Box<JsonError>),
 
+    #[diagnostic(code(proto::store::invalid_dir_name))]
+    #[error(
+        "Unable to use {} as a directory name, as nothing remains once its special characters are removed. Use a name with letters or numbers.",
+        .value.style(Style::Id),
+    )]
+    InvalidDirName { value: String },
+
     #[diagnostic(code(proto::store::shim::create_failed))]
     #[error("Failed to create shim {}.", .path.style(Style::Path))]
     FailedCreateShim {
