@@ -12,7 +12,7 @@ use starbase_styles::color;
 use starbase_utils::{fs, fs::FsError, path};
 use std::env;
 use std::fmt::Debug;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{debug, instrument};
 
 #[derive(Args, Clone, Debug)]
@@ -117,6 +117,15 @@ pub async fn upgrade(session: ProtoSession, args: UpgradeArgs) -> SessionResult 
         return Ok(None);
     }
 
+    // Only the executables in the store are replaced, so refuse when this
+    // one was installed elsewhere, like by a package manager
+    let bin_dir = session.env.store.bin_dir.clone();
+    let tool_dir = session.env.store.inventory_dir.join(PROTO_PLUGIN_KEY);
+
+    if let Some(exe) = find_unmanaged_exe(&bin_dir, &tool_dir) {
+        return Err(ProtoCliError::UpgradeUnmanagedExe { exe, bin_dir }.into());
+    }
+
     // Confirm upgrade if another process is running
     if let Some(pid) = is_running() {
         session.console.notice(
@@ -161,16 +170,7 @@ pub async fn upgrade(session: ProtoSession, args: UpgradeArgs) -> SessionResult 
     .await?;
 
     // Replace the global binaries
-    let tool_dir = session.env.store.inventory_dir.join(PROTO_PLUGIN_KEY);
-    let is_current_exe_managed = env::current_exe().is_ok_and(|exe| exe.starts_with(&tool_dir));
-
-    let upgraded = replace_binaries(
-        tool_dir.join(target_version.to_string()),
-        session.env.store.bin_dir.clone(),
-        // Don't relocate within our CI pipeline as it causes issues,
-        // but do relocate for other user's CI and local development
-        !is_current_exe_managed && env::var("PROTO_TEST").is_err(),
-    )?;
+    let upgraded = replace_binaries(tool_dir.join(target_version.to_string()), bin_dir)?;
 
     // Track usage metrics
     track_usage(
@@ -260,47 +260,62 @@ fn is_running() -> Option<sysinfo::Pid> {
     None
 }
 
+/// Return the real path of the running executable, when it's outside of the
+/// store's bin directory, and not a version of proto installed in the store
+/// (which a repository may pin).
+fn find_unmanaged_exe(bin_dir: &Path, tool_dir: &Path) -> Option<PathBuf> {
+    match env::current_exe() {
+        Ok(exe) => check_unmanaged_exe(exe, bin_dir, tool_dir),
+        Err(error) => {
+            debug!(
+                "Unable to determine the running executable, so assuming it's within the store: {error}"
+            );
+
+            None
+        }
+    }
+}
+
+fn check_unmanaged_exe(exe: PathBuf, bin_dir: &Path, tool_dir: &Path) -> Option<PathBuf> {
+    // Compare real paths, as the executable may be run through a symlink,
+    // and the store may be within a symlinked directory
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let bin_dir = bin_dir.canonicalize().ok();
+    let tool_dir = tool_dir.canonicalize().ok();
+
+    let is_managed = bin_dir.is_some_and(|dir| exe.parent() == Some(dir.as_path()))
+        || tool_dir.is_some_and(|dir| exe.starts_with(dir));
+
+    if is_managed { None } else { Some(exe) }
+}
+
 #[instrument]
 fn replace_binaries(
     source_dir: impl AsRef<Path> + Debug,
     target_dir: impl AsRef<Path> + Debug,
-    relocate_current: bool,
 ) -> Result<bool, ProtoCliError> {
     let source_dir = source_dir.as_ref();
     let target_dir = target_dir.as_ref();
-    let bin_names = vec![path::exe_name("proto"), path::exe_name("proto-shim")];
-    let mut output_dirs = vec![target_dir.to_path_buf()];
-
-    if relocate_current && let Ok(current) = env::current_exe() {
-        let current_dir = current.parent().unwrap();
-
-        if current_dir != target_dir {
-            output_dirs.push(current_dir.to_path_buf());
-        }
-    }
-
     let mut replaced = false;
 
-    for bin_name in &bin_names {
-        let input_path = source_dir.join(bin_name);
+    for bin_name in [path::exe_name("proto"), path::exe_name("proto-shim")] {
+        let input_path = source_dir.join(&bin_name);
 
         if !input_path.exists() {
             continue;
         }
 
-        for output_dir in &output_dirs {
-            let output_path = output_dir.join(bin_name);
-            let relocate_path = output_dir.join(format!("{bin_name}.backup"));
+        let output_path = target_dir.join(&bin_name);
+        let relocate_path = target_dir.join(format!("{bin_name}.backup"));
 
-            if output_path.exists() {
-                self_replace(&output_path, &input_path, &relocate_path)?;
-            } else {
-                fs::copy_file(&input_path, &output_path)?;
-                fs::update_perms(&output_path, None)?;
-            }
-
-            replaced = true;
+        if output_path.exists() {
+            self_replace(&output_path, &input_path, &relocate_path)?;
+        } else {
+            fs::copy_file(&input_path, &output_path)?;
+            fs::update_perms(&output_path, None)?;
         }
+
+        replaced = true;
     }
 
     Ok(replaced)
@@ -364,4 +379,120 @@ fn self_replace(
     fs::rename(temp_exe, current_exe)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use starbase_sandbox::{Sandbox, create_empty_sandbox};
+
+    fn create_store() -> (Sandbox, PathBuf, PathBuf) {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(".proto/bin/proto", "");
+        sandbox.create_file(".proto/tools/proto/1.2.3/proto", "");
+        sandbox.create_file("other/bin/proto", "");
+
+        let bin_dir = sandbox.path().join(".proto/bin");
+        let tool_dir = sandbox.path().join(".proto/tools/proto");
+
+        (sandbox, bin_dir, tool_dir)
+    }
+
+    #[test]
+    fn exe_in_bin_dir_is_managed() {
+        let (_sandbox, bin_dir, tool_dir) = create_store();
+
+        assert_eq!(
+            check_unmanaged_exe(bin_dir.join("proto"), &bin_dir, &tool_dir),
+            None
+        );
+    }
+
+    #[test]
+    fn exe_in_tool_dir_is_managed() {
+        let (_sandbox, bin_dir, tool_dir) = create_store();
+
+        assert_eq!(
+            check_unmanaged_exe(tool_dir.join("1.2.3/proto"), &bin_dir, &tool_dir),
+            None
+        );
+    }
+
+    #[test]
+    fn exe_outside_store_is_unmanaged() {
+        let (sandbox, bin_dir, tool_dir) = create_store();
+        let exe = sandbox.path().join("other/bin/proto");
+
+        assert_eq!(
+            check_unmanaged_exe(exe.clone(), &bin_dir, &tool_dir),
+            Some(exe.canonicalize().unwrap())
+        );
+    }
+
+    #[test]
+    fn exe_below_bin_dir_is_unmanaged() {
+        let (sandbox, bin_dir, tool_dir) = create_store();
+        sandbox.create_file(".proto/bin/nested/proto", "");
+
+        assert!(check_unmanaged_exe(bin_dir.join("nested/proto"), &bin_dir, &tool_dir).is_some());
+    }
+
+    #[test]
+    fn exe_without_a_store_is_unmanaged() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("other/bin/proto", "");
+
+        assert!(
+            check_unmanaged_exe(
+                sandbox.path().join("other/bin/proto"),
+                &sandbox.path().join(".proto/bin"),
+                &sandbox.path().join(".proto/tools/proto"),
+            )
+            .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exe_linked_to_the_store_is_managed() {
+        let (sandbox, bin_dir, tool_dir) = create_store();
+        let link = sandbox.path().join("other/bin/link");
+
+        std::os::unix::fs::symlink(bin_dir.join("proto"), &link).unwrap();
+
+        assert_eq!(check_unmanaged_exe(link, &bin_dir, &tool_dir), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exe_in_a_linked_store_is_managed() {
+        let (sandbox, _, _) = create_store();
+        let store = sandbox.path().join("linked-store");
+
+        std::os::unix::fs::symlink(sandbox.path().join(".proto"), &store).unwrap();
+
+        assert_eq!(
+            check_unmanaged_exe(
+                sandbox.path().join(".proto/bin/proto"),
+                &store.join("bin"),
+                &store.join("tools/proto"),
+            ),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exe_linked_from_the_store_is_unmanaged() {
+        let (sandbox, bin_dir, tool_dir) = create_store();
+        let link = bin_dir.join("linked");
+        let exe = sandbox.path().join("other/bin/proto");
+
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+
+        assert_eq!(
+            check_unmanaged_exe(link, &bin_dir, &tool_dir),
+            Some(exe.canonicalize().unwrap())
+        );
+    }
 }
