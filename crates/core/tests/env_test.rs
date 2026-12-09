@@ -309,3 +309,104 @@ mod for_platform {
         ));
     }
 }
+
+// The working directory is always resolved on Unix, so when the home directory
+// is a symlink, the configs found by traversal are within its resolved form
+#[cfg(unix)]
+mod symlinked_home {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
+
+    // Returns the environment, the resolved home, and the resolved store
+    fn create_env_with_symlinks(root: &Path) -> (ProtoEnvironment, PathBuf, PathBuf) {
+        fs::create_dir_all(root.join("real-home/proj")).unwrap();
+        fs::create_dir_all(root.join("real-store")).unwrap();
+        symlink(root.join("real-home"), root.join("home")).unwrap();
+        symlink(root.join("real-store"), root.join("store")).unwrap();
+
+        let home = fs::canonicalize(root.join("real-home")).unwrap();
+        let store = fs::canonicalize(root.join("real-store")).unwrap();
+
+        let mut env = ProtoEnvironment::from(root.join("store"), root.join("home")).unwrap();
+        env.working_dir = home.join("proj");
+        env.trust.trust_all = false;
+
+        (env, home, store)
+    }
+
+    #[test]
+    fn stops_traversal_at_resolved_home() {
+        let sandbox = create_empty_sandbox();
+        let (env, home, _) = create_env_with_symlinks(sandbox.path());
+        let manager = env.load_file_manager().unwrap();
+
+        let user = manager
+            .entries
+            .iter()
+            .find(|entry| entry.location == PinLocation::User)
+            .unwrap();
+
+        assert_eq!(user.path, home);
+        assert!(
+            manager
+                .entries
+                .iter()
+                .all(|entry| entry.path.starts_with(&home) || entry.location == PinLocation::Global)
+        );
+    }
+
+    #[test]
+    fn applies_user_config_without_trust() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("real-home/.prototools", "[env]\nUSER_VAR = \"user\"");
+        sandbox.create_file(".prototools", "[env]\nPARENT_VAR = \"parent\"");
+
+        let (env, _, _) = create_env_with_symlinks(sandbox.path());
+        let config = env.load_config().unwrap();
+
+        assert!(config.env.contains_key("USER_VAR"));
+        assert!(!config.env.contains_key("PARENT_VAR"));
+        assert!(
+            env.load_file_manager()
+                .unwrap()
+                .get_untrusted_config_files()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn owns_configs_in_either_form() {
+        let sandbox = create_empty_sandbox();
+        let (env, home, store) = create_env_with_symlinks(sandbox.path());
+
+        assert!(env.is_config_owned_by_user(&sandbox.path().join("home/.prototools")));
+        assert!(env.is_config_owned_by_user(&home.join(".prototools")));
+        assert!(env.is_config_owned_by_user(&sandbox.path().join("store/.prototools")));
+        assert!(env.is_config_owned_by_user(&store.join(".prototools")));
+        assert!(!env.is_config_owned_by_user(&home.join("proj/.prototools")));
+    }
+
+    #[test]
+    fn returns_both_home_forms() {
+        let sandbox = create_empty_sandbox();
+        let (env, home, _) = create_env_with_symlinks(sandbox.path());
+
+        assert_eq!(env.get_home_dirs(), vec![sandbox.path().join("home"), home]);
+    }
+
+    // Plugins can only access the working directory through its own mapping,
+    // as the home directory is mapped in its symlinked form
+    #[test]
+    fn still_maps_working_dir_for_plugins() {
+        let sandbox = create_empty_sandbox();
+        let (env, home, _) = create_env_with_symlinks(sandbox.path());
+
+        assert!(
+            env.get_virtual_paths()
+                .iter()
+                .any(|(host, _)| host == &home.join("proj"))
+        );
+    }
+}

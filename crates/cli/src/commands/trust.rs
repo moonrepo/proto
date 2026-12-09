@@ -183,7 +183,11 @@ pub async fn trust(session: ProtoSession, args: TrustArgs) -> SessionResult {
 
     // Trusting a directory is allowed at any level, but make the scope clear
     if let TrustTarget::Dir(dir) = &target
-        && session.env.home_dir.starts_with(dir)
+        && session
+            .env
+            .get_home_dirs()
+            .iter()
+            .any(|home| home.starts_with(dir))
     {
         session.console.notice(
             Variant::Caution,

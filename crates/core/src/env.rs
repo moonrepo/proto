@@ -255,12 +255,25 @@ impl ProtoEnvironment {
         }
     }
 
+    /// Return the home directory, followed by the home directory with its
+    /// symlinks resolved when it differs. On Unix, the working directory (and
+    /// every directory derived from it) is always resolved, so when the home
+    /// directory is reached through a symlink, only the resolved form matches.
+    pub fn get_home_dirs(&self) -> Vec<PathBuf> {
+        with_resolved_dir(&self.home_dir)
+    }
+
     /// Return true if the config at the provided path is owned by the user, and
     /// never requires trust. Only the user and global configs are.
     pub fn is_config_owned_by_user(&self, config_path: &Path) -> bool {
-        config_path
-            .parent()
-            .is_some_and(|dir| dir == self.home_dir || dir == self.store.dir)
+        config_path.parent().is_some_and(|dir| {
+            dir == self.home_dir
+                || dir == self.store.dir
+                || self.get_home_dirs().iter().any(|home| dir == home)
+                || with_resolved_dir(&self.store.dir)
+                    .iter()
+                    .any(|store| dir == store)
+        })
     }
 
     /// Update a config file through its document, like [`ProtoConfig::update_document`].
@@ -466,13 +479,18 @@ impl ProtoEnvironment {
             // Don't traverse passed the home directory,
             // but only if working directory is within it!
             let end_dir = if self.working_dir.starts_with(&self.home_dir) {
-                Some(self.home_dir.as_path())
+                Some(self.home_dir.clone())
             } else {
-                None
+                self.get_home_dirs()
+                    .into_iter()
+                    .find(|home| self.working_dir.starts_with(home))
             };
 
-            let mut manager =
-                ProtoFileManager::load(&self.working_dir, end_dir, self.env_mode.as_ref())?;
+            let mut manager = ProtoFileManager::load(
+                &self.working_dir,
+                end_dir.as_deref(),
+                self.env_mode.as_ref(),
+            )?;
 
             // Always load the proto home/root config last
             let path = self.store.dir.join(PROTO_CONFIG_NAME);
@@ -553,4 +571,25 @@ impl fmt::Debug for ProtoEnvironment {
             .field("working_dir", &self.working_dir)
             .finish()
     }
+}
+
+/// Return the directory, followed by the directory with its symlinks resolved
+/// when it differs. Only resolved on Unix: on Windows, resolved paths are
+/// verbatim (`\\?\C:\`) and never match, and the working directory keeps
+/// the junctions it was reached through.
+fn with_resolved_dir(dir: &Path) -> Vec<PathBuf> {
+    let resolved = if cfg!(unix) {
+        std::fs::canonicalize(dir).ok()
+    } else {
+        None
+    };
+    let mut dirs = vec![dir.to_path_buf()];
+
+    if let Some(resolved) = resolved
+        && resolved != dir
+    {
+        dirs.push(resolved);
+    }
+
+    dirs
 }

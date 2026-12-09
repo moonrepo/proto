@@ -137,6 +137,38 @@ KEY1 = "value1"
         }
     }
 
+    // The working directory is resolved by the OS, so it's within the
+    // home directory's target, not the symlink
+    #[test]
+    fn applies_user_config_with_symlinked_home() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file("real-home/.prototools", "[env]\nUSER_VAR = \"user\"");
+        sandbox.create_file("real-home/proj/.gitkeep", "");
+        sandbox.create_file(".prototools", "[env]\nPARENT_VAR = \"parent\"");
+
+        std::fs::remove_dir_all(sandbox.path().join(".home")).unwrap();
+        std::os::unix::fs::symlink(
+            sandbox.path().join("real-home"),
+            sandbox.path().join(".home"),
+        )
+        .unwrap();
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.arg("activate")
+                .arg("bash")
+                .arg("--export")
+                .current_dir(sandbox.path().join(".home/proj"))
+                // Don't trust the sandbox, so the home config must be owned
+                .env("PROTO_TRUSTED_PATHS", "");
+        });
+
+        let output = assert.output();
+
+        assert!(output.contains("export USER_VAR=user;"), "{output}");
+        assert!(!output.contains("PARENT_VAR"), "{output}");
+        assert!(!output.contains("has not been trusted"), "{output}");
+    }
+
     #[test]
     fn supports_one_tool() {
         let sandbox = create_empty_proto_sandbox();
