@@ -171,6 +171,7 @@
   - Comments are also ignored when a plugin adds its environment variables to the profile when installing a tool.
 - Fixed `proto setup` on Windows not adding `~\.proto\shims` or `~\.proto\bin` to the user's `PATH` when an entry only contained it, like `~\.proto\bin\old`, and adding it again when an existing entry differed in case or by a trailing `\`. Entries are now compared whole, case-insensitively, regardless of quotes and a trailing separator, and with variables like `%USERPROFILE%` expanded.
 - Fixed `proto setup` on Windows changing the type of the user's `PATH` registry value to one that expands variables (`REG_EXPAND_SZ`). Its type is now kept.
+- Fixed `proto setup` on Windows not notifying other programs that the user's `PATH` changed, so terminals started from Explorer (like from the Start menu or taskbar) didn't have proto on `PATH` until signing out. It now broadcasts the change, like the environment variables dialog does.
 
 #### ⚙️ Internal
 
