@@ -296,8 +296,10 @@ fn replace_binaries(
 ) -> Result<bool, ProtoCliError> {
     let source_dir = source_dir.as_ref();
     let target_dir = target_dir.as_ref();
-    let mut replaced = false;
+    let mut staged = vec![];
 
+    // Copy every binary next to the one it replaces first, so that a failure
+    // (like a read-only directory or a full disk) keeps the current ones
     for bin_name in [path::exe_name("proto"), path::exe_name("proto-shim")] {
         let input_path = source_dir.join(&bin_name);
 
@@ -306,77 +308,101 @@ fn replace_binaries(
         }
 
         let output_path = target_dir.join(&bin_name);
-        let relocate_path = target_dir.join(format!("{bin_name}.backup"));
 
-        if output_path.exists() {
-            self_replace(&output_path, &input_path, &relocate_path)?;
-        } else {
-            fs::copy_file(&input_path, &output_path)?;
-            fs::update_perms(&output_path, None)?;
+        match stage_binary(&input_path, &output_path) {
+            Ok(temp_path) => staged.push((temp_path, output_path)),
+            Err(error) => {
+                remove_staged_binaries(&staged);
+
+                return Err(error.into());
+            }
         }
-
-        replaced = true;
     }
 
-    Ok(replaced)
+    // Then move them into place
+    for (index, (temp_path, output_path)) in staged.iter().enumerate() {
+        if let Err(error) = swap_binary(temp_path, output_path) {
+            remove_staged_binaries(&staged[index..]);
+
+            return Err(error.into());
+        }
+    }
+
+    Ok(!staged.is_empty())
+}
+
+fn remove_staged_binaries(staged: &[(PathBuf, PathBuf)]) {
+    for (temp_path, _) in staged {
+        let _ = fs::remove_file(temp_path);
+    }
+}
+
+/// Copy a binary to a temporary file in the directory of the binary it
+/// replaces, with the same permissions.
+fn stage_binary(input_path: &Path, output_path: &Path) -> Result<PathBuf, FsError> {
+    let temp_path = output_path.with_file_name(format!(
+        ".{}.{}.temp",
+        output_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy(),
+        std::process::id()
+    ));
+
+    let result = fs::copy_file(input_path, &temp_path).and_then(|_| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let mode = fs::metadata(output_path)
+                .ok()
+                .map(|meta| meta.permissions().mode());
+
+            fs::update_perms(&temp_path, mode)?;
+        }
+
+        Ok(())
+    });
+
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp_path);
+
+        return Err(error);
+    }
+
+    Ok(temp_path)
 }
 
 #[cfg(unix)]
-fn self_replace(
-    current_exe: &Path,
-    replace_with: &Path,
-    relocate_to: &Path,
-) -> Result<(), FsError> {
-    use std::os::unix::fs::PermissionsExt;
-
-    // If we're a symlink, we need to find the real location and operate on
-    // that instead of the link.
-    let exe = current_exe.canonicalize().map_err(|error| FsError::Read {
-        path: current_exe.to_path_buf(),
-        error: Box::new(error),
-    })?;
-    let perms = fs::metadata(&exe)?.permissions();
-
-    // Relocate the current executable. We do a rename/move as it keeps the
-    // same inode's, just changes the literal path. This allows the binary
-    // to keep executing without failure. A copy will *not* work!
-    fs::rename(exe, relocate_to)?;
-
-    // We then copy the replacement executable to the original location,
-    // and attempt to persist the original permissions.
-    fs::copy_file(replace_with, current_exe)?;
-    fs::update_perms(current_exe, Some(perms.mode()))?;
-
-    Ok(())
+fn swap_binary(temp_path: &Path, output_path: &Path) -> Result<(), FsError> {
+    // Renaming over the current binary replaces it atomically, while a
+    // running process keeps executing the previous file
+    fs::rename(temp_path, output_path)
 }
 
 #[cfg(windows)]
-fn self_replace(
-    current_exe: &Path,
-    replace_with: &Path,
-    relocate_to: &Path,
-) -> Result<(), FsError> {
-    // If we're a symlink, we need to find the real location and operate on
-    // that instead of the link.
-    let exe = current_exe.canonicalize().map_err(|error| FsError::Read {
-        path: current_exe.to_path_buf(),
-        error: Box::new(error),
-    })?;
+fn swap_binary(temp_path: &Path, output_path: &Path) -> Result<(), FsError> {
+    if !output_path.exists() {
+        return fs::rename(temp_path, output_path);
+    }
 
-    // Relocate the current executable. We do a rename/move as it keeps the
-    // same ID/handle, just changes the literal path. This allows the binary
-    // to keep executing without failure. A copy will *not* work!
-    fs::rename(exe, relocate_to)?;
+    // A running executable can't be replaced or removed, but it can be
+    // renamed, so move it aside first. The next command removes it.
+    let backup_path = output_path.with_file_name(format!(
+        "{}.backup",
+        output_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    ));
 
-    // We then copy the replacement executable to a temporary location.
-    let mut temp_exe = current_exe.to_path_buf();
-    temp_exe.set_extension("temp.exe");
+    fs::rename(output_path, &backup_path)?;
 
-    fs::copy_file(replace_with, &temp_exe)?;
+    if let Err(error) = fs::rename(temp_path, output_path) {
+        let _ = fs::rename(&backup_path, output_path);
 
-    // And lastly, we move the temporary to the original location. This avoids
-    // writing/copying data to the original, and instead does a rename/move.
-    fs::rename(temp_exe, current_exe)?;
+        return Err(error);
+    }
 
     Ok(())
 }
@@ -494,5 +520,147 @@ mod tests {
             check_unmanaged_exe(link, &bin_dir, &tool_dir),
             Some(exe.canonicalize().unwrap())
         );
+    }
+
+    #[cfg(unix)]
+    mod replace {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        fn create_dirs() -> (Sandbox, PathBuf, PathBuf) {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("source/proto", "new proto");
+            sandbox.create_file("source/proto-shim", "new shim");
+
+            let source_dir = sandbox.path().join("source");
+            let target_dir = sandbox.path().join("target");
+
+            (sandbox, source_dir, target_dir)
+        }
+
+        fn read(path: PathBuf) -> String {
+            std::fs::read_to_string(path).unwrap()
+        }
+
+        fn mode(path: PathBuf) -> u32 {
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        }
+
+        fn list(dir: &Path) -> Vec<String> {
+            let mut names = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        }
+
+        #[test]
+        fn creates_missing_binaries() {
+            let (_sandbox, source_dir, target_dir) = create_dirs();
+
+            assert!(replace_binaries(&source_dir, &target_dir).unwrap());
+
+            assert_eq!(read(target_dir.join("proto")), "new proto");
+            assert_eq!(read(target_dir.join("proto-shim")), "new shim");
+            assert_eq!(mode(target_dir.join("proto")), 0o755);
+            assert_eq!(list(&target_dir), ["proto", "proto-shim"]);
+        }
+
+        #[test]
+        fn replaces_binaries_and_keeps_permissions() {
+            let (sandbox, source_dir, target_dir) = create_dirs();
+            sandbox.create_file("target/proto", "old proto");
+            sandbox.create_file("target/proto-shim", "old shim");
+            fs::update_perms(target_dir.join("proto"), Some(0o700)).unwrap();
+
+            assert!(replace_binaries(&source_dir, &target_dir).unwrap());
+
+            assert_eq!(read(target_dir.join("proto")), "new proto");
+            assert_eq!(read(target_dir.join("proto-shim")), "new shim");
+            assert_eq!(mode(target_dir.join("proto")), 0o700);
+            // No temporary or backup files are left
+            assert_eq!(list(&target_dir), ["proto", "proto-shim"]);
+        }
+
+        #[test]
+        fn keeps_the_previous_file_for_open_handles() {
+            use std::io::Read;
+
+            let (sandbox, source_dir, target_dir) = create_dirs();
+            sandbox.create_file("target/proto", "old proto");
+
+            // Like the running executable
+            let mut handle = std::fs::File::open(target_dir.join("proto")).unwrap();
+
+            replace_binaries(&source_dir, &target_dir).unwrap();
+
+            let mut content = String::new();
+            handle.read_to_string(&mut content).unwrap();
+
+            assert_eq!(content, "old proto");
+            assert_eq!(read(target_dir.join("proto")), "new proto");
+        }
+
+        #[test]
+        fn replaces_a_symlink_instead_of_its_target() {
+            let (sandbox, source_dir, target_dir) = create_dirs();
+            sandbox.create_file("other/proto", "other proto");
+            std::fs::create_dir_all(&target_dir).unwrap();
+            std::os::unix::fs::symlink(
+                sandbox.path().join("other/proto"),
+                target_dir.join("proto"),
+            )
+            .unwrap();
+
+            replace_binaries(&source_dir, &target_dir).unwrap();
+
+            assert!(!target_dir.join("proto").is_symlink());
+            assert_eq!(read(target_dir.join("proto")), "new proto");
+            assert_eq!(read(sandbox.path().join("other/proto")), "other proto");
+        }
+
+        #[test]
+        fn keeps_every_binary_when_one_cant_be_copied() {
+            let (sandbox, source_dir, target_dir) = create_dirs();
+            sandbox.create_file("target/proto", "old proto");
+            sandbox.create_file("target/proto-shim", "old shim");
+
+            // Where the shim would be copied to, so that copying it fails
+            std::fs::create_dir_all(
+                target_dir.join(format!(".proto-shim.{}.temp", std::process::id())),
+            )
+            .unwrap();
+
+            assert!(replace_binaries(&source_dir, &target_dir).is_err());
+
+            assert_eq!(read(target_dir.join("proto")), "old proto");
+            assert_eq!(read(target_dir.join("proto-shim")), "old shim");
+            assert!(
+                !target_dir
+                    .join(format!(".proto.{}.temp", std::process::id()))
+                    .exists()
+            );
+        }
+
+        #[test]
+        fn keeps_binaries_in_a_read_only_dir() {
+            // Root can write to read-only directories
+            if unsafe { libc::geteuid() } == 0 {
+                return;
+            }
+
+            let (sandbox, source_dir, target_dir) = create_dirs();
+            sandbox.create_file("target/proto", "old proto");
+            fs::update_perms(&target_dir, Some(0o555)).unwrap();
+
+            let result = replace_binaries(&source_dir, &target_dir);
+
+            fs::update_perms(&target_dir, Some(0o755)).unwrap();
+
+            assert!(result.is_err());
+            assert_eq!(read(target_dir.join("proto")), "old proto");
+            assert_eq!(list(&target_dir), ["proto"]);
+        }
     }
 }
