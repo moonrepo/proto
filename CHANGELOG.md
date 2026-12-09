@@ -169,6 +169,7 @@
   - It no longer says it updated the profile when nothing was added, but that the profile is already set up.
   - With `--no-modify-profile` on Unix, it now prints the lines to add to a profile, instead of only saying to launch a new terminal.
   - Comments are also ignored when a plugin adds its environment variables to the profile when installing a tool.
+- Fixed `proto setup` on Windows not adding `~\.proto\shims` or `~\.proto\bin` to the user's `PATH` when an entry only contained it, like `~\.proto\bin\old`, and adding it again when an existing entry differed in case or by a trailing `\`. Entries are now compared whole, case-insensitively, regardless of quotes and a trailing separator, and with variables like `%USERPROFILE%` expanded.
 
 #### ⚙️ Internal
 

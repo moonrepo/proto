@@ -1,5 +1,5 @@
+use super::path_entry::path_has_entry;
 use miette::{IntoDiagnostic, Result, miette};
-use std::ffi::OsString;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use tracing::debug;
@@ -9,10 +9,14 @@ use winreg::{RegKey, RegValue};
 pub(crate) fn do_add_to_path(dirs: Vec<PathBuf>) -> Result<bool> {
     let current_path = get_path_var()?;
 
+    // Only decoded to compare entries, the value that's written back keeps
+    // the current entries as-is
+    let current_path_lossy = String::from_utf16_lossy(&current_path);
+
     let dirs: Vec<Vec<u16>> = dirs
         .iter()
-        .map(|dir| OsString::from(dir).encode_wide().collect::<Vec<u16>>())
-        .filter(|dir| !path_contains(&current_path, dir))
+        .filter(|dir| !path_has_entry(&current_path_lossy, &dir.to_string_lossy()))
+        .map(|dir| dir.as_os_str().encode_wide().collect::<Vec<u16>>())
         .collect();
 
     let new_path = dirs
@@ -69,13 +73,6 @@ fn set_path_var(new_path: &[u16]) -> Result<()> {
             environment.set_raw_value("PATH", &reg_value)
         })
         .into_diagnostic()
-}
-
-/// Checks whether the windows path contains the given entry.
-/// Note this does not guarantee any match isn't just a substring of a longer entry,
-/// i.e. the entry "/proto" will match "/proto/bin".
-fn path_contains(path: &[u16], entry: &[u16]) -> bool {
-    path.windows(entry.len()).any(|path| path == entry)
 }
 
 fn path_join(left: &[u16], right: &[u16]) -> Vec<u16> {
