@@ -918,3 +918,216 @@ mod from_distro {
         assert_eq!(detect("ID=gentoo"), None);
     }
 }
+
+mod list_parser {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn parse(pm: SystemPackageManager, output: &str) -> HashMap<String, Option<String>> {
+        pm.get_config().list_parser.parse(output)
+    }
+
+    fn version(value: &str) -> Option<String> {
+        Some(value.into())
+    }
+
+    #[test]
+    fn apt() {
+        // From `apt list --installed` on Debian 12 and Ubuntu 24.04
+        let packages = parse(
+            SystemPackageManager::Apt,
+            r#"Listing...
+adduser/now 3.134 all [installed,local]
+base-files/now 12.4+deb12u15 amd64 [installed,local]
+bsdutils/now 1:2.38.1-5+deb12u3 amd64 [installed,local]
+libbz2-1.0/now 1.0.8-5+b1 amd64 [installed,local]
+libgmp10/now 2:6.2.1+dfsg1-1.1 amd64 [installed,local]
+libstdc++6/now 12.2.0-14+deb12u1 amd64 [installed,local]
+apt/now 2.8.4ubuntu0.1 amd64 [installed,local]
+libglib2.0-0t64/noble-updates,now 2.80.0-6ubuntu3.4 amd64 [installed,automatic]
+g++/noble,now 4:13.2.0-7ubuntu1 amd64 [installed]
+"#,
+        );
+
+        assert_eq!(packages.get("adduser"), Some(&version("3.134.0")));
+        assert_eq!(packages.get("base-files"), Some(&version("12.4.0")));
+        assert_eq!(packages.get("bsdutils"), Some(&version("2.38.1")));
+        assert_eq!(packages.get("libbz2-1.0"), Some(&version("1.0.8")));
+        assert_eq!(packages.get("libgmp10"), Some(&version("6.2.1")));
+        assert_eq!(packages.get("libstdc++6"), Some(&version("12.2.0")));
+        assert_eq!(packages.get("apt"), Some(&version("2.8.4")));
+        assert_eq!(packages.get("libglib2.0-0t64"), Some(&version("2.80.0")));
+        assert_eq!(packages.get("g++"), Some(&version("13.2.0")));
+        assert_eq!(packages.len(), 9);
+    }
+
+    #[test]
+    fn dnf_and_yum() {
+        // From `dnf list installed` on Rocky Linux 9, Fedora, and Amazon Linux 2023
+        let output = r#"Installed Packages
+alternatives.x86_64                1.24-2.el9                    @baseos
+basesystem.noarch                  11-13.el9.0.1                 @baseos
+ca-certificates.noarch             2026.2.92_v9.0.319-90.3.el9_8 @baseos
+findutils.x86_64                   1:4.8.0-7.el9                 @baseos
+libstdc++.x86_64                   14.2.1-7.amzn2023.0.3         @System
+python3.11-libs.aarch64            3.11.9-1.el9                  @appstream
+gcc-c++.x86_64                     11.5.0-5.el9                  @appstream
+dnf5.x86_64                        5.4.6.0-3.fc45                f18332a422324da9b45596b39ceaf28a
+glibc.i686                         2.34-100.el9                  @baseos
+"#;
+
+        for pm in [SystemPackageManager::Dnf, SystemPackageManager::Yum] {
+            let packages = parse(pm, output);
+
+            assert_eq!(packages.get("alternatives"), Some(&version("1.24.0")));
+            assert_eq!(packages.get("basesystem"), Some(&version("11.0.0")));
+            assert_eq!(packages.get("ca-certificates"), Some(&version("2026.2.92")));
+            assert_eq!(packages.get("findutils"), Some(&version("4.8.0")));
+            assert_eq!(packages.get("libstdc++"), Some(&version("14.2.1")));
+            assert_eq!(packages.get("python3.11-libs"), Some(&version("3.11.9")));
+            assert_eq!(packages.get("gcc-c++"), Some(&version("11.5.0")));
+            assert_eq!(packages.get("dnf5"), Some(&version("5.4.6.0")));
+            assert_eq!(packages.get("glibc"), Some(&version("2.34.0")));
+            assert_eq!(packages.len(), 9);
+        }
+    }
+
+    #[test]
+    fn apk() {
+        // From `apk list --installed` on Alpine 3
+        let packages = parse(
+            SystemPackageManager::Apk,
+            r#"alpine-baselayout-data-3.8.0-r0 x86_64 {alpine-baselayout} (GPL-2.0-only) [installed]
+ca-certificates-bundle-20261020-r0 x86_64 {ca-certificates} (MPL-2.0 AND MIT) [installed]
+libstdc++-14.2.0-r4 x86_64 {gcc} (GPL-2.0-or-later AND LGPL-2.1-or-later) [installed]
+lua5.4-5.4.7-r0 x86_64 {lua5.4} (MIT) [installed]
+py3-setuptools-70.3.0-r0 noarch {py3-setuptools} (MIT) [installed]
+"#,
+        );
+
+        assert_eq!(
+            packages.get("alpine-baselayout-data"),
+            Some(&version("3.8.0"))
+        );
+        assert_eq!(
+            packages.get("ca-certificates-bundle"),
+            Some(&version("20261020.0.0"))
+        );
+        assert_eq!(packages.get("libstdc++"), Some(&version("14.2.0")));
+        assert_eq!(packages.get("lua5.4"), Some(&version("5.4.7")));
+        assert_eq!(packages.get("py3-setuptools"), Some(&version("70.3.0")));
+        assert_eq!(packages.len(), 5);
+    }
+
+    #[test]
+    fn pacman() {
+        // From `pacman -Q` on Arch Linux
+        let packages = parse(
+            SystemPackageManager::Pacman,
+            r#"acl 2.4.0-1
+gcc-libs 16.2.1+r23+gd564253eb6c8-1
+iptables 1:1.8.13-1
+libstdc++ 16.2.1+r23+gd564253eb6c8-1
+"#,
+        );
+
+        assert_eq!(packages.get("acl"), Some(&version("2.4.0")));
+        assert_eq!(packages.get("gcc-libs"), Some(&version("16.2.1")));
+        assert_eq!(packages.get("iptables"), Some(&version("1.8.13")));
+        assert_eq!(packages.get("libstdc++"), Some(&version("16.2.1")));
+        assert_eq!(packages.len(), 4);
+    }
+
+    #[test]
+    fn brew() {
+        // From `brew list --formula --versions`
+        let packages = parse(
+            SystemPackageManager::Brew,
+            r#"autoconf 2.72
+cocoapods 1.16.2_1
+folly 2024.12.02.00_1
+openssl@3 3.6.3
+python@3.13 3.13.1 3.13.5
+"#,
+        );
+
+        assert_eq!(packages.get("autoconf"), Some(&version("2.72.0")));
+        assert_eq!(packages.get("cocoapods"), Some(&version("1.16.2")));
+        assert_eq!(packages.get("folly"), Some(&version("2024.12.2.0")));
+        assert_eq!(packages.get("openssl@3"), Some(&version("3.6.3")));
+        assert_eq!(packages.get("python@3.13"), Some(&version("3.13.1")));
+        assert_eq!(packages.len(), 5);
+    }
+
+    #[test]
+    fn pkg() {
+        // Format of `pkg info --all` on FreeBSD
+        let packages = parse(
+            SystemPackageManager::Pkg,
+            r#"gcc13-13.2.0_4                 GNU Compiler Collection 13
+perl5.36-5.36.3_1              Practical Extraction and Report Language
+py311-setuptools-63.1.0_1      Python packages installer
+xorg-server-21.1.11,1          X.Org X server and related programs
+"#,
+        );
+
+        assert_eq!(packages.get("gcc13"), Some(&version("13.2.0")));
+        assert_eq!(packages.get("perl5.36"), Some(&version("5.36.3")));
+        assert_eq!(packages.get("py311-setuptools"), Some(&version("63.1.0")));
+        assert_eq!(packages.get("xorg-server"), Some(&version("21.1.11")));
+        assert_eq!(packages.len(), 4);
+    }
+
+    #[test]
+    fn pkgin() {
+        // Format of `pkgin list`
+        let packages = parse(
+            SystemPackageManager::Pkgin,
+            r#"gcc13-13.2.0nb1      The GNU Compiler Collection (GCC) - 13.0 Release Series
+py311-setuptools-69.0.2 New Python packaging system
+"#,
+        );
+
+        assert_eq!(packages.get("gcc13"), Some(&version("13.2.0")));
+        assert_eq!(packages.get("py311-setuptools"), Some(&version("69.0.2")));
+        assert_eq!(packages.len(), 2);
+    }
+
+    #[test]
+    fn choco() {
+        // Format of `choco list` in Chocolatey 2
+        let packages = parse(
+            SystemPackageManager::Choco,
+            r#"Chocolatey v2.2.2
+chocolatey 2.2.2
+git.install 2.43.0
+vcredist140 14.38.33130
+3 packages installed.
+"#,
+        );
+
+        assert_eq!(packages.get("chocolatey"), Some(&version("2.2.2")));
+        assert_eq!(packages.get("git.install"), Some(&version("2.43.0")));
+        assert_eq!(packages.get("vcredist140"), Some(&version("14.38.33130")));
+        assert_eq!(packages.len(), 3);
+    }
+
+    #[test]
+    fn scoop() {
+        // Format of `scoop list`
+        let packages = parse(
+            SystemPackageManager::Scoop,
+            r#"Installed apps:
+
+Name   Version Source Updated             Info
+----   ------- ------ -------             ----
+7zip   23.01   main   2023-12-06 10:00:00
+python 3.12.1  main   2023-12-08 10:00:00
+"#,
+        );
+
+        assert_eq!(packages.get("7zip"), Some(&version("23.1.0")));
+        assert_eq!(packages.get("python"), Some(&version("3.12.1")));
+        assert_eq!(packages.len(), 2);
+    }
+}
