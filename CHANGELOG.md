@@ -155,6 +155,7 @@
 - Fixed an invalid `PROTO_OFFLINE_TIMEOUT` (like `1s`) crashing proto. It now warns and uses the default of 750 milliseconds.
 - Fixed an install retrying forever, using a full CPU core, when its temporary directory couldn't be created. It now pauses between attempts, and fails after 5 seconds.
 - Fixed `proto uninstall <tool> <version>` not unpinning the version from a config that wrote it differently, like `20` in the config and `~20` on the command line.
+- Fixed a version that couldn't be detected, like from an invalid `.nvmrc`, silently skipping the tool in commands that detect the versions of every tool, like `proto activate`, `proto status`, and `proto outdated`. They now warn with the error.
 - Fixed a home directory reached through a symlink (like `HOME=/home/me` where `/home` links to `/data/home`) not being recognized on Unix. `~/.prototools` was treated as a project config, so it had to be trusted before its `[env]`, plugins, and most settings applied (with a warning on every command, and every prompt with activation), configs in the directories above the home directory were loaded, and `proto pin` could write to it. The same applied to a symlinked `PROTO_HOME`.
 - Fixed the `auto-clean` setting running a full clean (which loads every installed tool) after each `proto activate`, so on every prompt with activation. It now only runs after `proto install`, `outdated`, `regen` and `status`.
 

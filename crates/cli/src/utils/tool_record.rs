@@ -1,6 +1,6 @@
 use crate::error::ProtoCliError;
 use indexmap::IndexSet;
-use proto_core::flow::detect::Detector;
+use proto_core::flow::detect::{Detector, ProtoDetectError};
 use proto_core::flow::resolve::{ProtoResolveError, Resolver};
 use proto_core::{
     ProtoConfig, ProtoToolConfig, Tool, ToolContext, ToolSpec, UnresolvedVersionSpec, VersionSpec,
@@ -8,6 +8,7 @@ use proto_core::{
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
+use tracing::warn;
 
 #[derive(Debug)]
 pub struct ToolRecord {
@@ -47,9 +48,23 @@ impl ToolRecord {
     }
 
     pub async fn detect_version_and_source(&mut self) {
-        if let Ok((config_version, source)) = Detector::detect(&self.tool).await {
-            self.detected_version = Some(config_version);
-            self.detected_source = source;
+        match Detector::detect(&self.tool).await {
+            Ok((config_version, source)) => {
+                self.detected_version = Some(config_version);
+                self.detected_source = source;
+            }
+            // Nothing pins a version, which is expected
+            Err(ProtoDetectError::FailedVersionDetect { .. }) => {}
+            // While a version that couldn't be read (like an invalid version
+            // file) would otherwise silently skip the tool
+            Err(error) => {
+                warn!(
+                    tool = self.context.as_str(),
+                    "Failed to detect a version of {}: {}",
+                    self.tool.get_name(),
+                    error
+                );
+            }
         }
     }
 

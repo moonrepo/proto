@@ -26,6 +26,38 @@ mod activate {
     }
 
     #[test]
+    fn warns_if_a_version_cant_be_detected() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file(".prototools", "protostar = \"1.0.0\"");
+        sandbox.create_file("sub/.protostarrc", "@@@");
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.arg("activate")
+                .arg("bash")
+                .arg("--export")
+                .current_dir(sandbox.path().join("sub"));
+        });
+
+        assert.success().stderr(predicate::str::contains(
+            "Failed to detect a version of protostar",
+        ));
+    }
+
+    #[test]
+    fn doesnt_warn_if_no_version_is_pinned() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file(".prototools", "[tools.protostar]\nrequires = []");
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.arg("activate").arg("bash").arg("--export");
+        });
+
+        assert
+            .success()
+            .stderr(predicate::str::contains("Failed to detect").not());
+    }
+
+    #[test]
     fn passes_args_through() {
         let sandbox = create_empty_proto_sandbox();
 
