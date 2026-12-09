@@ -144,8 +144,10 @@ pub async fn check_for_new_version(
         && (last_check + Duration::from_secs(43200).as_millis()) > now()
     {
         return Ok(());
-    } else {
-        fs::write_file(cache_file, now().to_string())?;
+    } else if let Err(error) = fs::write_file(&cache_file, now().to_string()) {
+        // The check is only a notice, so a store that can't be written to,
+        // like a read-only one, shouldn't fail the command
+        debug!("Failed to save the time of the version check: {error}");
     }
 
     // Otherwise fetch and compare versions

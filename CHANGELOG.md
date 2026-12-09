@@ -177,6 +177,8 @@
 - Fixed building from source (`--build`) installing missing system packages as the current user by default, which fails unless root, like with `--yes`. It now defaults to elevated privileges (`sudo` or `doas`) when not root, and to the current user when root, also in CI.
   - With apt, when its prompts can't be answered, packages are now installed with `DEBIAN_FRONTEND=noninteractive`, so that packages like `tzdata` don't wait for input.
   - A system package name or version that starts with `-` is now an error, instead of being passed to the package manager as an option.
+- Fixed commands failing after they ran when the time of the new version check couldn't be saved in `~/.proto/temp`, like in a read-only store. It's now only logged.
+- Fixed a panic when the latest version of proto, fetched from GitHub, isn't a valid version, like a page from a proxy. The new version check ignores it, and `proto upgrade` and `proto diagnose` return an error.
 
 #### ⚙️ Internal
 

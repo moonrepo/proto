@@ -71,7 +71,17 @@ pub async fn fetch_latest_version(env: &ProtoEnvironment) -> Result<Version, Pro
 
     debug!("Found latest version {}", color::hash(&version));
 
-    Ok(Version::parse(&version).unwrap())
+    parse_latest_version(&version)
+}
+
+// The fallback is the raw text of a file, so it may not be a version, like
+// a page from a proxy that intercepts requests
+fn parse_latest_version(version: &str) -> Result<Version, ProtoCliError> {
+    Version::parse(version).map_err(|error| {
+        debug!("Failed to parse the latest version {version:?}: {error}");
+
+        ProtoCliError::InvalidLatestVersion
+    })
 }
 
 pub fn join_list(mut list: Vec<String>) -> String {
@@ -130,6 +140,32 @@ fn get_sgr_len(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod parse_latest_version {
+        use super::*;
+
+        #[test]
+        fn parses_a_version() {
+            assert_eq!(
+                parse_latest_version("0.65.0").unwrap(),
+                Version::parse("0.65.0").unwrap()
+            );
+        }
+
+        #[test]
+        fn errors_for_text_that_isnt_a_version() {
+            for text in [
+                "",
+                "nightly",
+                "<html><body>Sign in to continue</body></html>",
+            ] {
+                assert!(matches!(
+                    parse_latest_version(text),
+                    Err(ProtoCliError::InvalidLatestVersion)
+                ));
+            }
+        }
+    }
 
     mod escape_control_chars {
         use super::*;
