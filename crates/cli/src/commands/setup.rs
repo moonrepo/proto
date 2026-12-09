@@ -1,7 +1,7 @@
 use crate::session::{ProtoSession, SessionResult};
 use crate::shell::{
-    Export, find_setup_profile, format_exports, prompt_for_shell, prompt_for_shell_profile,
-    update_profile_if_not_setup,
+    Export, ProfileSetup, detect_profile_setup, find_setup_profile, format_exports,
+    prompt_for_shell, prompt_for_shell_profile, update_profile,
 };
 use clap::Args;
 use iocraft::FlexDirection;
@@ -89,34 +89,39 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
     };
 
     let shell = shell_type.build();
-    let exported_content = format_exports(
-        &shell,
-        "proto",
-        vec![
-            Export::Var(
-                "PROTO_HOME".into(),
-                env::var("PROTO_HOME")
-                    .ok()
-                    .filter(|home| !home.is_empty())
-                    .unwrap_or_else(|| {
-                        if envx::path_var("XDG_DATA_HOME").is_some() {
-                            "$XDG_DATA_HOME/proto"
-                        } else {
-                            "$HOME/.proto"
-                        }
-                        .into()
-                    }),
-            ),
-            Export::Path(vec!["$PROTO_HOME/shims".into(), "$PROTO_HOME/bin".into()]),
-        ],
+    let home_export = Export::Var(
+        "PROTO_HOME".into(),
+        env::var("PROTO_HOME")
+            .ok()
+            .filter(|home| !home.is_empty())
+            .unwrap_or_else(|| {
+                if envx::path_var("XDG_DATA_HOME").is_some() {
+                    "$XDG_DATA_HOME/proto"
+                } else {
+                    "$HOME/.proto"
+                }
+                .into()
+            }),
     );
+    let path_export = || Export::Path(vec!["$PROTO_HOME/shims".into(), "$PROTO_HOME/bin".into()]);
+    let exported_content = format_exports(&shell, "proto", vec![home_export, path_export()]);
+    let path_content = format_exports(&shell, "proto", vec![path_export()]);
 
-    let modified_profile_path = if args.no_modify_profile {
+    let profile = if args.no_modify_profile {
         None
     } else {
-        update_shell_profile(&session, shell_type, &exported_content, interactive).await?
+        update_shell_profile(
+            &session,
+            shell_type,
+            &exported_content,
+            &path_content,
+            interactive,
+        )
+        .await?
     };
 
+    // Only Windows has a system path to modify, otherwise it's set
+    // in the shell profile
     #[allow(clippy::needless_bool)]
     let modified_system_env_path = if args.no_modify_path {
         false
@@ -130,16 +135,18 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
         }
 
         #[cfg(unix)]
-        true
+        false
     };
 
     let bin_path = session.env.store.bin_dir.join(get_exe_file_name("proto"));
-    let should_launch_terminal = modified_system_env_path || modified_profile_path.is_some();
-    let should_print_exports = !exported_content.is_empty() && modified_profile_path.is_none();
+    // The profile may have already been set up, but it hasn't been loaded
+    // by this shell, otherwise proto would already be on `PATH`
+    let should_launch_terminal = modified_system_env_path || profile.is_some();
+    let should_print_exports = !exported_content.is_empty() && profile.is_none();
 
     session.console.render(element! {
         Notice(variant: Variant::Success) {
-            #(if let Some(shell_path) = modified_profile_path {
+            #(if let Some((shell_path, modified)) = profile {
                 element! {
                     Stack {
                         StyledText(
@@ -149,10 +156,17 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
                             ),
                         )
                         StyledText(
-                            content: format!(
-                                "and updated the shell profile at <path>{}</path>!",
-                                shell_path.display()
-                            ),
+                            content: if modified {
+                                format!(
+                                    "and updated the shell profile at <path>{}</path>!",
+                                    shell_path.display()
+                                )
+                            } else {
+                                format!(
+                                    "and the shell profile at <path>{}</path> is already set up!",
+                                    shell_path.display()
+                                )
+                            },
                         )
                     }
                 }.into_any()
@@ -234,42 +248,55 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
     Ok(None)
 }
 
+/// Update a shell profile with the content that it's missing, and return
+/// the profile, and whether it was modified.
 async fn update_shell_profile(
     session: &ProtoSession,
     shell_type: ShellType,
     content: &str,
+    path_content: &str,
     interactive: bool,
-) -> miette::Result<Option<PathBuf>> {
+) -> miette::Result<Option<(PathBuf, bool)>> {
     debug!("Updating PATH in {} shell", shell_type);
 
     let profile_path = if interactive {
         debug!("Prompting the user to select a shell profile");
 
-        prompt_for_shell_profile(
-            &session.console,
-            shell_type,
-            &session.env.home_dir,
-            SETUP_ENV_VAR,
-        )
-        .await?
+        prompt_for_shell_profile(&session.console, shell_type, &session.env.home_dir).await?
     } else {
         debug!("Attempting to find a shell profile to update");
 
-        Some(find_setup_profile(
-            shell_type,
-            &session.env.home_dir,
-            SETUP_ENV_VAR,
-        ))
+        Some(find_setup_profile(shell_type, &session.env.home_dir))
     };
 
-    // If we found a profile, update the global config so we can reference it
-    if let Some(profile) = &profile_path {
-        debug!("Selected profile {}, updating", color::path(profile));
+    let Some(profile) = profile_path else {
+        return Ok(None);
+    };
 
-        update_profile_if_not_setup(profile, content, SETUP_ENV_VAR)?;
+    debug!("Selected profile {}, updating", color::path(&profile));
 
-        session.env.store.save_preferred_profile(profile)?;
-    }
+    // Only add what's missing, so that a `PROTO_HOME` the profile
+    // already sets isn't overwritten
+    let modified = match detect_profile_setup(&profile) {
+        ProfileSetup::Complete => {
+            debug!("Profile already set up");
 
-    Ok(profile_path)
+            false
+        }
+        ProfileSetup::HomeOnly => {
+            update_profile(&profile, path_content, "PATH")?;
+
+            true
+        }
+        ProfileSetup::None => {
+            update_profile(&profile, content, SETUP_ENV_VAR)?;
+
+            true
+        }
+    };
+
+    // Update the global config so we can reference it
+    session.env.store.save_preferred_profile(&profile)?;
+
+    Ok(Some((profile, modified)))
 }
