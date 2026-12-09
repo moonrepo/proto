@@ -6,7 +6,8 @@ use crate::tool_spec::ToolSpec;
 use proto_pdk_api::*;
 use starbase_utils::fs;
 use std::env;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use tracing::{debug, instrument, trace};
 
 /// Detects versions from the environment.
@@ -119,9 +120,10 @@ impl<'tool> Detector<'tool> {
             )
             .await?;
 
-        if !output.ignore.is_empty()
-            && let Some(dir) = current_dir.to_str()
-            && output.ignore.iter().any(|ignore| dir.contains(ignore))
+        if output
+            .ignore
+            .iter()
+            .any(|ignore| is_dir_ignored(current_dir, ignore))
         {
             return Ok(None);
         }
@@ -326,4 +328,66 @@ fn group_by_dir<'files, 'file>(
     config_files
         .chunk_by(|a, b| a.path.parent() == b.path.parent())
         .map(|files| (files[0].path.parent().unwrap(), files))
+}
+
+/// Return true if the directory is, or is within, a directory that the ignore
+/// entry (like `node_modules`) names. Whole components are matched, so that a
+/// directory like `node_modules_backup` isn't ignored, and an entry with
+/// separators (like `vendor/bundle`) matches consecutive components.
+fn is_dir_ignored(dir: &Path, ignore: &str) -> bool {
+    let ignore = ignore
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .map(OsStr::new)
+        .collect::<Vec<_>>();
+
+    if ignore.is_empty() {
+        return false;
+    }
+
+    let components = dir
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    components
+        .windows(ignore.len())
+        .any(|window| window == ignore.as_slice())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ignores_dirs_by_component() {
+        for (dir, ignore) in [
+            ("/repo/node_modules", "node_modules"),
+            ("/repo/node_modules/pkg", "node_modules"),
+            ("/repo/node_modules/.bin", "node_modules"),
+            ("/repo/vendor/bundle/ruby", "vendor/bundle"),
+            ("/repo/vendor/bundle", "/vendor/bundle/"),
+        ] {
+            assert!(is_dir_ignored(Path::new(dir), ignore), "{dir} {ignore}");
+        }
+    }
+
+    #[test]
+    fn doesnt_ignore_partial_components() {
+        for (dir, ignore) in [
+            ("/repo/node_modules_backup", "node_modules"),
+            ("/repo/my_node_modules/pkg", "node_modules"),
+            ("/home/me/vendors-app", "vendor"),
+            ("/repo/.buildkite/scripts", ".build"),
+            ("/repo/vendor/other", "vendor/bundle"),
+            ("/repo/bundle/vendor", "vendor/bundle"),
+            ("/repo/node_modules", ""),
+            ("/repo/node_modules", "/"),
+        ] {
+            assert!(!is_dir_ignored(Path::new(dir), ignore), "{dir} {ignore}");
+        }
+    }
 }
