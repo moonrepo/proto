@@ -443,11 +443,6 @@ impl InstallWorkflow {
             pin_to = *custom_type;
             pin = true;
         }
-        // Or the first time being installed
-        else if !self.tool.inventory.dir.exists() {
-            pin_to = PinLocation::Global;
-            pin = true;
-        }
 
         // via `pin-latest` setting, unless `--pin` chose the location
         if params.pin_to.is_none()
