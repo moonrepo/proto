@@ -847,6 +847,43 @@ customtool = "file://./custom.wasm"
         }
 
         #[test]
+        fn prunes_records_for_removed_paths_when_trusting() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file("kept/.prototools", CONFIG);
+            sandbox.create_file("removed/.prototools", CONFIG);
+            sandbox.create_file("other/.prototools", CONFIG);
+
+            trust(&sandbox, &["kept"]).success();
+            trust(&sandbox, &["removed"]).success();
+
+            std::fs::remove_dir_all(sandbox.path().join("removed")).unwrap();
+
+            trust(&sandbox, &["other"])
+                .success()
+                .stdout(predicate::str::contains(
+                    "Removed trust from paths that no longer exist",
+                ))
+                .stdout(predicate::str::contains("removed"));
+
+            // Cloned again at the same path
+            sandbox.create_file("removed/.prototools", CONFIG);
+
+            assert_untrusted(&activate_in(&sandbox, Path::new("removed"), &[]));
+            assert_trusted(&activate_in(&sandbox, Path::new("kept"), &[]));
+            assert_trusted(&activate_in(&sandbox, Path::new("other"), &[]));
+        }
+
+        #[test]
+        fn doesnt_report_pruning_when_nothing_is_pruned() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file("kept/.prototools", CONFIG);
+
+            trust(&sandbox, &["kept"])
+                .success()
+                .stdout(predicate::str::contains("Removed trust").not());
+        }
+
+        #[test]
         fn reports_pruned_records() {
             let sandbox = create_empty_proto_sandbox();
             sandbox.create_file("removed/.prototools", CONFIG);

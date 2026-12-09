@@ -195,6 +195,9 @@ pub async fn trust(session: ProtoSession, args: TrustArgs) -> SessionResult {
         )?;
     }
 
+    // A different repository cloned later at a path that no longer exists
+    // would otherwise inherit its trust, so remove those records
+    let pruned = session.env.trust.prune()?;
     let path = session.env.trust.trust(target.path())?;
 
     render_sensitive_settings(
@@ -255,6 +258,20 @@ pub async fn trust(session: ProtoSession, args: TrustArgs) -> SessionResult {
                 items,
             })?;
         }
+    }
+
+    if !pruned.is_empty() {
+        session.console.notice_with(NoticeOutput {
+            variant: Variant::Info,
+            title: None,
+            messages: vec![
+                "Removed trust from paths that no longer exist, so that a repository cloned there later isn't trusted:".into(),
+            ],
+            items: pruned
+                .iter()
+                .map(|path| format!("<path>{}</path>", path.display()))
+                .collect(),
+        })?;
     }
 
     Ok(None)
