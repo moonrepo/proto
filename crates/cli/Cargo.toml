@@ -94,7 +94,10 @@ shared_child = "1.1.2"
 libc = "0.2.191"
 
 [target."cfg(windows)".dependencies]
-winreg = { version = "0.56.0", default-features = false }
+windows-sys = { version = "0.61.2", default-features = false, features = [
+	"Win32_Foundation",
+	"Win32_System_Registry",
+] }
 
 [features]
 default = []
