@@ -264,8 +264,10 @@ pub struct ProtoFileManager {
     pub entries: Vec<ProtoDirEntry>,
 
     /// The trust store that was applied to the configs, which includes the
-    /// trust settings (`settings.trust`) of the user and global configs.
-    pub trust: TrustStore,
+    /// trust settings (`settings.trust`) of the user and global configs. Only
+    /// set by [`ProtoEnvironment::load_file_manager`](crate::ProtoEnvironment::load_file_manager),
+    /// so read it with [`ProtoEnvironment::load_trust_store`](crate::ProtoEnvironment::load_trust_store).
+    pub(crate) trust: TrustStore,
 
     all_config: Arc<OnceCell<ProtoConfig>>,
     all_config_no_global: Arc<OnceCell<ProtoConfig>>,

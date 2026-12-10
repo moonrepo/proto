@@ -1593,12 +1593,72 @@ npm = "file://./npm.wasm"
         #[test]
         fn diagnose_does_not_report_paths_setting() {
             let sandbox = create_empty_proto_sandbox();
-            sandbox.create_file(".proto/.prototools", paths_setting(sandbox.path()));
+            sandbox.create_file(
+                ".proto/.prototools",
+                paths_setting(&sandbox.path().join("work")),
+            );
+            sandbox.create_file(".home/work/.gitkeep", "");
+            sandbox.create_file("work/.gitkeep", "");
 
             assert!(
                 !diagnose_issues(&sandbox)
                     .iter()
                     .any(|issue| issue.contains("settings.trust"))
+            );
+
+            // Within the home directory
+            sandbox.create_file(
+                ".proto/.prototools",
+                "[settings.trust]\npaths = ['~/work']\n",
+            );
+
+            assert!(
+                !diagnose_issues(&sandbox)
+                    .iter()
+                    .any(|issue| issue.contains("settings.trust"))
+            );
+        }
+
+        // Like `proto trust ~`, which shows a caution
+        #[test]
+        fn diagnose_reports_paths_setting_that_includes_home_dir() {
+            let sandbox = create_empty_proto_sandbox();
+            let includes_home = |issues: Vec<String>| {
+                issues
+                    .iter()
+                    .filter(|issue| {
+                        issue.contains("which includes your home directory")
+                            && issue.contains("settings.trust.paths")
+                    })
+                    .count()
+            };
+
+            // The home directory itself
+            sandbox.create_file(".proto/.prototools", "[settings.trust]\npaths = ['~']\n");
+
+            assert_eq!(includes_home(diagnose_issues(&sandbox)), 1);
+
+            // A directory that contains it
+            sandbox.create_file(".proto/.prototools", paths_setting(sandbox.path()));
+
+            assert_eq!(includes_home(diagnose_issues(&sandbox)), 1);
+
+            // Not when all configs are trusted, which is reported instead
+            sandbox.create_file(
+                ".proto/.prototools",
+                format!(
+                    "{}dangerously-allow-all = true\n",
+                    paths_setting(sandbox.path())
+                ),
+            );
+
+            let issues = diagnose_issues(&sandbox);
+
+            assert_eq!(includes_home(issues.clone()), 0);
+            assert!(
+                issues
+                    .iter()
+                    .any(|issue| issue.contains("settings.trust.dangerously-allow-all"))
             );
         }
 

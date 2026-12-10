@@ -52,6 +52,10 @@ pub struct ProtoOfflineConfig {
 // repository would otherwise trust itself. Because of this, the settings
 // can't be set with environment variables, which a trusted config could
 // apply to the shell through activation.
+//
+// Like its other settings, the user config is only loaded when the working
+// directory (with symlinks resolved) is within the home directory, so the
+// settings of the global config are the only ones that apply outside of it.
 #[derive(Clone, Config, Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct ProtoTrustConfig {

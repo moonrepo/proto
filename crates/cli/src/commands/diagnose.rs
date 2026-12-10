@@ -537,6 +537,35 @@ fn gather_trust_warnings(session: &ProtoSession) -> Result<Vec<Issue>, ProtoCliE
         });
     }
 
+    // Like trusting the home directory with `proto trust`, a directory that
+    // contains it (like `~` or `/`) trusts nearly everything, including the
+    // repositories cloned in the future. Not reported when all configs are
+    // trusted, as that was reported above
+    if store.allow_all_config.is_none() {
+        let home_dirs = session.env.get_home_dirs();
+
+        for (dir, config) in &store.config_paths {
+            if !home_dirs.iter().any(|home| home.starts_with(dir)) {
+                continue;
+            }
+
+            warnings.push(Issue {
+                issue: format!(
+                    "Every config within <path>{}</path>, which includes your home directory, is trusted by <property>settings.trust.paths</property> in <path>{}</path>",
+                    dir.display(),
+                    config.display(),
+                ),
+                resolution: Some(
+                    "To only trust your own repositories, list their directories instead".into(),
+                ),
+                comment: Some(
+                    "Configs in repositories cloned into this directory in the future can execute code on this machine"
+                        .into(),
+                ),
+            });
+        }
+    }
+
     Ok(warnings)
 }
 

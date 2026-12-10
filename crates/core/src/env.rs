@@ -292,7 +292,11 @@ impl ProtoEnvironment {
     ) -> Result<PathBuf, ProtoConfigError> {
         let path = ProtoConfig::resolve_path(dir);
 
-        if self.is_config_owned_by_user(&path) || self.load_trust_store()?.is_trusted(&path) {
+        // Check the trust settings last, as they require loading the configs
+        if self.is_config_owned_by_user(&path)
+            || self.trust.is_trusted(&path)
+            || self.load_trust_store()?.is_trusted(&path)
+        {
             return ProtoConfig::update_document(&path, op);
         }
 
