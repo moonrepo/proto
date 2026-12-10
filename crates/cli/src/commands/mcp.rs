@@ -135,7 +135,7 @@ pub async fn mcp(session: ProtoSession, args: McpArgs) -> SessionResult {
                     element! {
                         Entry(
                             name: resource.uri.to_string(),
-                            content: resource.name.to_string(),
+                            content: resource.title.unwrap_or(resource.name),
                         )
                     }
                 }))

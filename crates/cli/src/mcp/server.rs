@@ -24,6 +24,8 @@ use std::mem;
 use std::sync::Arc;
 use tracing::warn;
 
+const RESOURCE_MIME_TYPE: &str = "application/json";
+
 macro_rules! handle_tool_error {
     ($result:expr) => {
         match $result {
@@ -93,9 +95,22 @@ impl ProtoMcp {
 
     pub fn list_all_resources(&self) -> ListResourcesResult {
         ListResourcesResult::with_all_items(vec![
-            Resource::new("proto://config", "Configuration"),
-            Resource::new("proto://env", "Environment"),
-            Resource::new("proto://tools", "Installed tools"),
+            Resource::new("proto://config", "config")
+                .with_title("Configuration")
+                .with_description(
+                    "The configuration for the working directory, merged from its config files, and the files it was loaded from.",
+                )
+                .with_mime_type(RESOURCE_MIME_TYPE),
+            Resource::new("proto://env", "env")
+                .with_title("Environment")
+                .with_description(
+                    "The proto environment: the working and store directories, the active environment and its files, the names of the environment variables that proto sets, and the host platform.",
+                )
+                .with_mime_type(RESOURCE_MIME_TYPE),
+            Resource::new("proto://tools", "tools")
+                .with_title("Installed tools")
+                .with_description("The tools installed in the store, and their installed versions.")
+                .with_mime_type(RESOURCE_MIME_TYPE),
         ])
     }
 
@@ -494,7 +509,7 @@ impl ServerHandler for ProtoMcp {
             ReadResourceResult::new(vec![ResourceContents::TextResourceContents {
                 uri,
                 text,
-                mime_type: Some("application/json".into()),
+                mime_type: Some(RESOURCE_MIME_TYPE.into()),
                 meta: None,
             }])
             .into(),

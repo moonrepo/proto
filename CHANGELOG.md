@@ -193,6 +193,7 @@
   - The server identified itself as rmcp (the MCP library), with its version, instead of proto, also as the CLI version in `proto mcp --info`.
   - The `get_config` tool now declares that it has no parameters, as the specification recommends.
 - Fixed the MCP `proto://tools` resource listing the tools that have a version in the configuration of the working directory, including those that aren't installed, instead of the installed tools. It loaded the plugins of those tools to do so, so it failed when offline, as the schema plugin had to be downloaded. It now reads the manifests in the store, and lists every installed tool by its directory in the store, which is its identifier, apart from tools of backends that scope it (like `npm__typescript`).
+- Fixed the MCP resources only having a name, which was a title. They now have a name that's an identifier (`config`, `env` and `tools`), a title, a description, and a MIME type, which clients use to show them, and to decide which to include.
 
 #### ⚙️ Internal
 

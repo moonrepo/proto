@@ -525,6 +525,38 @@ proxies = ["http://user:fake-pass@proxy.local:8080"]
         use super::*;
 
         #[test]
+        fn lists_resources_with_metadata() {
+            let sandbox = create_empty_proto_sandbox();
+            let result = send_request(&sandbox, "", "resources/list", json!({}), &[]);
+            let resources = result["resources"].as_array().unwrap();
+
+            assert_eq!(
+                resources
+                    .iter()
+                    .map(|resource| (
+                        resource["uri"].as_str().unwrap(),
+                        resource["name"].as_str().unwrap()
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    ("proto://config", "config"),
+                    ("proto://env", "env"),
+                    ("proto://tools", "tools")
+                ]
+            );
+
+            for resource in resources {
+                assert!(resource["title"].is_string(), "{resource}");
+                assert!(resource["description"].is_string(), "{resource}");
+                assert_eq!(
+                    resource["mimeType"],
+                    json!("application/json"),
+                    "{resource}"
+                );
+            }
+        }
+
+        #[test]
         fn tools_lists_installed_tools() {
             let sandbox = create_empty_proto_sandbox();
             sandbox
