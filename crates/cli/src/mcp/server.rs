@@ -2,6 +2,7 @@ use super::resources::*;
 use super::tools::*;
 use crate::commands::{enforce_requirements, track_uninstall, uninstall_version};
 use crate::session::ProtoSession;
+use crate::utils::redact::redact_config;
 use crate::workflows::*;
 use proto_core::flow::resolve::Resolver;
 use proto_core::{
@@ -114,7 +115,7 @@ impl ProtoMcp {
                 .iter()
                 .map(|entry| &entry.path)
                 .collect(),
-            config: env.load_config()?,
+            config: redact_config(env.load_config()?),
         })
     }
 
@@ -131,7 +132,13 @@ impl ProtoMcp {
             store_dir: env.store.dir.clone(),
             env_mode: env.env_mode.clone(),
             env_files: config.get_env_files(&options),
-            env_vars: config.get_env_vars(&options)?,
+            // Only the names, as the values (including the contents of `.env`
+            // files, and interpolated variables) may be secrets
+            env_vars: config
+                .get_env_vars(&options)?
+                .into_iter()
+                .filter_map(|(name, value)| value.map(|_| name))
+                .collect(),
             proto_version: get_proto_version().to_string(),
             system_arch: env.get_host_platform().arch,
             system_os: env.get_host_platform().os,
@@ -177,7 +184,7 @@ impl ProtoMcp {
         let config = handle_tool_error!(self.session.load_config());
 
         Ok(CallToolResult::structured(
-            serde_json::to_value(config).unwrap(),
+            serde_json::to_value(redact_config(config)).unwrap(),
         ))
     }
 

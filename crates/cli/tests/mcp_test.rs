@@ -6,8 +6,8 @@ mod mcp {
     use std::fs;
     use system_env::{SystemArch, SystemOS};
 
-    // Initialize the server, then call the tool
-    fn tool_call_input(name: &str, arguments: Value) -> String {
+    // Initialize the server, then send the request
+    fn request_input(method: &str, params: Value) -> String {
         [
             json!({
                 "jsonrpc": "2.0",
@@ -20,16 +20,18 @@ mod mcp {
                 }
             }),
             json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-            json!({
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": { "name": name, "arguments": arguments }
-            }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": method, "params": params }),
         ]
         .iter()
         .map(|request| format!("{request}\n"))
         .collect()
+    }
+
+    fn tool_call_input(name: &str, arguments: Value) -> String {
+        request_input(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
     }
 
     // Stdout is the JSON-RPC channel, so anything else corrupts it
@@ -47,15 +49,15 @@ mod mcp {
         }
     }
 
-    // Return the result of the call, whether or not the tool errored
-    fn call_tool_result(
+    // Return the result of the request
+    fn send_request(
         sandbox: &Sandbox,
         dir: &str,
-        name: &str,
-        arguments: Value,
+        method: &str,
+        params: Value,
         env: &[(&str, &str)],
     ) -> Value {
-        let input = tool_call_input(name, arguments);
+        let input = request_input(method, params);
 
         let assert = sandbox.run_bin(|cmd| {
             cmd.arg("mcp")
@@ -74,14 +76,38 @@ mod mcp {
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .find(|record| record.get("id") == Some(&json!(2)))
-            .unwrap_or_else(|| panic!("missing tools/call response in stdout: {stdout}"));
+            .unwrap_or_else(|| panic!("missing {method} response in stdout: {stdout}"));
 
         assert.success();
 
         response
             .get("result")
-            .unwrap_or_else(|| panic!("tools/call failed: {response}"))
+            .unwrap_or_else(|| panic!("{method} failed: {response}"))
             .to_owned()
+    }
+
+    // Return the result of the call, whether or not the tool errored
+    fn call_tool_result(
+        sandbox: &Sandbox,
+        dir: &str,
+        name: &str,
+        arguments: Value,
+        env: &[(&str, &str)],
+    ) -> Value {
+        send_request(
+            sandbox,
+            dir,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+            env,
+        )
+    }
+
+    // Return the parsed contents of the resource
+    fn read_resource(sandbox: &Sandbox, uri: &str, env: &[(&str, &str)]) -> Value {
+        let result = send_request(sandbox, "", "resources/read", json!({ "uri": uri }), env);
+
+        serde_json::from_str(result["contents"][0]["text"].as_str().unwrap()).unwrap()
     }
 
     fn call_tool(sandbox: &Sandbox, name: &str, arguments: Value) -> Value {
@@ -145,6 +171,58 @@ mod mcp {
         assert_stdout_is_jsonrpc(&stdout);
 
         assert.success();
+    }
+
+    // Configs and `.env` files can hold credentials, which a client
+    // (that may act on untrusted input) must not receive
+    mod secrets {
+        use super::*;
+
+        const PROCESS_ENV: &[(&str, &str)] = &[("FAKE_SECRET", "fake-process-secret")];
+
+        #[test]
+        fn env_resource_returns_names_only() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".env", "API_TOKEN=fake-dotenv-token\n");
+            sandbox.create_file(
+                ".prototools",
+                "[env]\nfile = \".env\"\nFROM_PROCESS = \"${FAKE_SECRET}\"\nREMOVED = false\n",
+            );
+
+            let resource = read_resource(&sandbox, "proto://env", PROCESS_ENV);
+
+            assert_eq!(resource["envVars"], json!(["API_TOKEN", "FROM_PROCESS"]));
+            assert!(!resource.to_string().contains("fake-"), "{resource}");
+        }
+
+        #[test]
+        fn config_redacts_credentials() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                r#"
+[env]
+API_TOKEN = "fake-token"
+NODE_ENV = "production"
+
+[settings.http]
+proxies = ["http://user:fake-pass@proxy.local:8080"]
+"#,
+            );
+
+            let resource = read_resource(&sandbox, "proto://config", PROCESS_ENV);
+            let tool = call_tool(&sandbox, "get_config", json!({}));
+
+            for config in [&resource["config"], &tool] {
+                assert_eq!(config["env"]["API_TOKEN"], json!("<redacted>"));
+                assert_eq!(config["env"]["NODE_ENV"], json!("production"));
+                assert_eq!(
+                    config["settings"]["http"]["proxies"],
+                    json!(["http://<redacted>@proxy.local:8080"])
+                );
+                assert!(!config.to_string().contains("fake-"), "{config}");
+            }
+        }
     }
 
     mod install_tool {

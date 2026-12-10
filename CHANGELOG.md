@@ -32,6 +32,7 @@
 - With an environment (`PROTO_ENV`), a version pinned in a directory's `.prototools` now takes precedence over an ecosystem file (like `.nvmrc`) in the same directory, as it does without an environment. Previously, the ecosystem file won when that directory's `.prototools.<env>` didn't exist or didn't pin the tool, so CI could run a different version than development.
 - Relative paths in `PROTO_TRUSTED_PATHS` (like `.`) are now ignored with a warning. They were resolved against the current directory, so `.` trusted every directory that a command ran in, including repositories cloned later. Use absolute paths instead.
 - `proto upgrade` now fails when proto runs from outside of `~/.proto/bin` (or `PROTO_HOME`), like when installed with Homebrew, Cargo or Nix, and says to upgrade it with what installed it instead. It replaced the running executable wherever it was, after already replacing those in `~/.proto/bin`, which left the binaries of a package manager modified, `.backup` files that were never removed, and, in a read-only location, a new `proto` in `~/.proto/bin` without its `proto-shim`. A version of proto that a repository pins is still upgraded in `~/.proto/bin`.
+- The MCP `proto://env` resource now lists the names of the environment variables that proto sets in `envVars`, instead of a map of their values. The values included the contents of `.env` files and variables interpolated from the environment, like tokens, which a client acting on untrusted input could pass on.
 - **WASM API**
   - Removed the `pre_run` plugin hook, and its `HookFunction::PreRun`, `RunHook` and `RunHookResult` types. No built-in plugin used it, and the arguments it returned were dropped for a tool with a dependency (like npm). A plugin that still exports `pre_run` loads, but it's no longer called. Use `activate_environment` to set environment variables and paths instead.
 
@@ -183,6 +184,7 @@
 - Fixed installs, uninstalls and upgrades stalling at the end when the usage telemetry request got no response, like behind a firewall that drops it. The request now times out after 2 seconds, uses the `http` settings (like proxies and certificates), and a failure, like a read-only `~/.proto`, no longer fails the command.
 - Fixed the `DO_NOT_TRACK` environment variable being ignored. Usage telemetry is now disabled when it's set to anything but an empty value, `0` or `false`, like with `telemetry = false` or `PROTO_TELEMETRY=false`.
 - Fixed usage telemetry sending the full path of a plugin loaded from a file, which can contain the user's name, and the contents of a plugin loaded from data. Only the file's name, and the `data://` prefix, are sent now.
+- Fixed the MCP `get_config` tool and `proto://config` resource returning credentials from the config: the user and password of proxy URLs in `[settings.http]`, and the values in `[env]` (and a tool's or backend's `env`) of variables whose names suggest a secret, like `API_TOKEN` or `DB_PASSWORD`. They're now replaced with `<redacted>`, as are credentials within URLs in other values.
 
 #### ⚙️ Internal
 
