@@ -54,7 +54,7 @@ tracing = { workspace = true }
 url = { workspace = true }
 
 # Enabling certs for extism!
-ureq = { version = "3.5.2", features = ["rustls", "platform-verifier"] }
+ureq = { version = "3.6.0", features = ["rustls", "platform-verifier"] }
 
 [dev-dependencies]
 criterion = { workspace = true }

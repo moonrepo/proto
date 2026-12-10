@@ -79,11 +79,11 @@ tracing = { workspace = true }
 rust_json = "0.1.6"
 
 # For extism/wasmtime
-extism = "1.41.0"
-wasmtime = "~49.0.5"
+extism = "1.42.0"
+wasmtime = "~50.0.4"
 
 # Overrides
-liblzma = { version = "0.4.8", features = ["static"] }
+liblzma = { version = "0.4.9", features = ["static"] }
 
 [dev-dependencies]
 proto_core = { path = "../core", features = ["test"] }
