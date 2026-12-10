@@ -332,6 +332,61 @@ proxies = ["http://user:fake-pass@proxy.local:8080"]
         }
     }
 
+    // Returned as tool errors, not protocol errors, so that the model
+    // sees the message and can correct them (SEP-1303)
+    #[test]
+    fn returns_invalid_arguments_as_tool_errors() {
+        let sandbox = create_empty_proto_sandbox();
+        let mut server = McpServer::start(&sandbox, "", &[]);
+
+        for (name, arguments, message) in [
+            (
+                "install_tool",
+                json!({ "tool": "" }),
+                "Tool identifier/context required.",
+            ),
+            (
+                "install_tool",
+                json!({ "tool": "node@@" }),
+                "Invalid identifier format for `node@@`",
+            ),
+            (
+                "install_tool",
+                json!({ "tool": "node", "spec": "not a version" }),
+                "Invalid version or requirement",
+            ),
+            (
+                "uninstall_tool",
+                json!({ "tool": "node", "spec": "" }),
+                "Tool version/specification required.",
+            ),
+            (
+                "uninstall_tool",
+                json!({ "tool": "node", "spec": "^^1" }),
+                "Invalid version or requirement",
+            ),
+            (
+                "list_tool_versions",
+                json!({ "tool": "node", "filter": ">>1" }),
+                "Failed to parse a version requirement",
+            ),
+        ] {
+            let result = server.call_tool(name, arguments);
+
+            assert_eq!(
+                result.get("isError"),
+                Some(&json!(true)),
+                "{name}: {result}"
+            );
+
+            let text = result["content"][0]["text"].as_str().unwrap();
+
+            assert!(text.contains(message), "{name}: {text}");
+        }
+
+        server.finish();
+    }
+
     // Configs may change while the server runs, also by the server itself
     mod reloads_configs {
         use super::*;

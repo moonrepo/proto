@@ -88,30 +88,22 @@ impl ProtoMcp {
         ])
     }
 
-    fn parse_context(&self, value: &str) -> Result<ToolContext, McpError> {
+    // Invalid arguments are returned as tool errors, not protocol errors, so
+    // that the model sees the message and can correct them (SEP-1303)
+    fn parse_context(&self, value: &str) -> Result<ToolContext, String> {
         if value.is_empty() {
-            return Err(McpError::invalid_params(
-                "Tool identifier/context required.",
-                Some(json!({
-                    "param": "tool"
-                })),
-            ));
+            return Err("Tool identifier/context required.".into());
         }
 
-        ToolContext::parse(value).map_err(map_parse_error)
+        ToolContext::parse(value).map_err(|error| error.to_string())
     }
 
-    fn parse_spec(&self, value: &str) -> Result<ToolSpec, McpError> {
+    fn parse_spec(&self, value: &str) -> Result<ToolSpec, String> {
         if value.is_empty() {
-            return Err(McpError::invalid_params(
-                "Tool version/specification required.",
-                Some(json!({
-                    "param": "spec"
-                })),
-            ));
+            return Err("Tool version/specification required.".into());
         }
 
-        ToolSpec::parse(value).map_err(map_parse_error)
+        ToolSpec::parse(value).map_err(|error| error.to_string())
     }
 
     fn resource_config<'a>(&self, session: &'a ProtoSession) -> miette::Result<ConfigResource<'a>> {
@@ -209,8 +201,8 @@ impl ProtoMcp {
         params: Parameters<InstallToolRequest>,
     ) -> Result<CallToolResult, McpError> {
         let req = params.0;
-        let context = self.parse_context(&req.tool)?;
-        let mut spec = self.parse_spec(req.spec.as_deref().unwrap_or("latest"))?;
+        let context = handle_tool_error!(self.parse_context(&req.tool));
+        let mut spec = handle_tool_error!(self.parse_spec(req.spec.as_deref().unwrap_or("latest")));
 
         // Include global versions, so that our requirements can be satisfied
         let session = self.load_session();
@@ -285,8 +277,8 @@ impl ProtoMcp {
         params: Parameters<UninstallToolRequest>,
     ) -> Result<CallToolResult, McpError> {
         let req = params.0;
-        let context = self.parse_context(&req.tool)?;
-        let mut spec = self.parse_spec(&req.spec)?;
+        let context = handle_tool_error!(self.parse_context(&req.tool));
+        let mut spec = handle_tool_error!(self.parse_spec(&req.spec));
 
         let session = self.load_session();
         let mut tool = handle_tool_error!(session.load_tool(&context).await);
@@ -319,16 +311,15 @@ impl ProtoMcp {
         params: Parameters<ListToolVersionsRequest>,
     ) -> Result<CallToolResult, McpError> {
         let req = params.0;
-        let context = self.parse_context(&req.tool)?;
+        let context = handle_tool_error!(self.parse_context(&req.tool));
+        let req_filter = match req.filter {
+            Some(filter) => Some(handle_tool_error!(Requirement::parse(&filter))),
+            None => None,
+        };
 
         let session = self.load_session();
         let tool = handle_tool_error!(session.load_tool(&context).await);
         let mut resolver = Resolver::new(&tool);
-
-        let req_filter = match req.filter {
-            Some(filter) => Some(Requirement::parse(&filter).map_err(map_parse_error)?),
-            None => None,
-        };
 
         handle_tool_error!(
             resolver
@@ -468,10 +459,6 @@ impl ServerHandler for ProtoMcp {
             .into(),
         )
     }
-}
-
-fn map_parse_error(error: impl Display) -> McpError {
-    McpError::parse_error(error.to_string(), None)
 }
 
 fn map_resource_error(error: impl Display, uri: &str) -> McpError {
