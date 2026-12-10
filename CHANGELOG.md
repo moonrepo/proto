@@ -36,6 +36,15 @@
 - **WASM API**
   - Removed the `pre_run` plugin hook, and its `HookFunction::PreRun`, `RunHook` and `RunHookResult` types. No built-in plugin used it, and the arguments it returned were dropped for a tool with a dependency (like npm). A plugin that still exports `pre_run` loads, but it's no longer called. Use `activate_environment` to set environment variables and paths instead.
 
+#### 🚀 Updates
+
+- Added a `[settings.trust]` setting, for trusting configs without running `proto trust` in each repository, or setting `PROTO_TRUSTED_PATHS`. Set it once per machine, for example from an onboarding script, dotfiles, or a container image.
+  - `paths` is a list of directories, and every config within them is trusted, like the repositories cloned into `~/work`. Paths must be absolute, or start with `~` for the home directory. Relative paths are ignored with a warning.
+  - `dangerously-allow-all` trusts every config on the machine, including those in repositories cloned in the future, which can then execute code. Only enable it where everything is already trusted, like a dev container or a throwaway VM.
+  - Both are only applied from the user (`~/.prototools`) and global (`~/.proto/.prototools`) configs, regardless of the config mode. As the user config only applies within the home directory, use the global config for directories outside of it.
+  - They're ignored in every other config, even a trusted one, as a cloned repository would otherwise trust itself. Commands warn when a config sets them, except tool commands and activation.
+  - Updated `proto untrust` to report when a config is still trusted through these settings, and `proto diagnose` to warn when `dangerously-allow-all` is enabled, or when a config's trust settings are ignored.
+
 #### 🐞 Fixes
 
 - Fixed a globals directory that a plugin builds from a lowercase environment variable, like npm's `$npm_config_prefix/bin`, never being expanded. A directory with that literal name in the current directory, like one in a cloned repository, was added to `PATH` by `proto run`, `proto exec`, `proto activate` and shims. Lowercase variables are now expanded, and a globals directory whose variable is empty, or that isn't an absolute path after expansion, is skipped.

@@ -7,7 +7,9 @@ use clap::Args;
 use iocraft::prelude::{FlexDirection, View, element};
 use proto_core::flow::resolve::is_valid_alias_name;
 use proto_core::layout::Store;
-use proto_core::{Id, PluginType, ProtoConfig, ProtoConfigFile, ToolContext, TrustState};
+use proto_core::{
+    Id, PROTO_CONFIG_NAME, PluginType, ProtoConfig, ProtoConfigFile, ToolContext, TrustState,
+};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use starbase_console::ui::*;
@@ -458,6 +460,21 @@ fn gather_trust_warnings(session: &ProtoSession) -> Result<Vec<Issue>, ProtoCliE
         .map_err(|error| ProtoCliError::Config(Box::new(error)))?;
 
     for file in files {
+        if file.trust_settings_ignored {
+            warnings.push(Issue {
+                issue: format!(
+                    "Config <path>{}</path> configures <property>settings.trust</property>, which is ignored, as a config can't trust itself",
+                    file.path.display(),
+                ),
+                resolution: Some(format!(
+                    "Trust settings are only applied from the user config (<path>{}</path>) and the global config (<path>{}</path>)",
+                    session.env.home_dir.join(PROTO_CONFIG_NAME).display(),
+                    session.env.store.dir.join(PROTO_CONFIG_NAME).display(),
+                )),
+                comment: None,
+            });
+        }
+
         if file.trust != TrustState::Untrusted {
             continue;
         }
@@ -487,6 +504,30 @@ fn gather_trust_warnings(session: &ProtoSession) -> Result<Vec<Issue>, ProtoCliE
             issue: "All configs are trusted, as a CI environment was detected".into(),
             resolution: Some(
                 "If this is not a CI environment, remove <property>CI</property> from your shell"
+                    .into(),
+            ),
+            comment: Some(
+                "Configs in any directory, including cloned repositories, can execute code on this machine"
+                    .into(),
+            ),
+        });
+    }
+
+    // The setting is an explicit choice, but it may have been made for the
+    // user (by a setup script, for example), so make it visible
+    let store = session
+        .env
+        .load_trust_store()
+        .map_err(|error| ProtoCliError::Config(Box::new(error)))?;
+
+    if let Some(config) = &store.allow_all_config {
+        warnings.push(Issue {
+            issue: format!(
+                "All configs are trusted, as <property>settings.trust.dangerously-allow-all</property> is enabled in <path>{}</path>",
+                config.display(),
+            ),
+            resolution: Some(
+                "To only trust your own repositories, list their directories in <property>settings.trust.paths</property> instead"
                     .into(),
             ),
             comment: Some(

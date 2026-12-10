@@ -58,8 +58,11 @@ pub async fn untrust(session: ProtoSession, args: UntrustArgs) -> SessionResult 
     };
     let mut reported = vec![];
 
+    // Includes the trust settings of the user and global configs
+    let store = session.env.load_trust_store()?;
+
     for file in target.config_files()? {
-        let Some(source) = session.env.trust.get_trust_source(&file) else {
+        let Some(source) = store.get_trust_source(&file) else {
             continue;
         };
 
@@ -67,9 +70,18 @@ pub async fn untrust(session: ProtoSession, args: UntrustArgs) -> SessionResult 
             TrustSource::Ci => {
                 format!("{subject} still trusted, as all configs are trusted in CI")
             }
+            TrustSource::AllowAllSetting { config } => format!(
+                "{subject} still trusted, as all configs are trusted by <property>settings.trust.dangerously-allow-all</property> in <path>{}</path>",
+                config.display()
+            ),
             TrustSource::TrustedPath(path) => format!(
                 "{subject} still trusted, as within <path>{}</path> from <property>PROTO_TRUSTED_PATHS</property>",
                 path.display()
+            ),
+            TrustSource::PathSetting { path, config } => format!(
+                "{subject} still trusted, as within <path>{}</path> from <property>settings.trust.paths</property> in <path>{}</path>",
+                path.display(),
+                config.display()
             ),
             TrustSource::Record(path) => format!(
                 "{subject} still trusted, as <path>{}</path> is trusted. Untrust it with <shell>proto untrust {}</shell>",

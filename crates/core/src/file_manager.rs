@@ -144,6 +144,13 @@ pub struct ProtoConfigFile {
     /// because the config has not been trusted.
     #[serde(skip)]
     pub untrusted_config: Option<PartialProtoConfig>,
+
+    /// Whether the trust settings (`settings.trust`) of this config were
+    /// removed from `config`. They're only applied from the configs owned
+    /// by the user (the user and global configs), and are ignored in every
+    /// other config, even a trusted one.
+    #[serde(skip)]
+    pub trust_settings_ignored: bool,
 }
 
 impl ProtoConfigFile {
@@ -256,6 +263,10 @@ pub struct ProtoFileManager {
     // an empty entry. This helps with traversal logic.
     pub entries: Vec<ProtoDirEntry>,
 
+    /// The trust store that was applied to the configs, which includes the
+    /// trust settings (`settings.trust`) of the user and global configs.
+    pub trust: TrustStore,
+
     all_config: Arc<OnceCell<ProtoConfig>>,
     all_config_no_global: Arc<OnceCell<ProtoConfig>>,
     global_config: Arc<OnceCell<ProtoConfig>>,
@@ -357,6 +368,7 @@ impl ProtoFileManager {
                     trust: TrustState::default(),
                     sensitive,
                     untrusted_config: None,
+                    trust_settings_ignored: false,
                 };
 
                 // A lockfile is scoped to the config in which it was enabled,
@@ -412,6 +424,7 @@ impl ProtoFileManager {
 
         Ok(Self {
             entries,
+            trust: TrustStore::default(),
             all_config: Arc::new(OnceCell::new()),
             all_config_no_global: Arc::new(OnceCell::new()),
             global_config: Arc::new(OnceCell::new()),
@@ -624,11 +637,52 @@ impl ProtoFileManager {
     /// been trusted. Configs owned by the user (user and global configs) are
     /// always trusted, even when reached by traversal, for example when the
     /// working directory is within the proto store.
+    ///
+    /// The trust settings (`settings.trust`) of the configs owned by the user
+    /// are applied to the provided store first, and are removed from every
+    /// other config, trusted or not, as a config would otherwise trust itself,
+    /// or a trusted config would trust everything else. They apply regardless
+    /// of the config mode, as they're a policy of the machine, and most
+    /// commands (like activation) don't use the global config otherwise.
     pub(crate) fn apply_trust(
         &mut self,
         store: &TrustStore,
+        home_dir: &Path,
         is_owned_by_user: impl Fn(&Path) -> bool,
     ) {
+        let mut store = store.clone();
+
+        // From the lowest to the highest precedence, like when merging
+        for dir in self.entries.iter_mut().rev() {
+            for file in dir.configs.iter_mut().rev() {
+                let Some(settings) = &mut file.config.settings else {
+                    continue;
+                };
+
+                if !settings.trust.as_ref().is_some_and(has_trust_settings) {
+                    continue;
+                }
+
+                if dir.location != PinLocation::Local || is_owned_by_user(&file.path) {
+                    if let Some(trust) = &settings.trust {
+                        store.apply_settings(&file.path, trust, home_dir);
+                    }
+                } else {
+                    debug!(
+                        config = ?file.path,
+                        "Ignoring trust settings, as they're only applied from the user and global configs",
+                    );
+
+                    settings.trust = None;
+                    file.trust_settings_ignored = true;
+                }
+            }
+        }
+
+        self.trust = store;
+
+        let store = &self.trust;
+
         for dir in &mut self.entries {
             if dir.location != PinLocation::Local {
                 continue;

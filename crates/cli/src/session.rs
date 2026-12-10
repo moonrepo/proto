@@ -463,21 +463,28 @@ impl AppSession for ProtoSession {
             _ => false,
         };
 
-        if !renders_trust
-            && !matches!(
-                self.cli.command,
-                Commands::Activate(_)
-                    | Commands::Bin(_)
-                    | Commands::Completions(_)
-                    | Commands::Deactivate(_)
-                    | Commands::Exec(_)
-                    | Commands::Run(_)
-                    | Commands::Shell(_)
-                    | Commands::Trust(_)
-                    | Commands::Untrust(_)
-            )
-        {
+        let warns_trust = !matches!(
+            self.cli.command,
+            Commands::Activate(_)
+                | Commands::Bin(_)
+                | Commands::Completions(_)
+                | Commands::Deactivate(_)
+                | Commands::Exec(_)
+                | Commands::Run(_)
+                | Commands::Shell(_)
+                | Commands::Trust(_)
+                | Commands::Untrust(_)
+        );
+
+        if warns_trust && !renders_trust {
             warn_untrusted_configs(&self.env)?;
+        }
+
+        // The same commands warn about trust settings that were ignored,
+        // as they're in a config that isn't owned by the user. Only
+        // `diagnose` reports them itself
+        if warns_trust && !matches!(self.cli.command, Commands::Diagnose(_)) {
+            warn_ignored_trust_settings(&self.env)?;
         }
 
         Ok(None)

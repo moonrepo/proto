@@ -292,7 +292,7 @@ impl ProtoEnvironment {
     ) -> Result<PathBuf, ProtoConfigError> {
         let path = ProtoConfig::resolve_path(dir);
 
-        if self.is_config_owned_by_user(&path) || self.trust.is_trusted(&path) {
+        if self.is_config_owned_by_user(&path) || self.load_trust_store()?.is_trusted(&path) {
             return ProtoConfig::update_document(&path, op);
         }
 
@@ -506,6 +506,7 @@ impl ProtoEnvironment {
                     trust: TrustState::NotRequired,
                     sensitive: vec![],
                     untrusted_config: None,
+                    trust_settings_ignored: false,
                 }],
             });
 
@@ -513,11 +514,22 @@ impl ProtoEnvironment {
             // as it causes massive recursion and `proto` process chains
             manager.remove_proto_pins();
 
-            // Remove security-sensitive settings from untrusted configs
-            manager.apply_trust(&self.trust, |path| self.is_config_owned_by_user(path));
+            // Remove security-sensitive settings from untrusted configs, once
+            // the trust settings of the user's own configs have been applied
+            manager.apply_trust(&self.trust, &self.home_dir, |path| {
+                self.is_config_owned_by_user(path)
+            });
 
             Ok(manager)
         })
+    }
+
+    /// Return the trust store with the trust settings (`settings.trust`) of
+    /// the user and global configs applied, which loads the configs. Use this
+    /// to check whether a config is trusted, as [`ProtoEnvironment::trust`]
+    /// only knows of trust records, `PROTO_TRUSTED_PATHS` and CI.
+    pub fn load_trust_store(&self) -> Result<&TrustStore, ProtoConfigError> {
+        Ok(&self.load_file_manager()?.trust)
     }
 
     pub fn load_registry(&self) -> Result<&ProtoRegistry, ProtoRegistryError> {

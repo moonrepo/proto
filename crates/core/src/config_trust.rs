@@ -1,6 +1,6 @@
 use crate::config::{
     BuiltinPlugins, PROTO_PLUGIN_KEY, PartialProtoConfig, PartialProtoSettingsConfig,
-    PartialProtoToolConfig, ProtoConfig, ProtoPluginsConfig,
+    PartialProtoToolConfig, PartialProtoTrustConfig, ProtoConfig, ProtoPluginsConfig,
 };
 use crate::config_error::ProtoConfigError;
 use crate::tool_context::ToolContext;
@@ -112,6 +112,12 @@ pub fn split_config(mut config: PartialProtoConfig) -> (PartialProtoConfig, Part
     }
 
     if let Some(settings) = &mut config.settings {
+        // Trust settings are neither safe nor sensitive. They're only applied
+        // from the configs owned by the user, which never require trust, and
+        // are ignored in every other config, even a trusted one, as a config
+        // would otherwise trust itself (or everything else)
+        settings.trust.take();
+
         safe.settings = Some(PartialProtoSettingsConfig {
             detect_strategy: settings.detect_strategy.take(),
             lockfile: settings.lockfile.take(),
@@ -201,12 +207,35 @@ pub enum TrustSource {
     /// All configs are trusted, as we're running in CI.
     Ci,
 
+    /// All configs are trusted, as the `settings.trust.dangerously-allow-all`
+    /// setting is enabled in the user or global config at `config`.
+    AllowAllSetting { config: PathBuf },
+
     /// Within a directory listed in `PROTO_TRUSTED_PATHS`.
     TrustedPath(PathBuf),
+
+    /// Within the directory `path`, which is listed in the `settings.trust.paths`
+    /// setting of the user or global config at `config`.
+    PathSetting { path: PathBuf, config: PathBuf },
 
     /// The config file itself, or a directory it's within,
     /// was trusted with `proto trust`.
     Record(PathBuf),
+}
+
+/// Return true if a trust setting (`settings.trust`) has been
+/// configured, and not only an empty table.
+pub(crate) fn has_trust_settings(settings: &PartialProtoTrustConfig) -> bool {
+    settings.dangerously_allow_all.is_some() || settings.paths.is_some()
+}
+
+/// Expand a leading `~` to the home directory.
+fn expand_home_dir(path: &Path, home_dir: &Path) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) if rest.as_os_str().is_empty() => home_dir.to_path_buf(),
+        Ok(rest) => home_dir.join(rest),
+        Err(_) => path.to_path_buf(),
+    }
 }
 
 /// Return true if running in CI, when `CI` is set (and not to `false`). Unlike
@@ -258,7 +287,13 @@ struct TrustRecord {
 /// Determines which config files are trusted. A config is trusted when the
 /// user has trusted the file itself or a directory it's within (with
 /// `proto trust`), when it's within a directory listed in
-/// `PROTO_TRUSTED_PATHS`, or when running in CI.
+/// `PROTO_TRUSTED_PATHS` or the `settings.trust.paths` setting, when the
+/// `settings.trust.dangerously-allow-all` setting is enabled, or when
+/// running in CI.
+///
+/// The settings are only known once the configs have been loaded, so use
+/// [`ProtoEnvironment::load_trust_store`](crate::ProtoEnvironment::load_trust_store)
+/// to check whether a config is trusted.
 #[derive(Clone, Debug, Default)]
 pub struct TrustStore {
     /// Directory of trust records: `~/.proto/trust`.
@@ -269,6 +304,15 @@ pub struct TrustStore {
 
     /// Trust all config files within these directories.
     pub trusted_paths: Vec<PathBuf>,
+
+    /// Trust all config files, as the `settings.trust.dangerously-allow-all`
+    /// setting is enabled in the user or global config at this path.
+    pub allow_all_config: Option<PathBuf>,
+
+    /// Trust all config files within these directories, which are listed in
+    /// the `settings.trust.paths` setting. Each directory is paired with the
+    /// user or global config that listed it.
+    pub config_paths: Vec<(PathBuf, PathBuf)>,
 }
 
 impl TrustStore {
@@ -293,6 +337,8 @@ impl TrustStore {
             // built, and there's no user around to trust it
             trust_all: is_ci(|key| env::var(key).ok()),
             trusted_paths,
+            allow_all_config: None,
+            config_paths: vec![],
         }
     }
 
@@ -301,12 +347,66 @@ impl TrustStore {
         self.trusted_paths.push(normalize_path(dir));
     }
 
+    /// Apply the trust settings (`settings.trust`) of the config at the
+    /// provided path, which must be owned by the user (the user or global
+    /// config), as the settings of any other config would trust itself.
+    ///
+    /// Apply configs from the lowest to the highest precedence, as
+    /// `dangerously-allow-all` overrides the configs before it, while `paths`
+    /// accumulate. Relative paths are ignored with a warning, and a leading
+    /// `~` is expanded to the home directory.
+    pub fn apply_settings(
+        &mut self,
+        config_path: &Path,
+        settings: &PartialProtoTrustConfig,
+        home_dir: &Path,
+    ) {
+        if let Some(allow_all) = settings.dangerously_allow_all {
+            self.allow_all_config = allow_all.then(|| config_path.to_path_buf());
+        }
+
+        for path in settings.paths.iter().flatten() {
+            if path.as_os_str().is_empty() {
+                continue;
+            }
+
+            let path = expand_home_dir(path, home_dir);
+
+            if path.is_relative() {
+                warn!(
+                    "Ignoring {} in the settings.trust.paths setting of {}, as it's a relative path. Use an absolute path, or one that starts with ~ for the home directory, instead.",
+                    path.display(),
+                    config_path.display(),
+                );
+
+                continue;
+            }
+
+            let path = normalize_path(&path);
+
+            if !self.config_paths.iter().any(|(dir, _)| dir == &path) {
+                self.config_paths.push((path, config_path.to_path_buf()));
+            }
+        }
+    }
+
     /// Return why the provided config file is trusted, or `None` if it's not.
     pub fn get_trust_source(&self, config_path: &Path) -> Option<TrustSource> {
         if self.trust_all {
             trace!(config = ?config_path, "Trusting config as all configs are trusted (CI)");
 
             return Some(TrustSource::Ci);
+        }
+
+        if let Some(config) = &self.allow_all_config {
+            trace!(
+                config = ?config_path,
+                "Trusting config as all configs are trusted (settings.trust.dangerously-allow-all)",
+            );
+
+            return Some(TrustSource::AllowAllSetting {
+                config: config.to_owned(),
+            });
         }
 
         let config_path = normalize_path(config_path);
@@ -319,6 +419,22 @@ impl TrustStore {
             trace!(config = ?config_path, "Trusting config as it's within a trusted path");
 
             return Some(TrustSource::TrustedPath(dir.to_owned()));
+        }
+
+        if let Some((dir, config)) = self
+            .config_paths
+            .iter()
+            .find(|(dir, _)| config_path.starts_with(dir))
+        {
+            trace!(
+                config = ?config_path,
+                "Trusting config as it's within a trusted path (settings.trust.paths)",
+            );
+
+            return Some(TrustSource::PathSetting {
+                path: dir.to_owned(),
+                config: config.to_owned(),
+            });
         }
 
         // The file itself may be trusted
@@ -600,6 +716,22 @@ lockfile = true
             assert_eq!(sensitive("node = \"20\"\nproto = \"0.40.0\"\n"), ["proto"]);
         }
 
+        // Never applied from a config that requires trust,
+        // so there's nothing to trust
+        #[test]
+        fn none_for_trust_settings() {
+            assert!(
+                sensitive(
+                    r#"
+[settings.trust]
+dangerously-allow-all = true
+paths = ["/work"]
+"#
+                )
+                .is_empty()
+            );
+        }
+
         #[test]
         fn includes_pins_that_load_third_party_plugins() {
             assert_eq!(
@@ -666,6 +798,29 @@ lockfile = true
 
             assert_eq!(settings.lockfile, Some(true));
             assert_eq!(settings.auto_install, None);
+        }
+
+        #[test]
+        fn drops_trust_settings() {
+            let (safe, sensitive) = split_config(parse(
+                r#"
+[settings]
+auto-install = true
+lockfile = true
+
+[settings.trust]
+dangerously-allow-all = true
+paths = ["/work"]
+"#,
+            ));
+
+            let safe = safe.settings.unwrap();
+            let sensitive = sensitive.settings.unwrap();
+
+            assert_eq!(safe.lockfile, Some(true));
+            assert_eq!(sensitive.auto_install, Some(true));
+            assert!(safe.trust.is_none());
+            assert!(sensitive.trust.is_none());
         }
 
         #[test]
@@ -783,8 +938,7 @@ node = "20"
         fn create_store(sandbox: &Path) -> TrustStore {
             TrustStore {
                 dir: sandbox.join("trust"),
-                trust_all: false,
-                trusted_paths: vec![],
+                ..Default::default()
             }
         }
 
@@ -950,6 +1104,167 @@ node = "20"
                 Some(TrustSource::TrustedPath(_))
             ));
             assert!(!store.is_trusted(&sandbox.path().join("trusted-sibling/.prototools")));
+        }
+
+        #[test]
+        fn trusts_everything_with_allow_all_setting() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("repo/.prototools", "");
+
+            let config = sandbox.path().join("home/.prototools");
+            let mut store = create_store(sandbox.path());
+
+            store.apply_settings(
+                &config,
+                &PartialProtoTrustConfig {
+                    dangerously_allow_all: Some(true),
+                    paths: None,
+                },
+                &sandbox.path().join("home"),
+            );
+
+            assert_eq!(
+                store.get_trust_source(&sandbox.path().join("repo/.prototools")),
+                Some(TrustSource::AllowAllSetting { config })
+            );
+        }
+
+        #[test]
+        fn allow_all_setting_is_overridden_by_later_configs() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("repo/.prototools", "");
+
+            let home = sandbox.path().join("home");
+            let global = sandbox.path().join("store/.prototools");
+            let user = home.join(".prototools");
+            let allow = |state: bool| PartialProtoTrustConfig {
+                dangerously_allow_all: Some(state),
+                paths: None,
+            };
+
+            // Disabled by the config with the higher precedence
+            let mut store = create_store(sandbox.path());
+            store.apply_settings(&global, &allow(true), &home);
+            store.apply_settings(&user, &allow(false), &home);
+
+            assert!(!store.is_trusted(&sandbox.path().join("repo/.prototools")));
+
+            // Kept when that config doesn't set it
+            let mut store = create_store(sandbox.path());
+            store.apply_settings(&global, &allow(true), &home);
+            store.apply_settings(&user, &PartialProtoTrustConfig::default(), &home);
+
+            assert_eq!(
+                store.get_trust_source(&sandbox.path().join("repo/.prototools")),
+                Some(TrustSource::AllowAllSetting { config: global })
+            );
+        }
+
+        #[test]
+        fn trusts_within_setting_paths() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("work/nested/.prototools", "");
+            sandbox.create_file("work-sibling/.prototools", "");
+
+            let config = sandbox.path().join("home/.prototools");
+            let mut store = create_store(sandbox.path());
+
+            store.apply_settings(
+                &config,
+                &PartialProtoTrustConfig {
+                    dangerously_allow_all: None,
+                    paths: Some(vec![sandbox.path().join("work")]),
+                },
+                &sandbox.path().join("home"),
+            );
+
+            assert_eq!(
+                store.get_trust_source(&sandbox.path().join("work/nested/.prototools")),
+                Some(TrustSource::PathSetting {
+                    path: normalize_path(&sandbox.path().join("work")),
+                    config
+                })
+            );
+            assert!(!store.is_trusted(&sandbox.path().join("work-sibling/.prototools")));
+        }
+
+        #[test]
+        fn setting_paths_accumulate_without_duplicates() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("a/.prototools", "");
+            sandbox.create_file("b/.prototools", "");
+
+            let home = sandbox.path().join("home");
+            let global = sandbox.path().join("store/.prototools");
+            let user = home.join(".prototools");
+            let paths = |dirs: &[&str]| PartialProtoTrustConfig {
+                dangerously_allow_all: None,
+                paths: Some(dirs.iter().map(|dir| sandbox.path().join(dir)).collect()),
+            };
+
+            let mut store = create_store(sandbox.path());
+            store.apply_settings(&global, &paths(&["a"]), &home);
+            store.apply_settings(&user, &paths(&["a", "b"]), &home);
+
+            assert_eq!(
+                store.config_paths,
+                vec![
+                    (normalize_path(&sandbox.path().join("a")), global),
+                    (normalize_path(&sandbox.path().join("b")), user),
+                ]
+            );
+        }
+
+        #[test]
+        fn expands_home_dir_in_setting_paths() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file("home/work/.prototools", "");
+            sandbox.create_file("home/.prototools", "");
+            sandbox.create_file("other/.prototools", "");
+
+            let home = sandbox.path().join("home");
+            let paths = |dirs: &[&str]| PartialProtoTrustConfig {
+                dangerously_allow_all: None,
+                paths: Some(dirs.iter().map(PathBuf::from).collect()),
+            };
+
+            let mut store = create_store(sandbox.path());
+            store.apply_settings(&home.join(".prototools"), &paths(&["~/work"]), &home);
+
+            assert!(store.is_trusted(&home.join("work/.prototools")));
+            assert!(!store.is_trusted(&home.join("other/.prototools")));
+            assert!(!store.is_trusted(&sandbox.path().join("other/.prototools")));
+
+            // The home directory itself
+            let mut store = create_store(sandbox.path());
+            store.apply_settings(&home.join(".prototools"), &paths(&["~"]), &home);
+
+            assert!(store.is_trusted(&home.join("work/.prototools")));
+            assert!(!store.is_trusted(&sandbox.path().join("other/.prototools")));
+        }
+
+        // Would trust a different directory depending on the current directory
+        #[test]
+        fn ignores_relative_and_empty_setting_paths() {
+            let sandbox = create_empty_sandbox();
+            let home = sandbox.path().join("home");
+            let mut store = create_store(sandbox.path());
+
+            store.apply_settings(
+                &home.join(".prototools"),
+                &PartialProtoTrustConfig {
+                    dangerously_allow_all: None,
+                    paths: Some(
+                        [".", "..", "repo", "~user/work", ""]
+                            .into_iter()
+                            .map(PathBuf::from)
+                            .collect(),
+                    ),
+                },
+                &home,
+            );
+
+            assert!(store.config_paths.is_empty());
         }
 
         #[test]
