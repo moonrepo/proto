@@ -672,6 +672,30 @@ customtool = "file://./custom.wasm"
         }
 
         #[test]
+        fn does_not_record_trust_for_configs_trusted_by_settings() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".proto/.prototools",
+                "[settings.trust]\ndangerously-allow-all = true\n",
+            );
+            sandbox.create_file(".prototools", "node = \"20\"\n");
+
+            create_custom_plugin(&sandbox);
+
+            let assert = run(
+                &sandbox,
+                Path::new(""),
+                &["plugin", "add", "customtool", "file://./custom.wasm"],
+                &[],
+            );
+
+            assert!(!assert.stderr().contains("Trusted config"));
+            assert.success();
+
+            assert!(!sandbox.path().join(".proto/trust").exists());
+        }
+
+        #[test]
         fn trusts_only_the_changed_config() {
             let sandbox = create_empty_proto_sandbox();
             sandbox.create_file(".prototools", "node = \"20\"\n");
@@ -1355,6 +1379,309 @@ npm = "file://./npm.wasm"
                     "{stderr}"
                 );
             }
+        }
+    }
+
+    // Trust settings are only applied from the user and global configs
+    mod settings {
+        use super::*;
+
+        const ALLOW_ALL: &str = "[settings.trust]\ndangerously-allow-all = true\n";
+        const IGNORED: &str = "which was ignored, as a config can't trust itself";
+
+        // A literal string, as Windows paths contain backslashes
+        fn paths_setting(dir: &Path) -> String {
+            format!("[settings.trust]\npaths = ['{}']\n", dir.display())
+        }
+
+        fn diagnose_issues(sandbox: &Sandbox) -> Vec<String> {
+            let assert = run(sandbox, Path::new(""), &["diagnose", "--json"], &[]);
+            let output: serde_json::Value = serde_json::from_str(&assert.stdout()).unwrap();
+
+            output
+                .get("warnings")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|warning| warning.get("issue").unwrap().as_str().unwrap().to_owned())
+                .collect()
+        }
+
+        #[test]
+        fn trusts_everything_within_paths_of_the_global_config() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".proto/.prototools",
+                paths_setting(&sandbox.path().join("work")),
+            );
+            sandbox.create_file("work/repo/.prototools", CONFIG);
+            sandbox.create_file("other/repo/.prototools", CONFIG);
+
+            assert_trusted(&activate_in(&sandbox, Path::new("work/repo"), &[]));
+            assert_untrusted(&activate_in(&sandbox, Path::new("other/repo"), &[]));
+        }
+
+        // The user config only applies within the home directory
+        #[test]
+        fn trusts_everything_within_paths_of_the_user_config() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".home/.prototools",
+                "[settings.trust]\npaths = [\"~/work\"]\n",
+            );
+            sandbox.create_file(".home/work/repo/.prototools", CONFIG);
+            sandbox.create_file(".home/other/repo/.prototools", CONFIG);
+
+            assert_trusted(&activate_in(&sandbox, Path::new(".home/work/repo"), &[]));
+            assert_untrusted(&activate_in(&sandbox, Path::new(".home/other/repo"), &[]));
+        }
+
+        #[test]
+        fn ignores_relative_paths() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", "[settings.trust]\npaths = [\".\"]\n");
+            sandbox.create_file(".prototools", CONFIG);
+
+            let activation = activate(&sandbox);
+
+            assert_untrusted(&activation);
+            assert!(
+                activation
+                    .stderr
+                    .contains("Ignoring . in the settings.trust.paths setting of")
+            );
+        }
+
+        #[test]
+        fn trusts_everything_when_allowing_all() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", ALLOW_ALL);
+            sandbox.create_file("a/b/.prototools", CONFIG);
+
+            assert_trusted(&activate_in(&sandbox, Path::new("a/b"), &[]));
+        }
+
+        // A cloned repository would otherwise trust itself
+        #[test]
+        fn ignores_settings_in_project_configs() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                format!(
+                    "{CONFIG}\n{ALLOW_ALL}paths = ['{}']\n",
+                    sandbox.path().display()
+                ),
+            );
+
+            let activation = activate(&sandbox);
+
+            assert_untrusted(&activation);
+            assert!(activation.stderr.contains("env, shell.aliases"));
+        }
+
+        // A trusted repository would otherwise trust every other one
+        #[test]
+        fn ignores_settings_in_trusted_project_configs() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", CONFIG);
+            sandbox.create_file("child/.prototools", ALLOW_ALL);
+
+            run(
+                &sandbox,
+                Path::new(""),
+                &["trust", "child/.prototools"],
+                &[],
+            )
+            .success();
+
+            assert_untrusted(&activate_in(&sandbox, Path::new("child"), &[]));
+        }
+
+        #[test]
+        fn warns_about_ignored_settings() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", format!("protostar = \"1.0.0\"\n{ALLOW_ALL}"));
+
+            for args in [
+                vec!["debug", "config"],
+                vec!["status"],
+                vec!["status", "--json"],
+            ] {
+                let assert = run(&sandbox, Path::new(""), &args, &[]);
+                let stderr = assert.stderr();
+
+                assert.success();
+
+                assert!(stderr.contains(IGNORED), "{args:?}");
+
+                // There's nothing to trust
+                assert!(!stderr.contains(WARNING), "{args:?}");
+                assert!(!stderr.contains("UNTRUSTED CONFIGS"), "{args:?}");
+            }
+        }
+
+        #[test]
+        fn does_not_warn_about_ignored_settings_for_tool_commands() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", format!("protostar = \"1.0.0\"\n{ALLOW_ALL}"));
+
+            // Tools are executed many times by scripts and editors
+            let assert = run(&sandbox, Path::new(""), &["bin", "protostar"], &[]);
+
+            assert!(!assert.stderr().contains(IGNORED));
+
+            // As is the activation hook, on every prompt
+            assert!(!activate(&sandbox).stderr.contains(IGNORED));
+        }
+
+        #[test]
+        fn does_not_warn_about_settings_in_user_configs() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", ALLOW_ALL);
+            sandbox.create_file(".home/.prototools", ALLOW_ALL);
+
+            let assert = run(&sandbox, Path::new(".home"), &["debug", "config"], &[]);
+
+            assert!(!assert.stderr().contains(IGNORED));
+            assert.success();
+        }
+
+        #[test]
+        fn untrust_reports_paths_setting() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", paths_setting(sandbox.path()));
+            sandbox.create_file(".prototools", CONFIG);
+
+            untrust(&sandbox, &[])
+                .success()
+                .stdout(predicate::str::contains("was not trusted"))
+                .stderr(predicate::str::contains("from settings.trust.paths in"));
+
+            assert_trusted(&activate(&sandbox));
+        }
+
+        #[test]
+        fn untrust_reports_allow_all_setting() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", ALLOW_ALL);
+            sandbox.create_file(".prototools", CONFIG);
+
+            untrust(&sandbox, &[])
+                .success()
+                .stdout(predicate::str::contains("was not trusted"))
+                .stderr(predicate::str::contains(
+                    "trusted by settings.trust.dangerously-allow-all in",
+                ));
+
+            assert_trusted(&activate(&sandbox));
+        }
+
+        #[test]
+        fn diagnose_reports_allow_all_setting() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", ALLOW_ALL);
+
+            assert!(
+                diagnose_issues(&sandbox)
+                    .iter()
+                    .any(|issue| issue.contains("All configs are trusted")
+                        && issue.contains("settings.trust.dangerously-allow-all"))
+            );
+        }
+
+        #[test]
+        fn diagnose_does_not_report_paths_setting() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".proto/.prototools",
+                paths_setting(&sandbox.path().join("work")),
+            );
+            sandbox.create_file(".home/work/.gitkeep", "");
+            sandbox.create_file("work/.gitkeep", "");
+
+            assert!(
+                !diagnose_issues(&sandbox)
+                    .iter()
+                    .any(|issue| issue.contains("settings.trust"))
+            );
+
+            // Within the home directory
+            sandbox.create_file(
+                ".proto/.prototools",
+                "[settings.trust]\npaths = ['~/work']\n",
+            );
+
+            assert!(
+                !diagnose_issues(&sandbox)
+                    .iter()
+                    .any(|issue| issue.contains("settings.trust"))
+            );
+        }
+
+        // Like `proto trust ~`, which shows a caution
+        #[test]
+        fn diagnose_reports_paths_setting_that_includes_home_dir() {
+            let sandbox = create_empty_proto_sandbox();
+            let includes_home = |issues: Vec<String>| {
+                issues
+                    .iter()
+                    .filter(|issue| {
+                        issue.contains("which includes your home directory")
+                            && issue.contains("settings.trust.paths")
+                    })
+                    .count()
+            };
+
+            // The home directory itself
+            sandbox.create_file(".proto/.prototools", "[settings.trust]\npaths = ['~']\n");
+
+            assert_eq!(includes_home(diagnose_issues(&sandbox)), 1);
+
+            // A directory that contains it
+            sandbox.create_file(".proto/.prototools", paths_setting(sandbox.path()));
+
+            assert_eq!(includes_home(diagnose_issues(&sandbox)), 1);
+
+            // Not when all configs are trusted, which is reported instead
+            sandbox.create_file(
+                ".proto/.prototools",
+                format!(
+                    "{}dangerously-allow-all = true\n",
+                    paths_setting(sandbox.path())
+                ),
+            );
+
+            let issues = diagnose_issues(&sandbox);
+
+            assert_eq!(includes_home(issues.clone()), 0);
+            assert!(
+                issues
+                    .iter()
+                    .any(|issue| issue.contains("settings.trust.dangerously-allow-all"))
+            );
+        }
+
+        #[test]
+        fn diagnose_reports_ignored_settings() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", ALLOW_ALL);
+
+            let assert = run(&sandbox, Path::new(""), &["diagnose", "--json"], &[]);
+
+            // Reported as a warning instead of logged
+            assert!(!assert.stderr().contains(IGNORED));
+
+            let issues = diagnose_issues(&sandbox);
+
+            assert!(issues.iter().any(
+                |issue| issue.contains("settings.trust") && issue.contains("which is ignored")
+            ));
+            assert!(
+                !issues
+                    .iter()
+                    .any(|issue| issue.contains("All configs are trusted"))
+            );
         }
     }
 

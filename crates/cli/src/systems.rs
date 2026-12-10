@@ -1,8 +1,8 @@
 use crate::app::{App as CLI, Commands};
 use crate::helpers::fetch_latest_version;
 use proto_core::{
-    ConfigMode, ProtoConfigFile, ProtoEnvironment, TrustState, UntrustedPluginRecord, Version,
-    is_offline, now, reporter::ProtoConsole,
+    ConfigMode, PROTO_CONFIG_NAME, ProtoConfigFile, ProtoEnvironment, TrustState,
+    UntrustedPluginRecord, Version, is_offline, now, reporter::ProtoConsole,
 };
 use proto_shim::get_exe_file_name;
 use starbase_styles::color;
@@ -96,6 +96,31 @@ pub fn warn_untrusted_configs(env: &ProtoEnvironment) -> miette::Result<()> {
     for file in env.load_config_files()? {
         if file.trust == TrustState::Untrusted {
             warn!("{}", format_untrusted_config_warning(file));
+        }
+    }
+
+    Ok(())
+}
+
+pub fn format_ignored_trust_settings_warning(
+    env: &ProtoEnvironment,
+    file: &ProtoConfigFile,
+) -> String {
+    format!(
+        "Config {} configures {}, which was ignored, as a config can't trust itself. Trust settings are only applied from the user config ({}) and the global config ({}).",
+        color::path(&file.path),
+        color::property("settings.trust"),
+        color::path(env.home_dir.join(PROTO_CONFIG_NAME)),
+        color::path(env.store.dir.join(PROTO_CONFIG_NAME)),
+    )
+}
+
+#[instrument]
+pub fn warn_ignored_trust_settings(env: &ProtoEnvironment) -> miette::Result<()> {
+    // Only the configs that apply to the current config mode
+    for file in env.load_config_files()? {
+        if file.trust_settings_ignored {
+            warn!("{}", format_ignored_trust_settings_warning(env, file));
         }
     }
 

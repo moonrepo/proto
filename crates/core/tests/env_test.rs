@@ -410,3 +410,266 @@ mod symlinked_home {
         );
     }
 }
+
+// Trust settings are only applied from the configs owned by the user
+mod trust_settings {
+    use super::*;
+    use proto_core::{ProtoConfigFile, TrustSource, TrustState};
+    use starbase_sandbox::Sandbox;
+
+    const SENSITIVE: &str = "[env]\nKEY = \"value\"\n";
+
+    // Without the trust that tests have by default
+    fn create_untrusted_env(sandbox: &Sandbox, working_dir: &str) -> ProtoEnvironment {
+        let root = sandbox.path();
+        let mut env = ProtoEnvironment::from(root.join(".proto"), root.join(".home")).unwrap();
+        env.working_dir = root.join(working_dir);
+        env.trust.trust_all = false;
+        env.trust.trusted_paths.clear();
+        env
+    }
+
+    fn is_applied(env: &ProtoEnvironment) -> bool {
+        env.load_config().unwrap().env.contains_key("KEY")
+    }
+
+    fn get_file<'a>(env: &'a ProtoEnvironment, path: &Path) -> &'a ProtoConfigFile {
+        env.load_file_manager()
+            .unwrap()
+            .get_config_files()
+            .into_iter()
+            .find(|file| file.path == path)
+            .unwrap()
+    }
+
+    // Literal strings, as Windows paths contain backslashes
+    fn trust_paths(paths: &[&Path]) -> String {
+        format!(
+            "[settings.trust]\npaths = [{}]\n",
+            paths
+                .iter()
+                .map(|path| format!("'{}'", path.display()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
+    #[test]
+    fn global_config_trusts_paths() {
+        let sandbox = create_empty_sandbox();
+        let global = sandbox.path().join(".proto/.prototools");
+
+        sandbox.create_file(
+            ".proto/.prototools",
+            trust_paths(&[&sandbox.path().join("work")]),
+        );
+        sandbox.create_file("work/repo/.prototools", SENSITIVE);
+        sandbox.create_file("other/repo/.prototools", SENSITIVE);
+
+        let env = create_untrusted_env(&sandbox, "work/repo");
+        let config = sandbox.path().join("work/repo/.prototools");
+
+        assert!(is_applied(&env));
+        assert_eq!(get_file(&env, &config).trust, TrustState::Trusted);
+        assert!(matches!(
+            env.load_trust_store().unwrap().get_trust_source(&config),
+            Some(TrustSource::PathSetting { config, .. }) if config == global
+        ));
+
+        let env = create_untrusted_env(&sandbox, "other/repo");
+        let config = sandbox.path().join("other/repo/.prototools");
+
+        assert!(!is_applied(&env));
+        assert_eq!(get_file(&env, &config).trust, TrustState::Untrusted);
+    }
+
+    #[test]
+    fn user_config_trusts_paths_within_home() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".home/.prototools",
+            "[settings.trust]\npaths = [\"~/work\"]\n",
+        );
+        sandbox.create_file(".home/work/repo/.prototools", SENSITIVE);
+        sandbox.create_file(".home/other/repo/.prototools", SENSITIVE);
+
+        assert!(is_applied(&create_untrusted_env(
+            &sandbox,
+            ".home/work/repo"
+        )));
+        assert!(!is_applied(&create_untrusted_env(
+            &sandbox,
+            ".home/other/repo"
+        )));
+    }
+
+    #[test]
+    fn global_config_allows_all() {
+        let sandbox = create_empty_sandbox();
+        let global = sandbox.path().join(".proto/.prototools");
+
+        sandbox.create_file(
+            ".proto/.prototools",
+            "[settings.trust]\ndangerously-allow-all = true\n",
+        );
+        sandbox.create_file("repo/.prototools", SENSITIVE);
+
+        let env = create_untrusted_env(&sandbox, "repo");
+
+        assert!(is_applied(&env));
+        assert_eq!(
+            env.load_trust_store()
+                .unwrap()
+                .get_trust_source(&sandbox.path().join("repo/.prototools")),
+            Some(TrustSource::AllowAllSetting { config: global })
+        );
+    }
+
+    #[test]
+    fn user_config_overrides_allow_all() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".proto/.prototools",
+            "[settings.trust]\ndangerously-allow-all = true\n",
+        );
+        sandbox.create_file(
+            ".home/.prototools",
+            "[settings.trust]\ndangerously-allow-all = false\n",
+        );
+        sandbox.create_file(".home/repo/.prototools", SENSITIVE);
+
+        let env = create_untrusted_env(&sandbox, ".home/repo");
+
+        assert!(!is_applied(&env));
+        assert!(env.load_trust_store().unwrap().allow_all_config.is_none());
+    }
+
+    // The environment's own store doesn't know of the settings
+    #[test]
+    fn only_the_loaded_store_includes_settings() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".proto/.prototools",
+            "[settings.trust]\ndangerously-allow-all = true\n",
+        );
+        sandbox.create_file("repo/.prototools", SENSITIVE);
+
+        let env = create_untrusted_env(&sandbox, "repo");
+        let config = sandbox.path().join("repo/.prototools");
+
+        assert!(!env.trust.is_trusted(&config));
+        assert!(env.load_trust_store().unwrap().is_trusted(&config));
+    }
+
+    // A cloned repository would otherwise trust itself
+    #[test]
+    fn ignores_settings_in_project_configs() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            "repo/.prototools",
+            format!(
+                "{SENSITIVE}\n[settings.trust]\ndangerously-allow-all = true\npaths = ['{}']\n",
+                sandbox.path().display()
+            ),
+        );
+
+        let env = create_untrusted_env(&sandbox, "repo");
+        let file = get_file(&env, &sandbox.path().join("repo/.prototools"));
+        let store = env.load_trust_store().unwrap();
+
+        assert!(!is_applied(&env));
+        assert_eq!(file.trust, TrustState::Untrusted);
+        assert_eq!(file.sensitive, ["env"]);
+        assert!(file.trust_settings_ignored);
+        assert!(store.allow_all_config.is_none());
+        assert!(store.config_paths.is_empty());
+    }
+
+    // A trusted repository would otherwise trust every other one
+    #[test]
+    fn ignores_settings_in_trusted_project_configs() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("a/.prototools", SENSITIVE);
+        sandbox.create_file(
+            "a/b/.prototools",
+            "[env]\nTRUSTED = \"value\"\n\n[settings.trust]\ndangerously-allow-all = true\n",
+        );
+
+        let env = create_untrusted_env(&sandbox, "a/b");
+        let trusted = sandbox.path().join("a/b/.prototools");
+
+        // Only this file
+        env.trust.trust(&trusted).unwrap();
+
+        let config = env.load_config().unwrap();
+        let file = get_file(&env, &trusted);
+
+        assert!(config.env.contains_key("TRUSTED"));
+        assert!(!config.env.contains_key("KEY"));
+        assert!(!config.settings.trust.dangerously_allow_all);
+        assert_eq!(file.trust, TrustState::Trusted);
+        assert!(file.trust_settings_ignored);
+        assert!(env.load_trust_store().unwrap().allow_all_config.is_none());
+    }
+
+    // There's nothing to trust, as the settings are never applied
+    #[test]
+    fn project_config_with_only_trust_settings_does_not_require_trust() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            "repo/.prototools",
+            "node = \"20\"\n\n[settings.trust]\ndangerously-allow-all = true\n",
+        );
+
+        let env = create_untrusted_env(&sandbox, "repo");
+        let file = get_file(&env, &sandbox.path().join("repo/.prototools"));
+
+        assert_eq!(file.trust, TrustState::NotRequired);
+        assert!(file.sensitive.is_empty());
+        assert!(file.trust_settings_ignored);
+    }
+
+    #[test]
+    fn empty_table_in_project_config_is_not_reported() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("repo/.prototools", "[settings.trust]\n");
+
+        let env = create_untrusted_env(&sandbox, "repo");
+        let file = get_file(&env, &sandbox.path().join("repo/.prototools"));
+
+        assert!(!file.trust_settings_ignored);
+    }
+
+    #[test]
+    fn ignores_relative_paths() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".proto/.prototools",
+            "[settings.trust]\npaths = [\".\", \"repo\"]\n",
+        );
+        sandbox.create_file("repo/.prototools", SENSITIVE);
+
+        let env = create_untrusted_env(&sandbox, "repo");
+
+        assert!(!is_applied(&env));
+        assert!(env.load_trust_store().unwrap().config_paths.is_empty());
+    }
+
+    #[test]
+    fn shows_settings_of_user_configs_in_merged_config() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".home/.prototools",
+            "[settings.trust]\ndangerously-allow-all = true\npaths = [\"~/work\"]\n",
+        );
+
+        let env = create_untrusted_env(&sandbox, ".home/repo");
+        let config = env.load_config().unwrap();
+
+        assert!(config.settings.trust.dangerously_allow_all);
+        assert_eq!(
+            config.settings.trust.paths,
+            vec![std::path::PathBuf::from("~/work")]
+        );
+    }
+}
