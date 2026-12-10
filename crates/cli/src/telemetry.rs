@@ -1,8 +1,13 @@
-use crate::error::ProtoCliError;
+use miette::IntoDiagnostic;
 use proto_core::{ProtoEnvironment, is_offline};
 use rustc_hash::FxHashMap;
 use std::env::consts;
+use std::time::Duration;
 use tracing::{debug, instrument};
+
+// Long enough for a slow connection, but short enough that a firewall
+// dropping the request doesn't stall the command that sends it
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub enum Metric {
@@ -72,16 +77,23 @@ impl Metric {
     }
 }
 
+/// Send the usage metric, unless telemetry is disabled. Tracking must never
+/// fail (or delay) the command that it tracks, so failures are only logged.
 #[instrument(skip(proto))]
-pub async fn track_usage(proto: &ProtoEnvironment, metric: Metric) -> Result<(), ProtoCliError> {
+pub async fn track_usage(proto: &ProtoEnvironment, metric: Metric) {
+    if let Err(error) = send_usage(proto, metric).await {
+        debug!("Failed to track usage metric: {error}");
+    }
+}
+
+async fn send_usage(proto: &ProtoEnvironment, metric: Metric) -> miette::Result<()> {
     let config = proto.load_config()?;
 
     if !config.settings.telemetry || is_offline() || proto.test_only {
         return Ok(());
     }
 
-    let mut client = reqwest::Client::new().post(metric.get_url());
-
+    let url = metric.get_url();
     let mut headers = metric.into_headers();
     headers.insert("UID".into(), proto.store.load_uuid()?);
     headers.insert("CLI".into(), env!("CARGO_PKG_VERSION").to_owned());
@@ -94,14 +106,50 @@ pub async fn track_usage(proto: &ProtoEnvironment, metric: Metric) -> Result<(),
     headers.insert("CI".into(), ci_env::is_ci().to_string());
     headers.insert("CI-Provider".into(), ci_env::detect_provider().to_string());
 
+    // The shared client applies the `http` settings, like proxies and certificates
+    send_request(proto.get_http_client()?.as_inner(), &url, headers).await
+}
+
+async fn send_request(
+    client: &reqwest::Client,
+    url: &str,
+    headers: FxHashMap<String, String>,
+) -> miette::Result<()> {
+    let mut request = client.post(url).timeout(REQUEST_TIMEOUT);
+
     for (key, value) in headers {
-        client = client.header(format!("X-Proto-{key}"), value);
+        request = request.header(format!("X-Proto-{key}"), value);
     }
 
-    // Don't crash proto if the request fails for some reason
-    if let Err(error) = client.send().await {
-        debug!("Failed to track usage metric: {}", error.to_string());
-    }
+    request.send().await.into_diagnostic()?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn times_out_when_the_server_never_responds() {
+        // Accepts the connection, but never responds, like a firewall that drops packets
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/proto/install_tool", listener.local_addr().unwrap());
+
+        tokio::spawn(async move {
+            let mut connections = vec![];
+
+            while let Ok((stream, _)) = listener.accept().await {
+                connections.push(stream);
+            }
+        });
+
+        let instant = Instant::now();
+        let result = send_request(&reqwest::Client::new(), &url, FxHashMap::default()).await;
+
+        assert!(result.is_err());
+        assert!(instant.elapsed() < REQUEST_TIMEOUT * 3);
+    }
 }

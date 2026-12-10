@@ -53,7 +53,7 @@ fn unpin_version(session: &ProtoSession, args: &UninstallArgs) -> Result<(), Pro
     Ok(())
 }
 
-pub async fn track_uninstall(tool: &Tool, spec: Option<&ToolSpec>) -> Result<(), ProtoCliError> {
+pub async fn track_uninstall(tool: &Tool, spec: Option<&ToolSpec>) {
     track_usage(
         &tool.proto,
         Metric::UninstallTool {
@@ -184,7 +184,7 @@ async fn uninstall_all(session: ProtoSession, args: UninstallArgs) -> SessionRes
     Locker::prune_orphaned_records(&session.env)?;
 
     unpin_version(&session, &args)?;
-    track_uninstall(&tool, None).await?;
+    track_uninstall(&tool, None).await;
 
     if !args.quiet {
         session.console.notice(
@@ -288,7 +288,7 @@ async fn uninstall_one(
     Locker::prune_orphaned_records(&session.env)?;
 
     unpin_version(&session, &args)?;
-    track_uninstall(&tool, Some(&spec)).await?;
+    track_uninstall(&tool, Some(&spec)).await;
 
     if !args.quiet {
         session.console.notice(

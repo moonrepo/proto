@@ -195,7 +195,7 @@ pub async fn upgrade(session: ProtoSession, args: UpgradeArgs) -> SessionResult 
             new_version: target.clone(),
         },
     )
-    .await?;
+    .await;
 
     if upgraded {
         session.console.notice(
