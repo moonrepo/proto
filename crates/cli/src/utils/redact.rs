@@ -4,7 +4,7 @@
 
 use indexmap::IndexMap;
 use proto_core::warpgate::security::{redact_url_credentials, redact_value};
-use proto_core::{EnvVar, ProtoConfig};
+use proto_core::{EnvVar, PartialEnvVar, PartialProtoConfig, ProtoConfig};
 
 /// Return a copy of the config without credentials.
 pub fn redact_config(config: &ProtoConfig) -> ProtoConfig {
@@ -24,6 +24,42 @@ pub fn redact_config(config: &ProtoConfig) -> ProtoConfig {
 
     redact_urls(&mut http.proxies);
     redact_urls(&mut http.secure_proxies);
+
+    config
+}
+
+/// Return a copy of the config file without credentials.
+pub fn redact_partial_config(config: &PartialProtoConfig) -> PartialProtoConfig {
+    let mut config = config.clone();
+
+    if let Some(env) = &mut config.env {
+        redact_partial_env(env);
+    }
+
+    for tool in config.tools.iter_mut().flat_map(|tools| tools.values_mut()) {
+        if let Some(env) = &mut tool.env {
+            redact_partial_env(env);
+        }
+    }
+
+    for backend in config
+        .backends
+        .iter_mut()
+        .flat_map(|backends| backends.values_mut())
+    {
+        if let Some(env) = &mut backend.env {
+            redact_partial_env(env);
+        }
+    }
+
+    if let Some(http) = config
+        .settings
+        .as_mut()
+        .and_then(|settings| settings.http.as_mut())
+    {
+        redact_urls(&mut http.proxies);
+        redact_urls(&mut http.secure_proxies);
+    }
 
     config
 }
@@ -49,6 +85,14 @@ fn redact_env(env: &mut IndexMap<String, EnvVar>) {
     }
 }
 
+fn redact_partial_env(env: &mut IndexMap<String, PartialEnvVar>) {
+    for (name, value) in env.iter_mut() {
+        if let PartialEnvVar::Value(value) = value {
+            *value = redact_env_value(name, value);
+        }
+    }
+}
+
 fn redact_urls(urls: &mut [String]) {
     for url in urls {
         *url = redact_url_credentials(url);
@@ -58,7 +102,6 @@ fn redact_urls(urls: &mut [String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proto_core::PartialProtoConfig;
     use proto_core::warpgate::security::REDACTED;
 
     const CONFIG: &str = r#"
@@ -137,6 +180,45 @@ secure-proxies = ["proxy.local:8443", "https://token@proxy.local:8443"]
         );
         assert_eq!(
             config.settings.http.secure_proxies,
+            ["proxy.local:8443", "https://<redacted>@proxy.local:8443"]
+        );
+    }
+
+    #[test]
+    fn redacts_a_config_file() {
+        let config = redact_partial_config(&load_partial());
+        let env = config.env.unwrap();
+
+        assert_eq!(env["API_TOKEN"], PartialEnvVar::Value(REDACTED.into()));
+        assert_eq!(
+            env["DATABASE_URL"],
+            PartialEnvVar::Value("postgres://<redacted>@db.local/app".into())
+        );
+
+        let tools = config.tools.unwrap();
+        let node = tools
+            .iter()
+            .find(|(context, _)| context.as_str() == "node")
+            .unwrap()
+            .1;
+
+        assert_eq!(
+            node.env.as_ref().unwrap()["NPM_AUTH_TOKEN"],
+            PartialEnvVar::Value(REDACTED.into())
+        );
+
+        let backends = config.backends.unwrap();
+
+        assert_eq!(
+            backends.values().next().unwrap().env.as_ref().unwrap()["SECRET_KEY"],
+            PartialEnvVar::Value(REDACTED.into())
+        );
+
+        let http = config.settings.unwrap().http.unwrap();
+
+        assert_eq!(http.proxies, ["http://<redacted>@proxy.local:8080"]);
+        assert_eq!(
+            http.secure_proxies,
             ["proxy.local:8443", "https://<redacted>@proxy.local:8443"]
         );
     }
