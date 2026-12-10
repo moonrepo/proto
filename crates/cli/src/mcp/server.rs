@@ -21,6 +21,7 @@ use serde_json::json;
 use starbase_utils::envx;
 use std::fmt::Display;
 use std::mem;
+use std::sync::Arc;
 
 macro_rules! handle_tool_error {
     ($result:expr) => {
@@ -69,6 +70,16 @@ pub struct ProtoMcp {
 }
 
 impl ProtoMcp {
+    /// Return a session for a request. The configs (along with their trust
+    /// and lockfiles) are loaded for every request, instead of once for the
+    /// lifetime of the server, as they may change while it runs, also by the
+    /// server itself (like a pin), while a request sees a single snapshot.
+    fn load_session(&self) -> ProtoSession {
+        let mut session = self.session.clone();
+        session.env = Arc::new(self.session.env.reload());
+        session
+    }
+
     pub fn list_all_resources(&self) -> ListResourcesResult {
         ListResourcesResult::with_all_items(vec![
             Resource::new("proto://config", "Configuration"),
@@ -103,8 +114,8 @@ impl ProtoMcp {
         ToolSpec::parse(value).map_err(map_parse_error)
     }
 
-    fn resource_config(&self) -> miette::Result<ConfigResource<'_>> {
-        let env = &self.session.env;
+    fn resource_config<'a>(&self, session: &'a ProtoSession) -> miette::Result<ConfigResource<'a>> {
+        let env = &session.env;
 
         Ok(ConfigResource {
             working_dir: env.working_dir.clone(),
@@ -119,8 +130,8 @@ impl ProtoMcp {
         })
     }
 
-    fn resource_env(&self) -> miette::Result<EnvResource<'_>> {
-        let env = &self.session.env;
+    fn resource_env<'a>(&self, session: &'a ProtoSession) -> miette::Result<EnvResource<'a>> {
+        let env = &session.env;
         let config = env.load_config()?;
         let options = ProtoConfigEnvOptions {
             include_shared: true,
@@ -145,12 +156,12 @@ impl ProtoMcp {
         })
     }
 
-    async fn resource_tools(&self) -> miette::Result<ToolsResource> {
+    async fn resource_tools(&self, session: &ProtoSession) -> miette::Result<ToolsResource> {
         let mut resource = ToolsResource {
             tools: Default::default(),
         };
 
-        for tool in self.session.load_tools().await? {
+        for tool in session.load_tools().await? {
             resource.tools.insert(
                 tool.context.clone(),
                 ToolResourceEntry {
@@ -181,7 +192,8 @@ impl ProtoMcp {
         annotations(read_only_hint = true)
     )]
     async fn get_config(&self) -> Result<CallToolResult, McpError> {
-        let config = handle_tool_error!(self.session.load_config());
+        let session = self.load_session();
+        let config = handle_tool_error!(session.load_config());
 
         Ok(CallToolResult::structured(
             serde_json::to_value(redact_config(config)).unwrap(),
@@ -201,10 +213,8 @@ impl ProtoMcp {
         let mut spec = self.parse_spec(req.spec.as_deref().unwrap_or("latest"))?;
 
         // Include global versions, so that our requirements can be satisfied
-        let config = handle_tool_error!(
-            self.session
-                .load_config_with_mode(ConfigMode::UpwardsGlobal)
-        );
+        let session = self.load_session();
+        let config = handle_tool_error!(session.load_config_with_mode(ConfigMode::UpwardsGlobal));
 
         // Before loading the tool, which executes its plugin
         if let Some(refusal) = get_install_refusal(&context, config) {
@@ -223,11 +233,11 @@ impl ProtoMcp {
         spec.update_lockfile = !immutable_lockfile;
         spec.immutable = immutable_lockfile;
 
-        let tool = handle_tool_error!(self.session.load_tool(&context).await);
+        let tool = handle_tool_error!(session.load_tool(&context).await);
 
         handle_tool_error!(enforce_requirements(&tool, &config.versions));
 
-        let mut workflow = InstallWorkflow::new(tool, self.session.console.clone());
+        let mut workflow = InstallWorkflow::new(tool, session.console.clone());
 
         let outcome = handle_tool_error!(
             workflow
@@ -278,7 +288,8 @@ impl ProtoMcp {
         let context = self.parse_context(&req.tool)?;
         let mut spec = self.parse_spec(&req.spec)?;
 
-        let mut tool = handle_tool_error!(self.session.load_tool(&context).await);
+        let session = self.load_session();
+        let mut tool = handle_tool_error!(session.load_tool(&context).await);
 
         handle_tool_error!(Resolver::resolve(&tool, &mut spec, false).await);
 
@@ -310,7 +321,8 @@ impl ProtoMcp {
         let req = params.0;
         let context = self.parse_context(&req.tool)?;
 
-        let tool = handle_tool_error!(self.session.load_tool(&context).await);
+        let session = self.load_session();
+        let tool = handle_tool_error!(session.load_tool(&context).await);
         let mut resolver = Resolver::new(&tool);
 
         let req_filter = match req.filter {
@@ -411,24 +423,26 @@ impl ServerHandler for ProtoMcp {
         ReadResourceRequestParams { uri, .. }: ReadResourceRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, McpError> {
+        let session = self.load_session();
+
         let text = match uri.as_str() {
             "proto://config" => {
                 let resource = self
-                    .resource_config()
+                    .resource_config(&session)
                     .map_err(|error| map_resource_error(error, &uri))?;
 
                 serde_json::to_string_pretty(&resource).unwrap()
             }
             "proto://env" => {
                 let resource = self
-                    .resource_env()
+                    .resource_env(&session)
                     .map_err(|error| map_resource_error(error, &uri))?;
 
                 serde_json::to_string_pretty(&resource).unwrap()
             }
             "proto://tools" => {
                 let resource = self
-                    .resource_tools()
+                    .resource_tools(&session)
                     .await
                     .map_err(|error| map_resource_error(error, &uri))?;
 
