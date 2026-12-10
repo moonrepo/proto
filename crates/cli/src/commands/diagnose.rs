@@ -9,6 +9,7 @@ use proto_core::flow::resolve::is_valid_alias_name;
 use proto_core::layout::Store;
 use proto_core::{
     Id, PROTO_CONFIG_NAME, PluginType, ProtoConfig, ProtoConfigFile, ToolContext, TrustState,
+    normalize_path,
 };
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -542,7 +543,14 @@ fn gather_trust_warnings(session: &ProtoSession) -> Result<Vec<Issue>, ProtoCliE
     // repositories cloned in the future. Not reported when all configs are
     // trusted, as that was reported above
     if store.allow_all_config.is_none() {
-        let home_dirs = session.env.get_home_dirs();
+        // The trusted directories are normalized, which differs from the home
+        // directory on Windows (with a `\\?\` prefix), so compare both forms
+        let home_dirs = session
+            .env
+            .get_home_dirs()
+            .into_iter()
+            .flat_map(|home| [normalize_path(&home), home])
+            .collect::<Vec<_>>();
 
         for (dir, config) in &store.config_paths {
             if !home_dirs.iter().any(|home| home.starts_with(dir)) {
