@@ -6,15 +6,9 @@ mod mcp {
     use std::fs;
     use system_env::{SystemArch, SystemOS};
 
-    // Return the result of the call, whether or not the tool errored
-    fn call_tool_result(
-        sandbox: &Sandbox,
-        dir: &str,
-        name: &str,
-        arguments: Value,
-        env: &[(&str, &str)],
-    ) -> Value {
-        let input = [
+    // Initialize the server, then call the tool
+    fn tool_call_input(name: &str, arguments: Value) -> String {
+        [
             json!({
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -35,7 +29,33 @@ mod mcp {
         ]
         .iter()
         .map(|request| format!("{request}\n"))
-        .collect::<String>();
+        .collect()
+    }
+
+    // Stdout is the JSON-RPC channel, so anything else corrupts it
+    fn assert_stdout_is_jsonrpc(stdout: &str) {
+        for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
+            let record: Value = serde_json::from_str(line).unwrap_or_else(|error| {
+                panic!("stdout line is not valid JSON-RPC: {line}: {error}")
+            });
+
+            assert_eq!(
+                record.get("jsonrpc").and_then(|value| value.as_str()),
+                Some("2.0"),
+                "stdout line is not a JSON-RPC record: {line}",
+            );
+        }
+    }
+
+    // Return the result of the call, whether or not the tool errored
+    fn call_tool_result(
+        sandbox: &Sandbox,
+        dir: &str,
+        name: &str,
+        arguments: Value,
+        env: &[(&str, &str)],
+    ) -> Value {
+        let input = tool_call_input(name, arguments);
 
         let assert = sandbox.run_bin(|cmd| {
             cmd.arg("mcp")
@@ -47,6 +67,8 @@ mod mcp {
             }
         });
         let stdout = assert.stdout();
+
+        assert_stdout_is_jsonrpc(&stdout);
 
         let response = stdout
             .lines()
@@ -120,18 +142,7 @@ mod mcp {
         let stdout = assert.stdout();
 
         assert!(stdout.contains("\"jsonrpc\":\"2.0\""));
-
-        for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
-            let record: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|error| {
-                panic!("stdout line is not valid JSON-RPC: {line}: {error}")
-            });
-
-            assert_eq!(
-                record.get("jsonrpc").and_then(|value| value.as_str()),
-                Some("2.0"),
-                "stdout line is not a JSON-RPC record: {line}",
-            );
-        }
+        assert_stdout_is_jsonrpc(&stdout);
 
         assert.success();
     }
@@ -268,6 +279,32 @@ mod mcp {
                 output["env"].get("_PROTO_ACTIVATED_UNTRUSTED").is_some(),
                 "{output}"
             );
+        }
+
+        #[test]
+        fn keeps_streamed_command_output_out_of_stdout() {
+            let locator = proto_core::warpgate::find_debug_locator("proto_mocked_tool").unwrap();
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                format!("[plugins.tools]\nprotostream = '{locator}'\n"),
+            );
+
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("mcp").write_stdin(tool_call_input(
+                    "install_tool",
+                    json!({ "tool": "protostream", "spec": "1.0.0" }),
+                ));
+            });
+            let stdout = assert.stdout();
+
+            assert_stdout_is_jsonrpc(&stdout);
+            assert!(stdout.contains(r#"\"installed\":true"#), "{stdout}");
+
+            // The output of the streamed `git --version` is still shown
+            assert!(assert.stderr().contains("git version"));
+
+            assert.success();
         }
 
         #[test]

@@ -16,6 +16,10 @@ const UNLINKED_PRIMARY_ID: &str = "protogen";
 // locate executables by scanning the install directory
 const SCANNED_EXES_ID: &str = "protoscan";
 
+// Mimics plugins (like rust) that stream the output of
+// the commands they execute while installing
+const STREAMED_COMMAND_ID: &str = "protostream";
+
 #[plugin_fn]
 pub fn register_tool(Json(input): Json<RegisterToolInput>) -> FnResult<Json<RegisterToolOutput>> {
     initialize_tracing();
@@ -240,6 +244,16 @@ pub fn native_install(
     // Std doesn't create parent directories, so this verifies
     // that the host created the temp directory
     std::fs::write(input.temp_dir.join("native_install"), "")?;
+
+    // Mimics plugins (like rust with `rustup`) that stream a command's
+    // output, which must never reach a stdout that proto doesn't own
+    if id == STREAMED_COMMAND_ID {
+        let result = exec_streamed("git", ["--version"])?;
+
+        if result.exit_code != 0 {
+            return Err(plugin_err!("Streamed command failed"));
+        }
+    }
 
     // Create the primary executable
     if id != NO_PRIMARY_ID {
