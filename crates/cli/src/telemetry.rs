@@ -222,7 +222,10 @@ mod tests {
     async fn times_out_when_the_server_never_responds() {
         // Accepts the connection, but never responds, like a firewall that drops packets
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/proto/install_tool", listener.local_addr().unwrap());
+        let url = format!(
+            "http://{}/proto/install_tool",
+            listener.local_addr().unwrap()
+        );
 
         tokio::spawn(async move {
             let mut connections = vec![];
