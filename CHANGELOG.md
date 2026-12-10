@@ -181,6 +181,7 @@
 - Fixed a panic when the latest version of proto, fetched from GitHub, isn't a valid version, like a page from a proxy. The new version check ignores it, and `proto upgrade` and `proto diagnose` return an error.
 - Fixed the MCP server's JSON-RPC messages being corrupted by commands that a plugin streams while installing a tool, like `rustup` for Rust, and by post-install scripts, which wrote to the server's stdout. Child processes also inherited the server's stdin, so a build step could read the client's messages. While the server runs, anything else written to stdout now goes to stderr, and child processes read from the null device.
 - Fixed installs, uninstalls and upgrades stalling at the end when the usage telemetry request got no response, like behind a firewall that drops it. The request now times out after 2 seconds, uses the `http` settings (like proxies and certificates), and a failure, like a read-only `~/.proto`, no longer fails the command.
+- Fixed the `DO_NOT_TRACK` environment variable being ignored. Usage telemetry is now disabled when it's set to anything but an empty value, `0` or `false`, like with `telemetry = false` or `PROTO_TELEMETRY=false`.
 
 #### ⚙️ Internal
 
