@@ -251,6 +251,13 @@ impl ProtoConfig {
             );
         }
 
+        if !tools.contains_key("dotnet") && is_tool_allowed("dotnet") {
+            tools.insert(
+                Id::raw("dotnet"),
+                find_debug_locator_with_fallback("dotnet_tool", "0.1.0"),
+            );
+        }
+
         if !tools.contains_key("go") && is_tool_allowed("go") {
             tools.insert(
                 Id::raw("go"),
