@@ -1,6 +1,6 @@
 use crate::error::ProtoCliError;
 use crate::session::{ProtoSession, SessionResult};
-use crate::telemetry::{Metric, track_usage};
+use crate::telemetry::{Metric, get_reported_locator, track_usage};
 use crate::utils::tool_record::ToolRecord;
 use clap::Args;
 use iocraft::element;
@@ -58,11 +58,7 @@ pub async fn track_uninstall(tool: &Tool, spec: Option<&ToolSpec>) {
         &tool.proto,
         Metric::UninstallTool {
             id: tool.context.to_string(),
-            plugin: tool
-                .locator
-                .as_ref()
-                .map(|loc| loc.to_string())
-                .unwrap_or_default(),
+            plugin: get_reported_locator(tool.locator.as_ref()),
             version: match spec {
                 Some(spec) => spec.get_resolved_version().to_string(),
                 None => "*".into(),

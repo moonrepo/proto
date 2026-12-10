@@ -1,5 +1,5 @@
 use miette::IntoDiagnostic;
-use proto_core::{ProtoEnvironment, is_offline};
+use proto_core::{PluginLocator, ProtoEnvironment, is_offline};
 use rustc_hash::FxHashMap;
 use std::env::{self, consts};
 use std::ffi::OsStr;
@@ -78,6 +78,23 @@ impl Metric {
     }
 }
 
+/// Return the plugin locator to report. A file's path is specific to this
+/// machine, and can contain the user's name, so only its file name is
+/// reported, while data is the plugin itself, so only its kind is.
+pub fn get_reported_locator(locator: Option<&PluginLocator>) -> String {
+    match locator {
+        Some(PluginLocator::File(file)) => {
+            let path = file.file.strip_prefix("file://").unwrap_or(&file.file);
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+
+            format!("file://{name}")
+        }
+        Some(PluginLocator::Data(_)) => "data://".into(),
+        Some(locator) => locator.to_string(),
+        None => String::new(),
+    }
+}
+
 /// Send the usage metric, unless telemetry is disabled. Tracking must never
 /// fail (or delay) the command that it tracks, so failures are only logged.
 #[instrument(skip(proto))]
@@ -148,6 +165,45 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use tokio::net::TcpListener;
+
+    fn reported_locator(locator: &str) -> String {
+        get_reported_locator(Some(&PluginLocator::try_from(locator.to_owned()).unwrap()))
+    }
+
+    #[test]
+    fn reports_only_the_file_name_of_a_file() {
+        assert_eq!(
+            reported_locator("file:///Users/name/plugins/tool.wasm"),
+            "file://tool.wasm"
+        );
+        assert_eq!(
+            reported_locator("file://../plugins/tool.toml"),
+            "file://tool.toml"
+        );
+        assert_eq!(
+            reported_locator(r"file://C:\Users\name\plugins\tool.wasm"),
+            "file://tool.wasm"
+        );
+        assert_eq!(reported_locator("file://tool.wasm"), "file://tool.wasm");
+    }
+
+    #[test]
+    fn reports_only_the_kind_of_data() {
+        assert_eq!(reported_locator("data://AGFzbQEAAAA"), "data://");
+    }
+
+    #[test]
+    fn reports_other_locators_in_full() {
+        for locator in [
+            "https://github.com/moonrepo/plugins/releases/download/node_tool-v0.17.0/node_tool.wasm",
+            "github://moonrepo/plugins/node_tool@v0.17.0",
+            "registry://ghcr.io/moonrepo/node_tool:0.17.0",
+        ] {
+            assert_eq!(reported_locator(locator), locator);
+        }
+
+        assert_eq!(get_reported_locator(None), "");
+    }
 
     #[test]
     fn opts_out_with_do_not_track() {

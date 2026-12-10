@@ -162,12 +162,7 @@ impl InstallWorkflow {
             &self.tool.proto,
             Metric::InstallTool {
                 id: self.tool.get_id().to_string(),
-                plugin: self
-                    .tool
-                    .locator
-                    .as_ref()
-                    .map(|loc| loc.to_string())
-                    .unwrap_or_default(),
+                plugin: get_reported_locator(self.tool.locator.as_ref()),
                 version: spec.get_resolved_version().to_string(),
                 version_candidate: spec.req.to_string(),
                 pinned,
