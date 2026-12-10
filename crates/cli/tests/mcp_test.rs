@@ -15,11 +15,23 @@ mod mcp {
         stderr: String,
     }
 
+    const PROTOCOL_VERSION: &str = "2026-07-28";
+
+    // The newest version that's negotiated with `initialize`
+    const LEGACY_PROTOCOL_VERSION: &str = "2025-11-25";
+
     // A server that's kept running across requests, which are sent one at a
     // time. Stdin is only closed once their responses have arrived, as the
-    // server only briefly waits for pending responses once stdin is closed
+    // server only briefly waits for pending responses once stdin is closed.
+    //
+    // Requests use the stateless lifecycle of the current protocol version:
+    // the server is discovered, and every request declares its version
+    // (instead of negotiating it once with `initialize`, like legacy clients).
     struct McpServer {
         child: Child,
+        // The result of `server/discover`, or of `initialize`
+        handshake: Value,
+        legacy: bool,
         next_id: u64,
         stderr: Option<JoinHandle<String>>,
         stdin: Option<ChildStdin>,
@@ -35,6 +47,19 @@ mod mcp {
         }
 
         fn start_with(sandbox: &Sandbox, dir: &str, handler: impl FnOnce(&mut Command)) -> Self {
+            Self::spawn(sandbox, dir, handler, false)
+        }
+
+        fn start_legacy(sandbox: &Sandbox, dir: &str) -> Self {
+            Self::spawn(sandbox, dir, |_| {}, true)
+        }
+
+        fn spawn(
+            sandbox: &Sandbox,
+            dir: &str,
+            handler: impl FnOnce(&mut Command),
+            legacy: bool,
+        ) -> Self {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_proto"));
             cmd.arg("mcp")
                 .current_dir(sandbox.path().join(dir))
@@ -69,6 +94,8 @@ mod mcp {
 
             let mut server = Self {
                 child,
+                handshake: Value::Null,
+                legacy,
                 next_id: 1,
                 stderr: Some(stderr),
                 stdin,
@@ -76,15 +103,20 @@ mod mcp {
                 timeout: Duration::from_secs(sandbox.settings.timeout),
             };
 
-            server.request(
-                "initialize",
-                json!({
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": { "name": "test", "version": "0.0.0" }
-                }),
-            );
-            server.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+            if legacy {
+                server.handshake = server.result(
+                    "initialize",
+                    json!({
+                        "protocolVersion": LEGACY_PROTOCOL_VERSION,
+                        "capabilities": {},
+                        "clientInfo": { "name": "test", "version": "0.0.0" }
+                    }),
+                );
+                server.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+            } else {
+                server.handshake = server.result("server/discover", json!({}));
+            }
+
             server
         }
 
@@ -96,9 +128,19 @@ mod mcp {
         }
 
         // Return the response to the request
-        fn request(&mut self, method: &str, params: Value) -> Value {
+        fn request(&mut self, method: &str, mut params: Value) -> Value {
             let id = self.next_id;
             self.next_id += 1;
+
+            if !self.legacy {
+                params.as_object_mut().unwrap().insert(
+                    "_meta".into(),
+                    json!({
+                        "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    }),
+                );
+            }
 
             self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
 
@@ -329,6 +371,98 @@ proxies = ["http://user:fake-pass@proxy.local:8080"]
                 );
                 assert!(!config.to_string().contains("fake-"), "{config}");
             }
+        }
+    }
+
+    mod protocol {
+        use super::*;
+
+        fn assert_server_info(info: &Value) {
+            assert_eq!(info["name"], json!("proto"), "{info}");
+            assert_eq!(info["version"], json!(env!("CARGO_PKG_VERSION")), "{info}");
+        }
+
+        #[test]
+        fn supports_the_current_version() {
+            let sandbox = create_empty_proto_sandbox();
+            let mut server = McpServer::start(&sandbox, "", &[]);
+            let discovered = server.handshake.clone();
+
+            assert!(
+                discovered["supportedVersions"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(PROTOCOL_VERSION)),
+                "{discovered}"
+            );
+            assert!(discovered["capabilities"].get("tools").is_some());
+            assert!(discovered["capabilities"].get("resources").is_some());
+            assert_server_info(&discovered["_meta"]["io.modelcontextprotocol/serverInfo"]);
+
+            let result = server.call_tool("get_config", json!({}));
+
+            assert_eq!(result["resultType"], json!("complete"), "{result}");
+
+            let response = server.request("resources/read", json!({ "uri": "proto://nope" }));
+
+            assert_eq!(response["error"]["code"], json!(-32602), "{response}");
+
+            server.finish();
+        }
+
+        // Clients discover the server first, and may disconnect
+        // without another request, like when listing servers
+        #[test]
+        fn exits_successfully_after_only_discovery() {
+            let sandbox = create_empty_proto_sandbox();
+            let server = McpServer::start(&sandbox, "", &[]);
+
+            server.finish();
+        }
+
+        #[test]
+        fn supports_legacy_clients() {
+            let sandbox = create_empty_proto_sandbox();
+            let mut server = McpServer::start_legacy(&sandbox, "");
+            let initialized = server.handshake.clone();
+
+            assert_eq!(
+                initialized["protocolVersion"],
+                json!(LEGACY_PROTOCOL_VERSION),
+                "{initialized}"
+            );
+            assert_server_info(&initialized["serverInfo"]);
+
+            let result = server.call_tool("get_config", json!({}));
+
+            assert!(result.get("resultType").is_none(), "{result}");
+            assert_ne!(result.get("isError"), Some(&json!(true)), "{result}");
+
+            let response = server.request("resources/read", json!({ "uri": "proto://nope" }));
+
+            assert_eq!(response["error"]["code"], json!(-32002), "{response}");
+
+            server.finish();
+        }
+
+        #[test]
+        fn rejects_arguments_for_tools_without_parameters() {
+            let sandbox = create_empty_proto_sandbox();
+            let mut server = McpServer::start(&sandbox, "", &[]);
+            let tools = server.result("tools/list", json!({}));
+            let get_config = tools["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == json!("get_config"))
+                .unwrap();
+
+            assert_eq!(
+                get_config["inputSchema"],
+                json!({ "type": "object", "additionalProperties": false })
+            );
+
+            server.finish();
         }
     }
 
