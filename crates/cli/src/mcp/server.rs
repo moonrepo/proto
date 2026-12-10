@@ -62,6 +62,16 @@ fn get_install_refusal(context: &ToolContext, config: &ProtoConfig) -> Option<St
     ))
 }
 
+/// The input schema of tools without parameters, as recommended by the
+/// specification. rmcp defaults to an object with any properties.
+fn schema_for_no_input() -> Arc<JsonObject> {
+    let mut schema = JsonObject::new();
+    schema.insert("type".into(), json!("object"));
+    schema.insert("additionalProperties".into(), json!(false));
+
+    Arc::new(schema)
+}
+
 #[derive(Clone)]
 pub struct ProtoMcp {
     session: ProtoSession,
@@ -181,6 +191,7 @@ impl ProtoMcp {
 
     #[tool(
         description = "Get configuration for the current working directory.",
+        input_schema = schema_for_no_input(),
         annotations(read_only_hint = true)
     )]
     async fn get_config(&self) -> Result<CallToolResult, McpError> {
@@ -381,8 +392,11 @@ impl ServerHandler for ProtoMcp {
                 .enable_tools()
                 .build()
         )
+        // Not `Implementation::from_build_env`, as it's expanded within rmcp,
+        // and would report rmcp's name and version
         .with_server_info(
-            Implementation::from_build_env().with_website_url("https://moonrepo.dev/proto")
+            Implementation::new("proto", self.session.cli_version.to_string())
+                .with_website_url("https://moonrepo.dev/proto")
         )
         .with_instructions(
             "The proto MCP server provides resources and tools for managing your toolchain, environment, and more."

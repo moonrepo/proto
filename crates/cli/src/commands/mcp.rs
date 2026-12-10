@@ -4,10 +4,11 @@ use clap::Args;
 use iocraft::prelude::element;
 use miette::IntoDiagnostic;
 use rmcp::model::{InitializeResult, ProtocolVersion};
+use rmcp::service::ServerInitializeError;
 use rmcp::{ServerHandler, ServiceExt};
 use serde::Serialize;
 use starbase_console::ui::*;
-use tracing::instrument;
+use tracing::{debug, instrument};
 
 #[derive(Args, Clone, Debug)]
 pub struct McpArgs {
@@ -32,13 +33,20 @@ pub async fn mcp(session: ProtoSession, args: McpArgs) -> SessionResult {
     let server = ProtoMcp::new(session.clone());
 
     if !args.info {
-        server
-            .serve(take_stdio().into_diagnostic()?)
-            .await
-            .into_diagnostic()?
-            .waiting()
-            .await
-            .into_diagnostic()?;
+        let service = match server.serve(take_stdio().into_diagnostic()?).await {
+            Ok(service) => service,
+            // A client that disconnects before its first request isn't an error,
+            // like one that only discovers the server (the first request that
+            // clients send, to detect which protocol versions it supports)
+            Err(ServerInitializeError::ConnectionClosed(_)) => {
+                debug!("Client disconnected before its first request");
+
+                return Ok(None);
+            }
+            Err(error) => return Err(error).into_diagnostic(),
+        };
+
+        service.waiting().await.into_diagnostic()?;
 
         return Ok(None);
     }

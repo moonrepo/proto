@@ -188,6 +188,10 @@
 - Fixed `proto debug config` and `proto debug env` printing credentials, in output that's often pasted into issues: the user and password of proxy URLs, and the values of environment variables (in `[env]`, or `PROTO_*` variables) whose names suggest a secret. They're now replaced with `<redacted>`, also with `--json`, unless the new `--reveal` option is passed. `proto debug config --raw` still prints everything.
 - Fixed the MCP server serving the configuration it loaded when it started, for as long as it ran. Changes to configs, including the server's own pins, and `proto trust`/`proto untrust` now apply from the next request. A config that becomes invalid now fails the request, instead of the old configuration being served.
 - Fixed the MCP tools returning an invalid tool, version specification, or version filter as a JSON-RPC parse error (`-32700`). As the MCP specification requires, they're now returned as tool errors (`isError: true`), like other invalid arguments, so that the model sees the message and can correct them.
+- Fixed MCP clients of protocol version 2026-07-28, which discover the server instead of initializing a session, along with other protocol issues:
+  - `proto mcp` exited with an error when a client disconnected before its first request, like a client that only discovered the server.
+  - The server identified itself as rmcp (the MCP library), with its version, instead of proto, also as the CLI version in `proto mcp --info`.
+  - The `get_config` tool now declares that it has no parameters, as the specification recommends.
 
 #### ⚙️ Internal
 
