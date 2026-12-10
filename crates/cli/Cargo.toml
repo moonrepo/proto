@@ -96,6 +96,7 @@ libc = "0.2.191"
 [target."cfg(windows)".dependencies]
 windows-sys = { workspace = true, default-features = false, features = [
     "Win32_Foundation",
+    "Win32_System_Console",
     "Win32_System_Registry",
     "Win32_UI_WindowsAndMessaging",
 ] }

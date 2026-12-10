@@ -1,10 +1,10 @@
-use crate::mcp::ProtoMcp;
+use crate::mcp::{ProtoMcp, take_stdio};
 use crate::session::{ProtoSession, SessionResult};
 use clap::Args;
 use iocraft::prelude::element;
 use miette::IntoDiagnostic;
 use rmcp::model::{InitializeResult, ProtocolVersion};
-use rmcp::{ServerHandler, ServiceExt, transport::stdio};
+use rmcp::{ServerHandler, ServiceExt};
 use serde::Serialize;
 use starbase_console::ui::*;
 use tracing::instrument;
@@ -33,7 +33,7 @@ pub async fn mcp(session: ProtoSession, args: McpArgs) -> SessionResult {
 
     if !args.info {
         server
-            .serve(stdio())
+            .serve(take_stdio().into_diagnostic()?)
             .await
             .into_diagnostic()?
             .waiting()
