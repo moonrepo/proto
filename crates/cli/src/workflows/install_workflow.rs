@@ -173,7 +173,7 @@ impl InstallWorkflow {
                 pinned,
             },
         )
-        .await?;
+        .await;
 
         Ok(InstallOutcome::Installed(self.tool.get_id().clone()))
     }

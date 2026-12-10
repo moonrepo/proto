@@ -280,7 +280,7 @@ impl ProtoMcp {
         let uninstalled = handle_tool_error!(uninstall_version(&mut tool, &mut spec).await);
 
         if uninstalled {
-            handle_tool_error!(track_uninstall(&tool, Some(&spec)).await);
+            track_uninstall(&tool, Some(&spec)).await;
         }
 
         Ok(CallToolResult::structured(
