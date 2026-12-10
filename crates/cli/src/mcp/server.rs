@@ -7,7 +7,7 @@ use crate::workflows::*;
 use proto_core::flow::resolve::Resolver;
 use proto_core::{
     ConfigMode, MatchesVersion, PROTO_PLUGIN_KEY, PinLocation, PluginType, ProtoConfig,
-    ProtoConfigEnvOptions, Requirement, ToolContext, ToolSpec, UnresolvedVersionSpec,
+    ProtoConfigEnvOptions, Requirement, ToolContext, ToolManifest, ToolSpec, UnresolvedVersionSpec,
     get_proto_version, is_safe_pin,
 };
 use rmcp::{
@@ -18,10 +18,11 @@ use rmcp::{
     tool, tool_handler, tool_router,
 };
 use serde_json::json;
-use starbase_utils::envx;
+use starbase_utils::{envx, fs};
 use std::fmt::Display;
 use std::mem;
 use std::sync::Arc;
+use tracing::warn;
 
 macro_rules! handle_tool_error {
     ($result:expr) => {
@@ -158,19 +159,46 @@ impl ProtoMcp {
         })
     }
 
-    async fn resource_tools(&self, session: &ProtoSession) -> miette::Result<ToolsResource> {
+    /// Read from the manifests in the store, instead of loading tools, which
+    /// executes (and may download) their plugins, and only loads the tools
+    /// configured for the working directory. Tools are keyed by their directory,
+    /// which is their identifier, apart from the tools of backends that scope
+    /// it (like `npm__typescript`), and plugins that rename it.
+    fn resource_tools(&self, session: &ProtoSession) -> miette::Result<ToolsResource> {
         let mut resource = ToolsResource {
             tools: Default::default(),
         };
+        let tools_dir = &session.env.store.inventory_dir;
 
-        for tool in session.load_tools().await? {
+        if !tools_dir.exists() {
+            return Ok(resource);
+        }
+
+        for entry in fs::read_dir(tools_dir)? {
+            let tool_dir = entry.path();
+            let name = fs::file_name(&tool_dir);
+
+            if name.starts_with('.') || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+
+            let manifest = match ToolManifest::load_from(&tool_dir) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    warn!(dir = ?tool_dir, "Skipping a tool with an unreadable manifest: {error}");
+                    continue;
+                }
+            };
+
+            if manifest.installed_versions.is_empty() {
+                continue;
+            }
+
             resource.tools.insert(
-                tool.context.clone(),
+                name,
                 ToolResourceEntry {
-                    tool_dir: tool.get_inventory_dir().to_path_buf(),
-                    installed_versions: Vec::from_iter(
-                        tool.inventory.manifest.installed_versions.clone(),
-                    ),
+                    tool_dir,
+                    installed_versions: Vec::from_iter(manifest.installed_versions),
                 },
             );
         }
@@ -448,7 +476,6 @@ impl ServerHandler for ProtoMcp {
             "proto://tools" => {
                 let resource = self
                     .resource_tools(&session)
-                    .await
                     .map_err(|error| map_resource_error(error, &uri))?;
 
                 serde_json::to_string_pretty(&resource).unwrap()

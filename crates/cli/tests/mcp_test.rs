@@ -521,6 +521,41 @@ proxies = ["http://user:fake-pass@proxy.local:8080"]
         server.finish();
     }
 
+    mod resources {
+        use super::*;
+
+        #[test]
+        fn tools_lists_installed_tools() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.args(["install", "protostar", "1.0.0"]);
+                })
+                .success();
+
+            // Configured, but not installed
+            sandbox.create_file(".prototools", "moonstone = \"2.0.0\"\n");
+
+            // Plugins aren't loaded, which may require a download
+            let resource = read_resource(&sandbox, "proto://tools", &[("PROTO_OFFLINE", "1")]);
+            let tools = resource["tools"].as_object().unwrap();
+
+            assert_eq!(
+                tools.keys().collect::<Vec<_>>(),
+                ["protostar"],
+                "{resource}"
+            );
+            assert_eq!(tools["protostar"]["installedVersions"], json!(["1.0.0"]));
+            assert!(
+                tools["protostar"]["toolDir"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("protostar"),
+                "{resource}"
+            );
+        }
+    }
+
     // Configs may change while the server runs, also by the server itself
     mod reloads_configs {
         use super::*;

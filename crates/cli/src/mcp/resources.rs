@@ -1,4 +1,4 @@
-use proto_core::{ConfigMode, ProtoConfig, ToolContext, VersionSpec};
+use proto_core::{ConfigMode, ProtoConfig, VersionSpec};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -29,7 +29,8 @@ pub struct EnvResource<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolsResource {
-    pub tools: BTreeMap<ToolContext, ToolResourceEntry>,
+    // Keyed by the tool's directory in the store
+    pub tools: BTreeMap<String, ToolResourceEntry>,
 }
 
 #[derive(Serialize)]
