@@ -1,11 +1,13 @@
-//! Helpers that keep credentials out of logs.
+//! Helpers that keep credentials out of logs and output.
 
 use rustc_hash::FxHashMap;
 
-const REDACTED: &str = "<redacted>";
+/// The value that replaces a credential.
+pub const REDACTED: &str = "<redacted>";
 
 /// Parts of environment variable and header names (case insensitive) whose values
-/// aren't logged, as they're likely credentials, and logs are shared in bug reports.
+/// aren't logged or output, as they're likely credentials, and logs and output are
+/// shared in bug reports.
 const SENSITIVE_NAME_PARTS: &[&str] = &[
     "auth",
     "bearer",
@@ -21,18 +23,33 @@ const SENSITIVE_NAME_PARTS: &[&str] = &[
     "token",
 ];
 
-fn is_sensitive_name(name: &str) -> bool {
+/// Return true if the environment variable or header name is
+/// likely to hold a credential.
+pub fn is_sensitive_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
 
     SENSITIVE_NAME_PARTS.iter().any(|part| name.contains(part))
 }
 
 /// Return the value to log for an environment variable or header.
-pub(crate) fn redact_value<'a>(name: &str, value: &'a str) -> &'a str {
+pub fn redact_value<'a>(name: &str, value: &'a str) -> &'a str {
     if is_sensitive_name(name) {
         REDACTED
     } else {
         value
+    }
+}
+
+/// Return a URL with the credentials in its user information (`user:pass@`)
+/// replaced, like a proxy URL. A URL without a scheme is also handled.
+pub fn redact_url_credentials(url: &str) -> String {
+    let authority_start = url.find("://").map_or(0, |index| index + 3);
+    let rest = &url[authority_start..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+
+    match authority.rfind('@') {
+        Some(index) => format!("{}{REDACTED}{}", &url[..authority_start], &rest[index..]),
+        None => url.to_owned(),
     }
 }
 
@@ -94,6 +111,29 @@ mod tests {
             "User-Agent",
         ] {
             assert_eq!(redact_value(name, "value"), "value", "{name}");
+        }
+    }
+
+    #[test]
+    fn redacts_url_credentials() {
+        for (url, expected) in [
+            (
+                "http://user:pass@proxy.local:8080",
+                "http://<redacted>@proxy.local:8080",
+            ),
+            (
+                "https://token@host.local/path?query=1",
+                "https://<redacted>@host.local/path?query=1",
+            ),
+            ("user:p@ss@proxy.local:8080", "<redacted>@proxy.local:8080"),
+            ("http://proxy.local:8080", "http://proxy.local:8080"),
+            (
+                "https://host.local/path/user@example.com",
+                "https://host.local/path/user@example.com",
+            ),
+            ("proxy.local:8080", "proxy.local:8080"),
+        ] {
+            assert_eq!(redact_url_credentials(url), expected, "{url}");
         }
     }
 

@@ -1,4 +1,3 @@
-use indexmap::IndexMap;
 use proto_core::{ConfigMode, ProtoConfig, ToolContext, VersionSpec};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -11,7 +10,7 @@ pub struct ConfigResource<'a> {
     pub working_dir: PathBuf,
     pub config_mode: ConfigMode,
     pub config_files: Vec<&'a PathBuf>,
-    pub config: &'a ProtoConfig,
+    pub config: ProtoConfig,
 }
 
 #[derive(Serialize)]
@@ -21,7 +20,7 @@ pub struct EnvResource<'a> {
     pub store_dir: PathBuf,
     pub env_mode: Option<String>,
     pub env_files: Vec<&'a PathBuf>,
-    pub env_vars: IndexMap<String, Option<String>>,
+    pub env_vars: Vec<String>,
     pub proto_version: String,
     pub system_arch: SystemArch,
     pub system_os: SystemOS,
