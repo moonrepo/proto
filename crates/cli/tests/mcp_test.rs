@@ -4,49 +4,188 @@ mod mcp {
     use serde_json::{Value, json};
     use starbase_sandbox::Sandbox;
     use std::fs;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    use std::sync::mpsc::{self, Receiver};
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
     use system_env::{SystemArch, SystemOS};
 
-    // Initialize the server, then send the request
-    fn request_input(method: &str, params: Value) -> String {
-        [
-            json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
+    struct McpOutput {
+        stderr: String,
+    }
+
+    // A server that's kept running across requests, which are sent one at a
+    // time. Stdin is only closed once their responses have arrived, as the
+    // server only briefly waits for pending responses once stdin is closed
+    struct McpServer {
+        child: Child,
+        next_id: u64,
+        stderr: Option<JoinHandle<String>>,
+        stdin: Option<ChildStdin>,
+        stdout: Receiver<String>,
+        timeout: Duration,
+    }
+
+    impl McpServer {
+        fn start(sandbox: &Sandbox, dir: &str, env: &[(&str, &str)]) -> Self {
+            Self::start_with(sandbox, dir, |cmd| {
+                cmd.envs(env.iter().copied());
+            })
+        }
+
+        fn start_with(sandbox: &Sandbox, dir: &str, handler: impl FnOnce(&mut Command)) -> Self {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_proto"));
+            cmd.arg("mcp")
+                .current_dir(sandbox.path().join(dir))
+                .env("STARBASE_LOG", "trace")
+                .env("STARBASE_TEST", "true")
+                .envs(&sandbox.settings.env)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+
+            handler(&mut cmd);
+
+            let mut child = cmd.spawn().unwrap();
+            let stdin = child.stdin.take();
+            let stdout = child.stdout.take().unwrap();
+            let mut stderr = child.stderr.take().unwrap();
+            let (sender, receiver) = mpsc::channel();
+
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    if sender.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+
+            let stderr = thread::spawn(move || {
+                let mut output = String::new();
+                let _ = stderr.read_to_string(&mut output);
+                output
+            });
+
+            let mut server = Self {
+                child,
+                next_id: 1,
+                stderr: Some(stderr),
+                stdin,
+                stdout: receiver,
+                timeout: Duration::from_secs(sandbox.settings.timeout),
+            };
+
+            server.request(
+                "initialize",
+                json!({
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
                     "clientInfo": { "name": "test", "version": "0.0.0" }
+                }),
+            );
+            server.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+            server
+        }
+
+        fn send(&mut self, message: Value) {
+            let stdin = self.stdin.as_mut().unwrap();
+
+            writeln!(stdin, "{message}").unwrap();
+            stdin.flush().unwrap();
+        }
+
+        // Return the response to the request
+        fn request(&mut self, method: &str, params: Value) -> Value {
+            let id = self.next_id;
+            self.next_id += 1;
+
+            self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+
+            loop {
+                let line = match self.stdout.recv_timeout(self.timeout) {
+                    Ok(line) => line,
+                    Err(error) => {
+                        let _ = self.child.kill();
+                        let stderr = self.stderr.take().unwrap().join().unwrap();
+
+                        panic!("missing {method} response ({error}), stderr:\n{stderr}");
+                    }
+                };
+                let record = parse_jsonrpc_line(&line);
+
+                if record.get("id") == Some(&json!(id)) {
+                    return record;
                 }
-            }),
-            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-            json!({ "jsonrpc": "2.0", "id": 2, "method": method, "params": params }),
-        ]
-        .iter()
-        .map(|request| format!("{request}\n"))
-        .collect()
+            }
+        }
+
+        // Return the result of the request, which must succeed
+        fn result(&mut self, method: &str, params: Value) -> Value {
+            let response = self.request(method, params);
+
+            response
+                .get("result")
+                .unwrap_or_else(|| panic!("{method} failed: {response}"))
+                .to_owned()
+        }
+
+        // Return the result of the call, whether or not the tool errored
+        fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
+            self.result(
+                "tools/call",
+                json!({ "name": name, "arguments": arguments }),
+            )
+        }
+
+        // Return the parsed contents of the resource
+        fn read_resource(&mut self, uri: &str) -> Value {
+            let result = self.result("resources/read", json!({ "uri": uri }));
+
+            serde_json::from_str(result["contents"][0]["text"].as_str().unwrap()).unwrap()
+        }
+
+        // Close stdin, and wait for the server to exit
+        fn finish(mut self) -> McpOutput {
+            drop(self.stdin.take());
+
+            // Until stdout is closed
+            while let Ok(line) = self.stdout.recv_timeout(self.timeout) {
+                parse_jsonrpc_line(&line);
+            }
+
+            let status = self.child.wait().unwrap();
+            let stderr = self.stderr.take().unwrap().join().unwrap();
+
+            assert!(
+                status.success(),
+                "server failed with {status}, stderr:\n{stderr}"
+            );
+
+            McpOutput { stderr }
+        }
     }
 
-    fn tool_call_input(name: &str, arguments: Value) -> String {
-        request_input(
-            "tools/call",
-            json!({ "name": name, "arguments": arguments }),
-        )
+    impl Drop for McpServer {
+        // When a test fails before finishing
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 
     // Stdout is the JSON-RPC channel, so anything else corrupts it
-    fn assert_stdout_is_jsonrpc(stdout: &str) {
-        for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
-            let record: Value = serde_json::from_str(line).unwrap_or_else(|error| {
-                panic!("stdout line is not valid JSON-RPC: {line}: {error}")
-            });
+    fn parse_jsonrpc_line(line: &str) -> Value {
+        let record: Value = serde_json::from_str(line)
+            .unwrap_or_else(|error| panic!("stdout line is not valid JSON-RPC: {line}: {error}"));
 
-            assert_eq!(
-                record.get("jsonrpc").and_then(|value| value.as_str()),
-                Some("2.0"),
-                "stdout line is not a JSON-RPC record: {line}",
-            );
-        }
+        assert_eq!(
+            record.get("jsonrpc").and_then(|value| value.as_str()),
+            Some("2.0"),
+            "stdout line is not a JSON-RPC record: {line}",
+        );
+
+        record
     }
 
     // Return the result of the request
@@ -57,33 +196,11 @@ mod mcp {
         params: Value,
         env: &[(&str, &str)],
     ) -> Value {
-        let input = request_input(method, params);
+        let mut server = McpServer::start(sandbox, dir, env);
+        let result = server.result(method, params);
 
-        let assert = sandbox.run_bin(|cmd| {
-            cmd.arg("mcp")
-                .current_dir(sandbox.path().join(dir))
-                .write_stdin(input);
-
-            for (key, value) in env {
-                cmd.env(key, value);
-            }
-        });
-        let stdout = assert.stdout();
-
-        assert_stdout_is_jsonrpc(&stdout);
-
-        let response = stdout
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .find(|record| record.get("id") == Some(&json!(2)))
-            .unwrap_or_else(|| panic!("missing {method} response in stdout: {stdout}"));
-
-        assert.success();
-
-        response
-            .get("result")
-            .unwrap_or_else(|| panic!("{method} failed: {response}"))
-            .to_owned()
+        server.finish();
+        result
     }
 
     // Return the result of the call, whether or not the tool errored
@@ -155,22 +272,12 @@ mod mcp {
     fn stdout_only_carries_jsonrpc_in_agent_environments() {
         let sandbox = create_empty_proto_sandbox();
 
-        let assert = sandbox.run_bin(|cmd| {
-            cmd.arg("mcp")
-                .env("CODEX_CI", "1")
-                .env_remove("PROTO_REPORTER")
-                .write_stdin(
-                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0.0.0"}}}"#
-                        .to_owned()
-                        + "\n",
-                );
+        // Every line of stdout is checked
+        let server = McpServer::start_with(&sandbox, "", |cmd| {
+            cmd.env("CODEX_CI", "1").env_remove("PROTO_REPORTER");
         });
-        let stdout = assert.stdout();
 
-        assert!(stdout.contains("\"jsonrpc\":\"2.0\""));
-        assert_stdout_is_jsonrpc(&stdout);
-
-        assert.success();
+        server.finish();
     }
 
     // Configs and `.env` files can hold credentials, which a client
@@ -222,6 +329,88 @@ proxies = ["http://user:fake-pass@proxy.local:8080"]
                 );
                 assert!(!config.to_string().contains("fake-"), "{config}");
             }
+        }
+    }
+
+    // Configs may change while the server runs, also by the server itself
+    mod reloads_configs {
+        use super::*;
+
+        fn get_config(server: &mut McpServer) -> Value {
+            server.call_tool("get_config", json!({}))["structuredContent"].clone()
+        }
+
+        #[test]
+        fn after_they_change() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", "protostar = \"1.0.0\"\n");
+
+            let mut server = McpServer::start(&sandbox, "", &[]);
+
+            assert_eq!(get_config(&mut server)["protostar"], json!("1.0.0"));
+
+            sandbox.create_file(".prototools", "protostar = \"2.0.0\"\n");
+
+            assert_eq!(get_config(&mut server)["protostar"], json!("2.0.0"));
+            assert_eq!(
+                server.read_resource("proto://config")["config"]["protostar"],
+                json!("2.0.0")
+            );
+
+            server.finish();
+        }
+
+        #[test]
+        fn after_pinning() {
+            let sandbox = create_empty_proto_sandbox();
+
+            let mut server = McpServer::start(&sandbox, "", &[]);
+
+            assert!(get_config(&mut server).get("protostar").is_none());
+
+            let result = server.call_tool(
+                "install_tool",
+                json!({ "tool": "protostar", "spec": "1.0.0", "pin": true }),
+            );
+
+            assert_eq!(
+                result["structuredContent"]["installed"],
+                json!(true),
+                "{result}"
+            );
+            assert_eq!(get_config(&mut server)["protostar"], json!("1.0.0"));
+
+            server.finish();
+        }
+
+        #[test]
+        fn after_untrusting() {
+            let sandbox = create_empty_proto_sandbox();
+            let untrusted = [("PROTO_TRUSTED_PATHS", "")];
+            let set_trust = |command: &str| {
+                sandbox
+                    .run_bin(|cmd| {
+                        cmd.arg(command).arg(sandbox.path()).envs(untrusted);
+                    })
+                    .success();
+            };
+
+            sandbox.create_file(".prototools", "[env]\nGREETING = \"hello\"\n");
+            set_trust("trust");
+
+            let mut server = McpServer::start(&sandbox, "", &untrusted);
+
+            assert_eq!(get_config(&mut server)["env"]["GREETING"], json!("hello"));
+
+            set_trust("untrust");
+
+            assert!(get_config(&mut server)["env"].get("GREETING").is_none());
+
+            set_trust("trust");
+
+            assert_eq!(get_config(&mut server)["env"]["GREETING"], json!("hello"));
+
+            server.finish();
         }
     }
 
@@ -368,21 +557,23 @@ proxies = ["http://user:fake-pass@proxy.local:8080"]
                 format!("[plugins.tools]\nprotostream = '{locator}'\n"),
             );
 
-            let assert = sandbox.run_bin(|cmd| {
-                cmd.arg("mcp").write_stdin(tool_call_input(
-                    "install_tool",
-                    json!({ "tool": "protostream", "spec": "1.0.0" }),
-                ));
-            });
-            let stdout = assert.stdout();
+            // Every line of stdout is checked
+            let mut server = McpServer::start(&sandbox, "", &[]);
+            let result = server.call_tool(
+                "install_tool",
+                json!({ "tool": "protostream", "spec": "1.0.0" }),
+            );
 
-            assert_stdout_is_jsonrpc(&stdout);
-            assert!(stdout.contains(r#"\"installed\":true"#), "{stdout}");
+            assert_eq!(
+                result["structuredContent"]["installed"],
+                json!(true),
+                "{result}"
+            );
 
             // The output of the streamed `git --version` is still shown
-            assert!(assert.stderr().contains("git version"));
+            let output = server.finish();
 
-            assert.success();
+            assert!(output.stderr.contains("git version"), "{}", output.stderr);
         }
 
         #[test]
