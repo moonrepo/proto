@@ -1,7 +1,8 @@
 use miette::IntoDiagnostic;
 use proto_core::{ProtoEnvironment, is_offline};
 use rustc_hash::FxHashMap;
-use std::env::consts;
+use std::env::{self, consts};
+use std::ffi::OsStr;
 use std::time::Duration;
 use tracing::{debug, instrument};
 
@@ -89,7 +90,11 @@ pub async fn track_usage(proto: &ProtoEnvironment, metric: Metric) {
 async fn send_usage(proto: &ProtoEnvironment, metric: Metric) -> miette::Result<()> {
     let config = proto.load_config()?;
 
-    if !config.settings.telemetry || is_offline() || proto.test_only {
+    if !config.settings.telemetry
+        || is_do_not_track(env::var_os("DO_NOT_TRACK").as_deref())
+        || is_offline()
+        || proto.test_only
+    {
         return Ok(());
     }
 
@@ -108,6 +113,18 @@ async fn send_usage(proto: &ProtoEnvironment, metric: Metric) -> miette::Result<
 
     // The shared client applies the `http` settings, like proxies and certificates
     send_request(proto.get_http_client()?.as_inner(), &url, headers).await
+}
+
+/// Return true if `DO_NOT_TRACK` opts out of tracking, which it does when
+/// set to anything but an empty value, `0` or `false`.
+/// @see https://consoledonottrack.com
+fn is_do_not_track(value: Option<&OsStr>) -> bool {
+    value.is_some_and(|value| {
+        let value = value.to_string_lossy();
+        let value = value.trim();
+
+        !(value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false"))
+    })
 }
 
 async fn send_request(
@@ -131,6 +148,19 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn opts_out_with_do_not_track() {
+        for value in ["1", "true", "TRUE", "yes", " 1 "] {
+            assert!(is_do_not_track(Some(OsStr::new(value))), "{value}");
+        }
+
+        assert!(!is_do_not_track(None));
+
+        for value in ["", " ", "0", "false", "False"] {
+            assert!(!is_do_not_track(Some(OsStr::new(value))), "{value}");
+        }
+    }
 
     #[tokio::test]
     async fn times_out_when_the_server_never_responds() {
