@@ -185,6 +185,7 @@
 - Fixed the `DO_NOT_TRACK` environment variable being ignored. Usage telemetry is now disabled when it's set to anything but an empty value, `0` or `false`, like with `telemetry = false` or `PROTO_TELEMETRY=false`.
 - Fixed usage telemetry sending the full path of a plugin loaded from a file, which can contain the user's name, and the contents of a plugin loaded from data. Only the file's name, and the `data://` prefix, are sent now.
 - Fixed the MCP `get_config` tool and `proto://config` resource returning credentials from the config: the user and password of proxy URLs in `[settings.http]`, and the values in `[env]` (and a tool's or backend's `env`) of variables whose names suggest a secret, like `API_TOKEN` or `DB_PASSWORD`. They're now replaced with `<redacted>`, as are credentials within URLs in other values.
+- Fixed `proto debug config` and `proto debug env` printing credentials, in output that's often pasted into issues: the user and password of proxy URLs, and the values of environment variables (in `[env]`, or `PROTO_*` variables) whose names suggest a secret. They're now replaced with `<redacted>`, also with `--json`, unless the new `--reveal` option is passed. `proto debug config --raw` still prints everything.
 
 #### ⚙️ Internal
 

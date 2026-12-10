@@ -1,5 +1,6 @@
 use crate::components::is_path_like;
 use crate::session::{ProtoSession, SessionResult};
+use crate::utils::redact::redact_env_value;
 use clap::Args;
 use indexmap::IndexMap;
 use iocraft::prelude::*;
@@ -17,6 +18,9 @@ use tracing::instrument;
 pub struct DebugEnvArgs {
     #[arg(long, help = "Dump raw environment objects")]
     raw: bool,
+
+    #[arg(long, help = "Show the values of secret environment variables")]
+    reveal: bool,
 }
 
 #[derive(Serialize)]
@@ -55,12 +59,17 @@ pub async fn env(session: ProtoSession, args: DebugEnvArgs) -> SessionResult {
             .collect(),
         os: HostOS::from_env(),
         proto_version: get_proto_version().to_string(),
+        // Users paste the output into issues, so credentials are redacted
         vars: env::vars()
             .filter_map(|(k, v)| {
-                if k.starts_with("PROTO_") {
+                if !k.starts_with("PROTO_") {
+                    None
+                } else if args.reveal {
                     Some((k, v))
                 } else {
-                    None
+                    let v = redact_env_value(&k, &v);
+
+                    Some((k, v))
                 }
             })
             .collect(),
