@@ -664,8 +664,8 @@ KEY2 = "value2"
                 .success();
         }
 
-        // Paths between the activation markers, relative to the sandbox
-        fn get_activated_paths(sandbox: &Sandbox, env: &[(&str, &str)]) -> Vec<String> {
+        // Every path of the activated `PATH`, relative to the sandbox
+        fn get_paths(sandbox: &Sandbox, env: &[(&str, &str)]) -> Vec<String> {
             let assert = sandbox.run_bin(|cmd| {
                 cmd.arg("activate")
                     .arg("zsh")
@@ -683,10 +683,30 @@ KEY2 = "value2"
                 .unwrap()
                 .iter()
                 .map(|path| path.as_str().unwrap().replace(&root, ""))
+                .collect()
+        }
+
+        // Paths between the activation markers, relative to the sandbox
+        fn get_activated_paths(sandbox: &Sandbox, env: &[(&str, &str)]) -> Vec<String> {
+            get_paths(sandbox, env)
+                .into_iter()
                 .skip_while(|path| path != ".proto/activate-start")
                 .skip(1)
                 .take_while(|path| path != ".proto/activate-stop")
                 .collect()
+        }
+
+        fn join_paths(sandbox: &Sandbox, paths: &[&str]) -> String {
+            std::env::join_paths(paths.iter().map(|path| {
+                if path.starts_with('/') {
+                    path.into()
+                } else {
+                    sandbox.path().join(path)
+                }
+            }))
+            .unwrap()
+            .into_string()
+            .unwrap()
         }
 
         #[test]
@@ -724,6 +744,81 @@ moonstone = "2.0.0"
                     ".proto/tools/moonstone/2.0.0/lib",
                     "globals/moonbase",
                     "globals/moonstone",
+                    ".proto/shims",
+                    ".proto/bin",
+                ]
+            );
+        }
+
+        #[test]
+        fn keeps_globals_dirs_already_on_path_in_place() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            sandbox.create_file("wrappers/.keep", "");
+            sandbox.create_file("globals/shared/.keep", "");
+
+            install(&sandbox, "protostar", "1.0.0");
+
+            let globals = sandbox.path().join("globals/shared");
+            let path = join_paths(&sandbox, &["wrappers", "globals/shared", "/usr/bin"]);
+
+            // Prepending it would shadow `wrappers`, which the user put first
+            assert_eq!(
+                get_paths(
+                    &sandbox,
+                    &[
+                        ("PROTOSTAR_BIN", globals.to_str().unwrap()),
+                        ("PATH", path.as_str()),
+                    ]
+                ),
+                [
+                    ".proto/activate-start",
+                    ".proto/tools/protostar/1.0.0",
+                    ".proto/tools/protostar/1.0.0/lib",
+                    ".proto/shims",
+                    ".proto/bin",
+                    ".proto/activate-stop",
+                    "wrappers",
+                    "globals/shared",
+                    "/usr/bin",
+                ]
+            );
+        }
+
+        #[test]
+        fn keeps_globals_dirs_that_a_previous_activation_added() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            sandbox.create_file("wrappers/.keep", "");
+            sandbox.create_file("globals/shared/.keep", "");
+
+            install(&sandbox, "protostar", "1.0.0");
+
+            let globals = sandbox.path().join("globals/shared");
+            let path = join_paths(
+                &sandbox,
+                &[
+                    ".proto/activate-start",
+                    "globals/shared",
+                    ".proto/activate-stop",
+                    "wrappers",
+                    "/usr/bin",
+                ],
+            );
+
+            // Paths within the markers are replaced, so aren't inherited
+            assert_eq!(
+                get_activated_paths(
+                    &sandbox,
+                    &[
+                        ("PROTOSTAR_BIN", globals.to_str().unwrap()),
+                        ("PATH", path.as_str()),
+                    ]
+                ),
+                [
+                    ".proto/tools/protostar/1.0.0",
+                    ".proto/tools/protostar/1.0.0/lib",
+                    "globals/shared",
                     ".proto/shims",
                     ".proto/bin",
                 ]

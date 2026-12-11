@@ -1,5 +1,6 @@
 use proto_core::test_utils::*;
 use starbase_sandbox::predicates::prelude::*;
+use std::path::Path;
 
 mod exec {
     use super::*;
@@ -242,6 +243,49 @@ mod exec {
         assert
             .success()
             .stdout(predicate::str::contains("protostar_prefix").not());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_globals_dirs_already_on_path_in_place() {
+        let sandbox = create_empty_proto_sandbox();
+        sandbox.create_file("wrappers/.keep", "");
+        sandbox.create_file("globals/shared/.keep", "");
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.args(["install", "protostar", "1.0.0"]);
+            })
+            .success();
+
+        let wrappers = sandbox.path().join("wrappers");
+        let globals = sandbox.path().join("globals/shared");
+        let path = std::env::join_paths([&wrappers, &globals, Path::new("/usr/bin")]).unwrap();
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.args(["exec", "protostar@1.0.0", "--", "printenv", "PATH"])
+                .env("PROTOSTAR_BIN", &globals)
+                .env("PATH", &path);
+        });
+        let stdout = assert.stdout();
+        assert.success();
+
+        let paths = std::env::split_paths(stdout.trim()).collect::<Vec<_>>();
+        let position = |dir: &Path| paths.iter().position(|path| path == dir);
+
+        // Prepending it would shadow `wrappers`, which the user put first
+        assert!(position(&wrappers) < position(&globals), "{paths:?}");
+        assert_eq!(
+            paths.iter().filter(|path| **path == globals).count(),
+            1,
+            "{paths:?}"
+        );
+        assert!(
+            paths
+                .iter()
+                .any(|path| path.ends_with("tools/protostar/1.0.0")),
+            "{paths:?}"
+        );
     }
 
     #[test]

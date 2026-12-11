@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use tracing::{instrument, trace};
+use tracing::{debug, instrument, trace};
 
 /// Fake marker paths that denote the boundary of the paths that an
 /// activation has injected into `PATH`.
@@ -111,6 +111,8 @@ pub struct ExecWorkflow<'app> {
     config: &'app ProtoConfig,
     /// Index in `paths` where the globals directories of all tools begin.
     globals_index: usize,
+    /// Paths of the inherited `PATH`, excluding those that an activation injected.
+    inherited_paths: Vec<PathBuf>,
 }
 
 impl<'app> ExecWorkflow<'app> {
@@ -121,7 +123,31 @@ impl<'app> ExecWorkflow<'app> {
             paths: VecDeque::default(),
             config,
             globals_index: 0,
+            inherited_paths: vec![],
         }
+    }
+
+    /// Inherit the current `PATH`, excluding the paths that an activation
+    /// injected, as those are replaced or removed. Globals directories that
+    /// are already on it are not prepended, so that they keep the precedence
+    /// that the user gave them. Otherwise a directory shared by many programs,
+    /// like `~/.local/bin`, would shadow every path that the user placed
+    /// before it.
+    pub fn inherit_paths(&mut self, store_dir: &Path) {
+        self.inherit_paths_from(store_dir, envx::paths());
+    }
+
+    fn inherit_paths_from<I>(&mut self, store_dir: &Path, current_paths: I)
+    where
+        I: IntoIterator<Item = PathBuf>,
+    {
+        self.inherited_paths = remove_activated_paths(store_dir, current_paths);
+    }
+
+    fn is_inherited_path(&self, path: &Path) -> bool {
+        self.inherited_paths
+            .iter()
+            .any(|inherited| is_same_path(inherited, path))
     }
 
     pub fn collect_item(&mut self, item: ExecItem) {
@@ -145,6 +171,16 @@ impl<'app> ExecWorkflow<'app> {
         // shadowing Node.js when npm shares its globals directory). So globals
         // are pushed to the front of their own section, after all executables.
         for path in item.globals_paths.into_iter().rev() {
+            if self.is_inherited_path(&path) {
+                debug!(
+                    tool = item.context.as_str(),
+                    dir = ?path,
+                    "Not prepending globals directory to PATH, as it's already on PATH",
+                );
+
+                continue;
+            }
+
             self.paths.insert(self.globals_index, path);
         }
     }
@@ -396,6 +432,20 @@ where
     }
 
     next_paths
+}
+
+/// Return true if both paths point to the same location, comparing their
+/// components, so that separators (like a trailing slash) don't matter.
+/// On Windows, paths are case-insensitive.
+fn is_same_path(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        return a.components().count() == b.components().count()
+            && a.components()
+                .zip(b.components())
+                .all(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()));
+    }
+
+    a == b
 }
 
 fn convert_path(path: &Path, posix: bool) -> PathBuf {
@@ -800,6 +850,95 @@ mod tests {
                     PathBuf::from("/node/globals"),
                 ]
             );
+        }
+
+        #[test]
+        fn collect_item_skips_globals_already_inherited() {
+            let mut wf = make_workflow();
+            wf.inherit_paths_from(
+                Path::new("/store"),
+                [
+                    PathBuf::from("/wrappers"),
+                    PathBuf::from("/home/.local/bin/"),
+                    PathBuf::from("/usr/bin"),
+                ],
+            );
+
+            let mut item = make_item(vec![PathBuf::from("/tool/bin")], vec![]);
+            item.globals_paths.insert(PathBuf::from("/tool/globals"));
+            item.globals_paths.insert(PathBuf::from("/home/.local/bin"));
+            wf.collect_item(item);
+
+            // Keeps the precedence that it has on the inherited `PATH`
+            assert_eq!(
+                wf.paths,
+                [PathBuf::from("/tool/bin"), PathBuf::from("/tool/globals")]
+            );
+        }
+
+        #[test]
+        fn collect_item_keeps_executables_already_inherited() {
+            let mut wf = make_workflow();
+            wf.inherit_paths_from(
+                Path::new("/store"),
+                [PathBuf::from("/tool/bin"), PathBuf::from("/usr/bin")],
+            );
+
+            wf.collect_item(make_item(vec![PathBuf::from("/tool/bin")], vec![]));
+
+            // A tool's executables must always take precedence
+            assert_eq!(wf.paths, [PathBuf::from("/tool/bin")]);
+        }
+
+        #[test]
+        fn collect_item_keeps_globals_within_a_previous_activation() {
+            let mut wf = make_workflow();
+            wf.inherit_paths_from(
+                Path::new("/store"),
+                [
+                    PathBuf::from("/store/activate-start"),
+                    PathBuf::from("/tool/globals"),
+                    PathBuf::from("/store/activate-stop"),
+                    PathBuf::from("/usr/bin"),
+                ],
+            );
+
+            let mut item = make_item(vec![PathBuf::from("/tool/bin")], vec![]);
+            item.globals_paths.insert(PathBuf::from("/tool/globals"));
+            wf.collect_item(item);
+
+            // Otherwise reactivating would remove it from `PATH` entirely
+            assert_eq!(
+                wf.paths,
+                [PathBuf::from("/tool/bin"), PathBuf::from("/tool/globals")]
+            );
+        }
+
+        #[test]
+        fn compares_paths_by_components() {
+            assert!(is_same_path(Path::new("/a/b"), Path::new("/a/b/")));
+            assert!(is_same_path(Path::new("/a/b"), Path::new("/a//b")));
+            assert!(!is_same_path(Path::new("/a/b"), Path::new("/a/b/c")));
+            assert!(!is_same_path(Path::new("/a/b"), Path::new("/a")));
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn compares_paths_case_insensitively_on_windows() {
+            assert!(is_same_path(
+                Path::new("C:\\Users\\Me\\.local\\bin"),
+                Path::new("c:\\users\\me\\.LOCAL\\bin\\")
+            ));
+            assert!(!is_same_path(
+                Path::new("C:\\Users\\Me\\.local\\bin"),
+                Path::new("C:\\Users\\You\\.local\\bin")
+            ));
+        }
+
+        #[cfg(not(windows))]
+        #[test]
+        fn compares_paths_case_sensitively() {
+            assert!(!is_same_path(Path::new("/a/B"), Path::new("/a/b")));
         }
 
         #[test]
