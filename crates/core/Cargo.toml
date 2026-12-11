@@ -1,6 +1,6 @@
 [package]
 name = "proto_core"
-version = "0.64.5"
+version = "0.65.0"
 edition = "2024"
 license = "MIT"
 description = "Core proto APIs."
@@ -9,15 +9,15 @@ repository = "https://github.com/moonrepo/proto"
 rust-version = "1.89.0"
 
 [dependencies]
-proto_pdk_api = { version = "0.36.3", path = "../pdk-api", features = [
+proto_pdk_api = { version = "0.37.0", path = "../pdk-api", features = [
     "schematic",
 ] }
-proto_shim = { version = "0.10.0", path = "../shim" }
+proto_shim = { version = "0.11.0", path = "../shim" }
 system_env = { version = "0.12.1", path = "../system-env" }
 version_spec = { version = "0.13.1", path = "../version-spec", features = [
     "schematic",
 ] }
-warpgate = { version = "0.38.3", path = "../warpgate", features = [
+warpgate = { version = "0.39.0", path = "../warpgate", features = [
     "miette",
     "schematic",
 ] }

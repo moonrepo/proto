@@ -1,6 +1,6 @@
 [package]
 name = "proto_pdk_test_utils"
-version = "0.52.4"
+version = "0.53.0"
 edition = "2024"
 license = "MIT"
 description = "Utilities for testing proto WASM plugins."
@@ -12,9 +12,9 @@ rust-version = "1.89.0"
 all-features = true
 
 [dependencies]
-proto_core = { version = "0.64.5", path = "../core" }
-proto_pdk_api = { version = "0.36.3", path = "../pdk-api" }
-warpgate = { version = "0.38.3", path = "../warpgate" }
+proto_core = { version = "0.65.0", path = "../core" }
+proto_pdk_api = { version = "0.37.0", path = "../pdk-api" }
+warpgate = { version = "0.39.0", path = "../warpgate" }
 extism = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

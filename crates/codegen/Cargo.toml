@@ -1,6 +1,6 @@
 [package]
 name = "proto_codegen"
-version = "0.18.2"
+version = "0.19.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -9,8 +9,8 @@ publish = false
 dist = false
 
 [dependencies]
-proto_core = { version = "0.64.5", path = "../core" }
-proto_pdk_api = { version = "0.36.3", path = "../pdk-api", features = [
+proto_core = { version = "0.65.0", path = "../core" }
+proto_pdk_api = { version = "0.37.0", path = "../pdk-api", features = [
 	"schematic",
 ] }
 schematic = { workspace = true, features = [

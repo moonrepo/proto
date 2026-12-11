@@ -33,12 +33,12 @@ name = "proto-shim"
 path = "src/main_shim.rs"
 
 [dependencies]
-proto_core = { version = "0.64.5", path = "../core", features = [
+proto_core = { version = "0.65.0", path = "../core", features = [
     "clap",
     "otel",
 ] }
-proto_pdk_api = { version = "0.36.3", path = "../pdk-api" }
-proto_shim = { version = "0.10.0", path = "../shim" }
+proto_pdk_api = { version = "0.37.0", path = "../pdk-api" }
+proto_shim = { version = "0.11.0", path = "../shim" }
 system_env = { version = "0.12.1", path = "../system-env" }
 ai_env = { workspace = true }
 anyhow = { workspace = true }

@@ -4422,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "proto_codegen"
-version = "0.18.2"
+version = "0.19.0"
 dependencies = [
  "proto_core",
  "proto_pdk_api",
@@ -4432,7 +4432,7 @@ dependencies = [
 
 [[package]]
 name = "proto_core"
-version = "0.64.5"
+version = "0.65.0"
 dependencies = [
  "ai_env",
  "clap",
@@ -4481,7 +4481,7 @@ dependencies = [
 
 [[package]]
 name = "proto_pdk"
-version = "0.37.3"
+version = "0.38.0"
 dependencies = [
  "extism-pdk",
  "proto_pdk",
@@ -4493,7 +4493,7 @@ dependencies = [
 
 [[package]]
 name = "proto_pdk_api"
-version = "0.36.3"
+version = "0.37.0"
 dependencies = [
  "derive_setters",
  "proto_pdk_api",
@@ -4510,7 +4510,7 @@ dependencies = [
 
 [[package]]
 name = "proto_pdk_test_utils"
-version = "0.52.4"
+version = "0.53.0"
 dependencies = [
  "extism",
  "proto_core",
@@ -4523,7 +4523,7 @@ dependencies = [
 
 [[package]]
 name = "proto_shim"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "dirs 7.0.0",
  "windows-sys 0.101.0",
@@ -6980,7 +6980,7 @@ dependencies = [
 
 [[package]]
 name = "warpgate"
-version = "0.38.3"
+version = "0.39.0"
 dependencies = [
  "async-trait",
  "codspeed-criterion-compat",
