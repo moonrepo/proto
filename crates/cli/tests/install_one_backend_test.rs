@@ -4,32 +4,35 @@ mod install_one_backend {
     use proto_core::{ToolContext, ToolSpec, UnresolvedVersionSpec};
     use starbase_sandbox::predicates::prelude::*;
 
+    // Tests that install use act, which downloads about 7 MB from GitHub releases.
+    // Zig downloads 45 MB from ziglang.org, which is rate limited per connection,
+    // so each install took minutes and timed out in CI.
     #[test]
     fn installs_and_uninstalls_asdf_tool() {
         let sandbox = create_empty_proto_sandbox();
-        let tool_dir = sandbox.path().join(".proto/tools/zig/0.13.0");
+        let tool_dir = sandbox.path().join(".proto/tools/act/0.2.70");
 
         assert!(!tool_dir.exists());
 
         // Install
         let assert = sandbox
             .run_bin(|cmd| {
-                cmd.arg("install").arg("asdf:zig").arg("0.13.0");
+                cmd.arg("install").arg("asdf:act").arg("0.2.70");
             })
             .success();
 
         assert!(tool_dir.exists());
 
         assert.stdout(predicate::str::contains(
-            "asdf:zig 0.13.0 has been installed",
+            "asdf:act 0.2.70 has been installed",
         ));
 
         // Uninstall
         let assert = sandbox
             .run_bin(|cmd| {
                 cmd.arg("uninstall")
-                    .arg("asdf:zig")
-                    .arg("0.13.0")
+                    .arg("asdf:act")
+                    .arg("0.2.70")
                     .arg("--yes");
             })
             .success();
@@ -37,7 +40,7 @@ mod install_one_backend {
         assert!(!tool_dir.exists());
 
         assert.stdout(predicate::str::contains(
-            "asdf:zig 0.13.0 has been uninstalled!",
+            "asdf:act 0.2.70 has been uninstalled!",
         ));
     }
 
@@ -48,8 +51,8 @@ mod install_one_backend {
         sandbox
             .run_bin(|cmd| {
                 cmd.arg("install")
-                    .arg("asdf:zig")
-                    .arg("0.13.0")
+                    .arg("asdf:act")
+                    .arg("0.2.70")
                     .arg("--pin")
                     .arg("local");
             })
@@ -60,9 +63,9 @@ mod install_one_backend {
         assert_eq!(
             config
                 .versions
-                .get(&ToolContext::parse("asdf:zig").unwrap())
+                .get(&ToolContext::parse("asdf:act").unwrap())
                 .unwrap(),
-            &ToolSpec::new(UnresolvedVersionSpec::parse("0.13.0").unwrap())
+            &ToolSpec::new(UnresolvedVersionSpec::parse("0.2.70").unwrap())
         );
     }
 

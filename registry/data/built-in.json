@@ -59,6 +59,31 @@
       ]
     },
     {
+      "id": "dotnet",
+      "locator": "github://moonrepo/plugins/dotnet_tool",
+      "format": "wasm",
+      "name": ".NET",
+      "description": ".NET is a free, open-source, and cross-platform developer platform for building apps with C#, F#, and Visual Basic.",
+      "author": "moonrepo",
+      "homepageUrl": "https://dotnet.microsoft.com/",
+      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "devicon": "dot-net",
+      "bins": [
+        "dotnet"
+      ],
+      "detectionSources": [
+        {
+          "file": "global.json",
+          "label": "sdk.version, sdk.rollForward",
+          "url": "https://learn.microsoft.com/en-us/dotnet/core/tools/global-json"
+        }
+      ],
+      "globalsDirs": [
+        "$DOTNET_CLI_HOME/.dotnet/tools",
+        "~/.dotnet/tools"
+      ]
+    },
+    {
       "id": "go",
       "locator": "github://moonrepo/plugins/go_tool",
       "format": "wasm",

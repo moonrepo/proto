@@ -4,6 +4,7 @@
 
 - [Bun](https://github.com/moonrepo/plugins/blob/master/tools/bun/CHANGELOG.md)
 - [Deno](https://github.com/moonrepo/plugins/blob/master/tools/deno/CHANGELOG.md)
+- [.NET](https://github.com/moonrepo/plugins/blob/master/tools/dotnet/CHANGELOG.md)
 - [Go](https://github.com/moonrepo/plugins/blob/master/tools/go/CHANGELOG.md)
 - [moon](https://github.com/moonrepo/plugins/blob/master/tools/moon/CHANGELOG.md)
 - [Java](https://github.com/moonrepo/plugins/blob/master/tools/java/CHANGELOG.md)
@@ -44,6 +45,8 @@
 
 #### 🚀 Updates
 
+- **Tools**
+  - Added unstable .NET support: `proto install dotnet`. Installs .NET SDKs, and detects versions from `global.json`, honoring its `rollForward`.
 - **Trust**
   - Added a `[settings.trust]` setting, for trusting configs without running `proto trust` in each repository, or setting `PROTO_TRUSTED_PATHS`. Set it once per machine, for example from an onboarding script, dotfiles, or a container image.
     - `paths` is a list of directories, and every config within them is trusted, like the repositories cloned into `~/work`. Paths must be absolute, or start with `~` for the home directory. Relative paths are ignored with a warning.
