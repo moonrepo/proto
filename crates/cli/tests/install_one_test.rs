@@ -708,6 +708,139 @@ work = "~2.5"
         }
 
         #[test]
+        fn preserves_alias_when_pinning() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("stable")
+                        .arg("--pin")
+                        .arg("global");
+                })
+                .success();
+
+            let config = load_config(sandbox.path().join(".proto"));
+
+            assert_eq!(
+                config
+                    .versions
+                    .get(&ToolContext::parse("protostar").unwrap())
+                    .unwrap(),
+                &UnresolvedVersionSpec::Alias("stable".into())
+            );
+            assert!(sandbox.path().join(".proto/tools/protostar/5.0.0").exists());
+        }
+
+        #[test]
+        fn preserves_alias_when_pinning_already_installed() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("stable");
+                })
+                .success();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("stable")
+                        .arg("--pin");
+                })
+                .success()
+                .stdout(predicate::str::contains("has already been installed"));
+
+            let config = load_config(sandbox.path());
+
+            assert_eq!(
+                config
+                    .versions
+                    .get(&ToolContext::parse("protostar").unwrap())
+                    .unwrap(),
+                &UnresolvedVersionSpec::Alias("stable".into())
+            );
+        }
+
+        #[test]
+        fn preserves_config_alias_when_pinning() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                r#"[tools.protostar.aliases]
+work = "~2.5"
+"#,
+            );
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("work")
+                        .arg("--pin")
+                        .arg("local");
+                })
+                .success();
+
+            let config = load_config(sandbox.path());
+
+            assert_eq!(
+                config
+                    .versions
+                    .get(&ToolContext::parse("protostar").unwrap())
+                    .unwrap(),
+                &UnresolvedVersionSpec::Alias("work".into())
+            );
+        }
+
+        #[test]
+        fn pins_resolved_version_for_latest() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("latest")
+                        .arg("--pin");
+                })
+                .success();
+
+            let config = load_config(sandbox.path());
+            let pinned = config
+                .versions
+                .get(&ToolContext::parse("protostar").unwrap())
+                .unwrap();
+
+            // Pinning `latest` would follow new releases,
+            // instead of the version that was installed
+            assert!(pinned.req.is_fully_qualified(), "pinned {pinned}");
+        }
+
+        #[test]
+        fn pins_resolved_version_for_requirement() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar").arg("2.5").arg("--pin");
+                })
+                .success();
+
+            let config = load_config(sandbox.path());
+
+            assert_eq!(
+                config
+                    .versions
+                    .get(&ToolContext::parse("protostar").unwrap())
+                    .unwrap(),
+                &UnresolvedVersionSpec::parse("2.5.15").unwrap()
+            );
+        }
+
+        #[test]
         fn can_pin_latest_locally_using_setting() {
             let sandbox = create_empty_proto_sandbox();
 

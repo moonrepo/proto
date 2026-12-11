@@ -3,7 +3,8 @@ use clap::Args;
 use proto_core::flow::lock::{Locker, ProtoLockError};
 use proto_core::flow::resolve::Resolver;
 use proto_core::{
-    LockRecord, PinLocation, Tool, ToolContext, ToolSpec, cfg, reporter::NoticeOutput,
+    LockRecord, PinLocation, Tool, ToolContext, ToolSpec, UnresolvedVersionSpec, VersionSpec, cfg,
+    reporter::NoticeOutput,
 };
 use proto_pdk_api::{PinVersionInput, PinVersionOutput, PluginFunction};
 use starbase_console::ui::*;
@@ -29,6 +30,31 @@ pub struct PinArgs {
     pub tool_native: bool,
 }
 
+/// What to pin for a specification that has been resolved. A specification
+/// that hasn't been resolved is always pinned as requested.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PinValue {
+    /// The version it resolved to.
+    Resolved,
+    /// The requested alias, like `lts`, or `bundled` for npm, as it means more
+    /// than the version it currently resolves to. Other specifications, and
+    /// the `latest` alias, are pinned as the version they resolved to.
+    PreserveAlias,
+}
+
+impl PinValue {
+    /// Return the resolved version to pin in place of the requested
+    /// specification, or `None` to pin the requested specification.
+    fn get_resolved_version<'spec>(&self, spec: &'spec ToolSpec) -> Option<&'spec VersionSpec> {
+        spec.version.as_ref().filter(|_| match self {
+            Self::Resolved => true,
+            Self::PreserveAlias => {
+                !matches!(spec.req, UnresolvedVersionSpec::Alias(_)) || spec.req.is_latest()
+            }
+        })
+    }
+}
+
 /// Pin the version to the config at the provided location, and keep the
 /// lockfile owned by that config in sync. When pinning as part of an install,
 /// the record of the fresh install should be provided, so that it's tracked
@@ -40,6 +66,7 @@ pub struct PinArgs {
 pub async fn internal_pin(
     tool: &Tool,
     spec: &ToolSpec,
+    value: PinValue,
     pin_to: PinLocation,
     install_record: Option<&LockRecord>,
     auto_trust: bool,
@@ -47,6 +74,7 @@ pub async fn internal_pin(
     internal_pin_config(
         tool,
         spec,
+        value,
         tool.proto.get_config_dir(pin_to)?,
         install_record,
         auto_trust,
@@ -59,11 +87,14 @@ pub async fn internal_pin(
 pub async fn internal_pin_config(
     tool: &Tool,
     spec: &ToolSpec,
+    value: PinValue,
     config: &Path,
     install_record: Option<&LockRecord>,
     auto_trust: bool,
 ) -> Result<PathBuf, ProtoLockError> {
-    let version = match &spec.version {
+    let resolved_version = value.get_resolved_version(spec);
+
+    let version = match resolved_version {
         Some(version) => version.to_string(),
         None => spec.req.to_string(),
     };
@@ -104,10 +135,14 @@ pub async fn internal_pin_config(
     }
 
     match &spec.version {
-        // We know what the pinned version resolves to, so migrate
-        // records from the requested and previous specs to it
+        // We know what the pinned version resolves to, so migrate records
+        // from the requested and previous specs to the pinned spec (no-op
+        // for the requested spec when it was pinned as is)
         Some(new_version) => {
-            let new_spec = new_version.to_unresolved_spec();
+            let new_spec = match resolved_version {
+                Some(version) => version.to_unresolved_spec(),
+                None => spec.req.clone(),
+            };
 
             locker.update_spec_in_lockfile(&spec.req, &new_spec, new_version)?;
 
@@ -191,7 +226,7 @@ pub async fn pin(session: ProtoSession, args: PinArgs) -> SessionResult {
             return Ok(Some(1));
         }
     } else {
-        config_path = internal_pin(&tool, &spec, args.to, None, true).await?;
+        config_path = internal_pin(&tool, &spec, PinValue::Resolved, args.to, None, true).await?;
 
         Locker::remove_disabled_lockfiles(&session.env)?;
     }

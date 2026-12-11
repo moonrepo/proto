@@ -1,5 +1,5 @@
 use proto_core::test_utils::*;
-use proto_core::{LockRecord, ProtoLock, UnresolvedVersionSpec, VersionSpec};
+use proto_core::{LockRecord, ProtoLock, ToolContext, UnresolvedVersionSpec, VersionSpec};
 use proto_pdk_api::ChecksumAlgorithm;
 use starbase_sandbox::predicates::prelude::*;
 use system_env::{SystemArch, SystemOS};
@@ -1036,6 +1036,39 @@ version = "5.10.0"
                 .unwrap();
 
             assert!(installed.checksum.is_some());
+        }
+
+        #[test]
+        fn keeps_record_for_alias_when_pinned() {
+            let sandbox = create_prune_sandbox();
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install")
+                        .arg("protostar")
+                        .arg("stable")
+                        .arg("--pin");
+                })
+                .success();
+
+            let config = load_config(sandbox.path());
+
+            assert_eq!(
+                config
+                    .versions
+                    .get(&ToolContext::parse("protostar").unwrap())
+                    .unwrap(),
+                &UnresolvedVersionSpec::Alias("stable".into())
+            );
+
+            let lockfile = ProtoLock::load(sandbox.path().join(".protolock")).unwrap();
+            let protostar = lockfile.tools.get("protostar").unwrap();
+
+            // The alias is pinned as is, so the install's record stays keyed by
+            // it, instead of migrating to the version it resolved to
+            assert_eq!(record_specs(protostar), vec!["stable".to_owned()]);
+            assert_record!(protostar[0], "stable", "5.0.0");
+            assert!(protostar[0].checksum.is_some());
         }
 
         #[test]
