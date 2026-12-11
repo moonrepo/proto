@@ -1,6 +1,6 @@
 [package]
 name = "warpgate_api"
-version = "0.21.3"
+version = "0.21.4"
 edition = "2024"
 license = "MIT"
 description = "APIs for working with Warpgate plugins."
@@ -12,7 +12,7 @@ rust-version = "1.91.0"
 all-features = true
 
 [dependencies]
-system_env = { version = "0.12.0", path = "../system-env" }
+system_env = { version = "0.12.1", path = "../system-env" }
 anyhow = { workspace = true }
 derive_setters = { workspace = true }
 rustc-hash = { workspace = true }

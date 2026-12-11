@@ -12,9 +12,9 @@ rust-version = "1.90.0"
 all-features = true
 
 [dependencies]
-system_env = { version = "0.12.0", path = "../system-env" }
-version_spec = { version = "0.13.0", path = "../version-spec" }
-warpgate_api = { version = "0.21.3", path = "../warpgate-api" }
+system_env = { version = "0.12.1", path = "../system-env" }
+version_spec = { version = "0.13.1", path = "../version-spec" }
+warpgate_api = { version = "0.21.4", path = "../warpgate-api" }
 derive_setters = { workspace = true }
 rustc-hash = { workspace = true }
 schematic = { workspace = true, features = ["schema", "schema_serde"] }

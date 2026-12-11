@@ -4412,7 +4412,7 @@ dependencies = [
  "starbase_styles",
  "starbase_utils",
  "sysinfo",
- "system_env 0.12.0",
+ "system_env 0.12.1",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4468,7 +4468,7 @@ dependencies = [
  "starbase_shell",
  "starbase_styles",
  "starbase_utils",
- "system_env 0.12.0",
+ "system_env 0.12.1",
  "thiserror 2.0.21",
  "tokio",
  "toml_edit",
@@ -4502,7 +4502,7 @@ dependencies = [
  "serde",
  "serde_json",
  "starbase_sandbox",
- "system_env 0.12.0",
+ "system_env 0.12.1",
  "thiserror 2.0.21",
  "version_spec",
  "warpgate_api",
@@ -6181,7 +6181,7 @@ dependencies = [
 
 [[package]]
 name = "system_env"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "regex",
  "schematic",
@@ -6938,7 +6938,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "version_spec"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "compact_str 0.10.0",
  "pest",
@@ -7009,7 +7009,7 @@ dependencies = [
  "starbase_shell",
  "starbase_styles",
  "starbase_utils",
- "system_env 0.12.0",
+ "system_env 0.12.1",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -7020,7 +7020,7 @@ dependencies = [
 
 [[package]]
 name = "warpgate_api"
-version = "0.21.3"
+version = "0.21.4"
 dependencies = [
  "anyhow",
  "derive_setters",
@@ -7029,13 +7029,13 @@ dependencies = [
  "serde",
  "serde_json",
  "starbase_id",
- "system_env 0.12.0",
+ "system_env 0.12.1",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "warpgate_pdk"
-version = "0.20.2"
+version = "0.20.3"
 dependencies = [
  "extism-pdk",
  "rustc-hash",
