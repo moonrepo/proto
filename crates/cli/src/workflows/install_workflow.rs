@@ -1,4 +1,4 @@
-use crate::commands::pin::{internal_pin, internal_pin_config};
+use crate::commands::pin::{PinValue, internal_pin, internal_pin_config};
 use crate::components::{InstallAllProgress, InstallProgress, InstallProgressProps};
 use crate::error::ProtoCliError;
 use crate::shell::{self, Export};
@@ -419,6 +419,7 @@ impl InstallWorkflow {
             internal_pin_config(
                 &self.tool.tool,
                 spec,
+                PinValue::PreserveAlias,
                 pin_config,
                 install_record,
                 params.auto_trust_pin,
@@ -452,7 +453,15 @@ impl InstallWorkflow {
         }
 
         if pin {
-            internal_pin(&self.tool.tool, spec, pin_to, install_record, auto_trust).await?;
+            internal_pin(
+                &self.tool.tool,
+                spec,
+                PinValue::PreserveAlias,
+                pin_to,
+                install_record,
+                auto_trust,
+            )
+            .await?;
         }
 
         Ok(pin)

@@ -633,6 +633,7 @@ pub async fn run(session: ProtoSession, mut args: RunArgs) -> SessionResult {
     // Prepare environment
     let config = session.load_config()?;
     let mut workflow = ExecWorkflow::new(tools, config);
+    workflow.inherit_paths(&session.env.store.dir);
 
     workflow
         .prepare_environment(

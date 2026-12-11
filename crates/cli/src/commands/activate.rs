@@ -110,6 +110,7 @@ pub async fn activate(session: ProtoSession, args: ActivateArgs) -> SessionResul
 
     // Aggregate our environment/shell exports
     let mut workflow = ExecWorkflow::new(tools, config);
+    workflow.inherit_paths(&session.env.store.dir);
 
     workflow
         .prepare_environment(

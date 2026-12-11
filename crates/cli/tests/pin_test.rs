@@ -138,6 +138,27 @@ moonstone = "2.0.0"
     }
 
     #[test]
+    fn can_resolve_alias() {
+        let sandbox = create_empty_proto_sandbox();
+        let version_file = sandbox.path().join(".prototools");
+
+        sandbox
+            .run_bin(|cmd| {
+                cmd.arg("pin")
+                    .arg("protostar")
+                    .arg("stable")
+                    .arg("--resolve");
+            })
+            .success();
+
+        // Unlike `proto install --pin`, which preserves the alias
+        assert_eq!(
+            fs::read_to_string(version_file).unwrap(),
+            "protostar = \"5.0.0\"\n"
+        )
+    }
+
+    #[test]
     fn can_set_proto() {
         let sandbox = create_empty_proto_sandbox();
         let version_file = sandbox.path().join(".prototools");

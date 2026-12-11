@@ -78,6 +78,7 @@ pub async fn exec(session: ProtoSession, args: ExecArgs) -> SessionResult {
 
     // Prepare environment
     let mut workflow = ExecWorkflow::new(tools, config);
+    workflow.inherit_paths(&session.env.store.dir);
 
     workflow
         .prepare_environment(
