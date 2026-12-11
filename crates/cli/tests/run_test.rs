@@ -772,47 +772,49 @@ FOURTH = "ignores-$FIRST-$PARENT"
             ));
         }
 
+        // Installs act instead of zig, as zig's download from ziglang.org is
+        // slow enough to time out in CI.
         #[test]
         fn runs_a_tool() {
             let sandbox = create_empty_proto_sandbox();
 
             sandbox
                 .run_bin(|cmd| {
-                    cmd.arg("install").arg("asdf:zig").arg("0.13.0");
+                    cmd.arg("install").arg("asdf:act").arg("0.2.70");
                 })
                 .success();
 
             let assert = sandbox
                 .run_bin(|cmd| {
                     cmd.arg("run")
-                        .arg("asdf:zig")
-                        .arg("0.13.0")
+                        .arg("asdf:act")
+                        .arg("0.2.70")
                         .arg("--")
-                        .arg("version");
+                        .arg("--version");
                 })
                 .success();
 
-            assert.stdout(predicate::str::contains("0.13.0"));
+            assert.stdout(predicate::str::contains("0.2.70"));
         }
 
         #[test]
         fn runs_a_tool_using_version_detection() {
             let sandbox = create_empty_proto_sandbox();
-            sandbox.create_file(".prototools", "\"asdf:zig\" = \"0.13.0\"");
+            sandbox.create_file(".prototools", "\"asdf:act\" = \"0.2.70\"");
 
             sandbox
                 .run_bin(|cmd| {
-                    cmd.arg("install").arg("asdf:zig").arg("0.13.0");
+                    cmd.arg("install").arg("asdf:act").arg("0.2.70");
                 })
                 .success();
 
             let assert = sandbox
                 .run_bin(|cmd| {
-                    cmd.arg("run").arg("asdf:zig").arg("--").arg("version");
+                    cmd.arg("run").arg("asdf:act").arg("--").arg("--version");
                 })
                 .success();
 
-            assert.stdout(predicate::str::contains("0.13.0"));
+            assert.stdout(predicate::str::contains("0.2.70"));
         }
     }
 
