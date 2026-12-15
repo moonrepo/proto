@@ -83,6 +83,19 @@
       ]
     },
     {
+      "id": "autotouch",
+      "locator": "https://raw.githubusercontent.com/Autotouch-AI/autotouch-go/main/proto-plugin.toml",
+      "format": "toml",
+      "name": "Autotouch AI CLI",
+      "description": "Official CLI for the Autotouch AI B2B sales engagement REST API (leads, companies, and developer API auth checks).",
+      "author": "Autotouch-AI",
+      "homepageUrl": "https://www.autotouch.ai",
+      "repositoryUrl": "https://github.com/Autotouch-AI/autotouch-go",
+      "bins": [
+        "autotouch"
+      ]
+    },
+    {
       "id": "awscli",
       "locator": "github://ageha734/proto-awscli",
       "format": "wasm",
