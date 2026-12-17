@@ -22,6 +22,13 @@
 - [Zig](https://github.com/moonrepo/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/moonrepo/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
+## Unreleased
+
+#### 🐞 Fixes
+
+- Fixed a semantic version with a numeric or date-like pre-release being parsed as a calendar version, with the semantic version as its scope. For example, `^0.0.46-51` was read as the year 2051 and displayed as `^0.0.46-2051`, and `19.0.0-rc-2024-01-15` as the date 2024-01-15. These are now semantic versions, with everything after the first `-` as the pre-release. Such versions are published to npm, and can appear in lockfiles.
+  - This also applies to a pre-release that looks like a semantic version, when the version has a `v` prefix, like `v1.2.3-4.5.6`.
+
 ## 0.65.0
 
 #### 💥 Breaking

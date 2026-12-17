@@ -2523,6 +2523,293 @@ mod syntax {
         }
     }
 
+    // These go through the `parse` methods, and not the parser functions, as
+    // they choose between the semantic and calendar parsers
+    mod kinds {
+        use super::*;
+
+        fn ver(major: u32, minor: u32, patch: u32, pre: &str) -> Version {
+            Version {
+                prerelease: Some(pre.into()),
+                ..Version::semantic(major, minor, patch)
+            }
+        }
+
+        fn req(op: Op, major: u32, minor: u32, patch: u32, pre: &str) -> Requirement {
+            Requirement {
+                kind: VersionKind::Semantic,
+                op,
+                major: Some(major),
+                minor: Some(minor),
+                patch: Some(patch),
+                prerelease: Some(pre.into()),
+                ..Default::default()
+            }
+        }
+
+        // (input, major, minor, patch, pre-release, displayed)
+        const SEMVER_WITH_CALVER_LIKE_PRE: [(&str, u32, u32, u32, &str, &str); 15] = [
+            // Published to npm, and found in lockfiles
+            ("0.0.46-51", 0, 0, 46, "51", "0.0.46-51"),
+            ("1.2.13-2024", 1, 2, 13, "2024", "1.2.13-2024"),
+            ("1.0.0-24-01", 1, 0, 0, "24-01", "1.0.0-24-01"),
+            (
+                "1.0.0-2024-01-15",
+                1,
+                0,
+                0,
+                "2024-01-15",
+                "1.0.0-2024-01-15",
+            ),
+            // The calendar version isn't directly after the semantic version
+            ("19.0.0-rc-24-1", 19, 0, 0, "rc-24-1", "19.0.0-rc-24-1"),
+            (
+                "19.0.0-rc-2024-01-15",
+                19,
+                0,
+                0,
+                "rc-2024-01-15",
+                "19.0.0-rc-2024-01-15",
+            ),
+            // A "v" prefix is ignored
+            ("v1.2.13-51", 1, 2, 13, "51", "1.2.13-51"),
+            ("V1.2.13-51", 1, 2, 13, "51", "1.2.13-51"),
+            ("v1.0.0-24-01", 1, 0, 0, "24-01", "1.0.0-24-01"),
+            (
+                "v19.0.0-rc-2024-01-15",
+                19,
+                0,
+                0,
+                "rc-2024-01-15",
+                "19.0.0-rc-2024-01-15",
+            ),
+            // The pre-release isn't read as the semantic version either
+            ("1.2.3-5", 1, 2, 3, "5", "1.2.3-5"),
+            ("v1.2.3-5", 1, 2, 3, "5", "1.2.3-5"),
+            ("1.2.3-4.5.6", 1, 2, 3, "4.5.6", "1.2.3-4.5.6"),
+            ("v1.2.3-4.5.6", 1, 2, 3, "4.5.6", "1.2.3-4.5.6"),
+            ("v1.2.3-rc-4.5.6", 1, 2, 3, "rc-4.5.6", "1.2.3-rc-4.5.6"),
+        ];
+
+        #[test]
+        fn version_with_calver_like_pre_is_semver() {
+            for (input, major, minor, patch, pre, displayed) in SEMVER_WITH_CALVER_LIKE_PRE {
+                let version = Version::parse(input).unwrap();
+
+                assert_eq!(version, ver(major, minor, patch, pre), "input: {input}");
+                assert_eq!(version.to_string(), displayed, "input: {input}");
+            }
+        }
+
+        #[test]
+        fn requirement_with_calver_like_pre_is_semver() {
+            for (input, major, minor, patch, pre, displayed) in SEMVER_WITH_CALVER_LIKE_PRE {
+                for (symbol, op) in [("^", Op::Caret), ("=", Op::Exact), (">=", Op::GreaterEq)] {
+                    let input = format!("{symbol}{input}");
+                    let actual = Requirement::parse(&input).unwrap();
+
+                    assert_eq!(actual, req(op, major, minor, patch, pre), "input: {input}");
+                    assert_eq!(
+                        actual.to_string(),
+                        format!("{symbol}{displayed}"),
+                        "input: {input}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn range_with_calver_like_pre_is_semver() {
+            for (input, major, minor, patch, pre, displayed) in SEMVER_WITH_CALVER_LIKE_PRE {
+                let caret = req(Op::Caret, major, minor, patch, pre);
+                let other = Requirement::parse("^99.0.0").unwrap();
+                let version = ver(major, minor, patch, pre);
+
+                for (input, clauses, displayed) in [
+                    (
+                        format!("^{input}"),
+                        vec![Clause::Only(caret.clone())],
+                        format!("^{displayed}"),
+                    ),
+                    (
+                        format!("^{input} || ^99.0.0"),
+                        vec![Clause::Only(caret.clone()), Clause::Only(other.clone())],
+                        format!("^{displayed} || ^99.0.0"),
+                    ),
+                    (
+                        format!("^99.0.0, ^{input}"),
+                        vec![Clause::All(vec![other, caret])],
+                        format!("^99.0.0 && ^{displayed}"),
+                    ),
+                    (
+                        format!("{input} - {input}"),
+                        vec![Clause::Between(
+                            Box::new(version.clone()),
+                            Box::new(version),
+                        )],
+                        format!("{displayed} - {displayed}"),
+                    ),
+                ] {
+                    let range = Range::parse(&input).unwrap();
+
+                    assert_eq!(range, Range { clauses }, "input: {input}");
+                    assert_eq!(range.get_scope(), None, "input: {input}");
+                    assert_eq!(range.to_string(), displayed, "input: {input}");
+                }
+            }
+        }
+
+        #[test]
+        fn semver_with_calver_like_pre_keeps_revision_and_build() {
+            let version = Version::parse("1.2.3.4-24-01+build.5").unwrap();
+
+            assert_eq!(
+                version,
+                Version {
+                    revision: Some(4),
+                    build: Some("build.5".into()),
+                    ..ver(1, 2, 3, "24-01")
+                }
+            );
+            assert_eq!(version.to_string(), "1.2.3.4-24-01+build.5");
+
+            let actual = Requirement::parse("^1.2.3.4-51").unwrap();
+
+            assert_eq!(
+                actual,
+                Requirement {
+                    revision: Some(4),
+                    ..req(Op::Caret, 1, 2, 3, "51")
+                }
+            );
+            assert_eq!(actual.to_string(), "^1.2.3.4-51");
+        }
+
+        #[test]
+        fn requirement_matches_version_with_calver_like_pre() {
+            for (input, ..) in SEMVER_WITH_CALVER_LIKE_PRE {
+                let version = Version::parse(input).unwrap();
+
+                for op in ["^", "="] {
+                    let input = format!("{op}{input}");
+
+                    assert!(
+                        Requirement::parse(&input).unwrap().matches(&version),
+                        "input: {input}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn keeps_scoped_and_unscoped_calver_versions() {
+            for (input, scope, displayed) in [
+                ("2024-01-15", None, "2024-01-15"),
+                ("node-2024-01-15", Some("node"), "node-2024-01-15"),
+                // A partial version can be the end of a scope
+                (
+                    "python-3.12-2024-01-15",
+                    Some("python-3.12"),
+                    "python-3.12-2024-01-15",
+                ),
+            ] {
+                let version = Version::parse(input).unwrap();
+
+                assert_eq!(
+                    version,
+                    Version {
+                        scope: scope.map(Into::into),
+                        ..Version::calendar(2024, 1, 15)
+                    },
+                    "input: {input}"
+                );
+                assert_eq!(version.to_string(), displayed, "input: {input}");
+            }
+        }
+
+        #[test]
+        fn keeps_scoped_and_unscoped_calver_requirements() {
+            for (input, scope) in [
+                ("^2024-01", None),
+                ("^node-2024-01", Some("node")),
+                ("^python-3.12-2024-01", Some("python-3.12")),
+            ] {
+                let expected = Requirement {
+                    kind: VersionKind::Calendar,
+                    op: Op::Caret,
+                    scope: scope.map(Into::into),
+                    major: Some(2024),
+                    minor: Some(1),
+                    ..Default::default()
+                };
+                let actual = Requirement::parse(input).unwrap();
+
+                assert_eq!(actual, expected, "input: {input}");
+                assert_eq!(actual.to_string(), input);
+
+                let range = Range::parse(input).unwrap();
+
+                assert_eq!(range.clauses, vec![Clause::Only(expected)]);
+                assert_eq!(range.get_scope(), scope, "input: {input}");
+                assert_eq!(range.to_string(), input);
+            }
+        }
+
+        #[test]
+        fn keeps_scoped_semver_versions() {
+            for (input, pre) in [
+                ("node-1.2.13-51", "51"),
+                ("node-1.2.13-2024-01-15", "2024-01-15"),
+            ] {
+                let version = Version::parse(input).unwrap();
+
+                assert_eq!(
+                    version,
+                    Version {
+                        scope: Some("node".into()),
+                        ..ver(1, 2, 13, pre)
+                    },
+                    "input: {input}"
+                );
+                assert_eq!(version.to_string(), input);
+            }
+        }
+
+        #[test]
+        fn keeps_scoped_semver_requirements() {
+            for (input, expected) in [
+                (
+                    "^node-1.2.13-51",
+                    Requirement {
+                        scope: Some("node".into()),
+                        ..req(Op::Caret, 1, 2, 13, "51")
+                    },
+                ),
+                (
+                    "^node-16-1.2",
+                    Requirement {
+                        kind: VersionKind::Semantic,
+                        op: Op::Caret,
+                        scope: Some("node-16".into()),
+                        major: Some(1),
+                        minor: Some(2),
+                        ..Default::default()
+                    },
+                ),
+            ] {
+                let actual = Requirement::parse(input).unwrap();
+
+                assert_eq!(actual, expected, "input: {input}");
+                assert_eq!(actual.to_string(), input);
+
+                let range = Range::parse(input).unwrap();
+
+                assert_eq!(range.clauses, vec![Clause::Only(expected)]);
+                assert_eq!(range.to_string(), input);
+            }
+        }
+    }
+
     mod serde {
         use super::*;
 
