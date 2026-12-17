@@ -13,7 +13,7 @@ all-features = true
 
 [dependencies]
 system_env = { version = "0.12.1", path = "../system-env" }
-version_spec = { version = "0.13.1", path = "../version-spec" }
+version_spec = { version = "0.13.2", path = "../version-spec" }
 warpgate_api = { version = "0.21.4", path = "../warpgate-api" }
 derive_setters = { workspace = true }
 rustc-hash = { workspace = true }
