@@ -11,7 +11,7 @@ use warpgate_api::{DataLocator, Id};
 pub struct DataLoader {}
 
 impl LoaderProtocol<DataLocator> for DataLoader {
-    fn is_latest(&self, _locator: &DataLocator) -> bool {
+    fn is_latest(_locator: &DataLocator) -> bool {
         false
     }
 

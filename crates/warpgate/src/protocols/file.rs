@@ -9,7 +9,7 @@ use warpgate_api::{FileLocator, Id};
 pub struct FileLoader {}
 
 impl LoaderProtocol<FileLocator> for FileLoader {
-    fn is_latest(&self, _locator: &FileLocator) -> bool {
+    fn is_latest(_locator: &FileLocator) -> bool {
         true
     }
 

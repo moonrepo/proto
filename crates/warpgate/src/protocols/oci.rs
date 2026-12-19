@@ -141,7 +141,7 @@ impl OciLoader {
 }
 
 impl LoaderProtocol<RegistryLocator> for OciLoader {
-    fn is_latest(&self, locator: &RegistryLocator) -> bool {
+    fn is_latest(locator: &RegistryLocator) -> bool {
         locator.tag.as_ref().is_none_or(|tag| tag == "latest")
     }
 
@@ -392,10 +392,13 @@ mod tests {
             .await
             .unwrap();
 
+        // Credentials are only sent after the registry asks for them,
+        // so this isn't the first request
         assert_eq!(data, WASM);
-        assert_eq!(
-            get_registry().get_requests("ns-host")[0],
-            "/v2/private/ns-host/manifests/1.0 auth"
+        assert!(
+            get_registry()
+                .get_requests("ns-host")
+                .contains(&"/v2/private/ns-host/manifests/1.0 auth".to_owned())
         );
     }
 

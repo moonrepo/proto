@@ -24,6 +24,13 @@
 
 ## Unreleased
 
+#### 🚀 Updates
+
+- Improved the performance of commands that load a plugin on Linux, including every shim.
+  - The HTTP clients for downloading plugins from a registry are no longer created when the plugin is already cached. Creating them loaded the system's certificates each time.
+  - glibc and musl are now detected by looking for their dynamic loader, instead of running `ldd --version`, which is a shell script on glibc systems. `ldd` is still used when neither, or both, are found.
+- Commands that check for a new version of proto (like `status` and `install`) now only test for an internet connection when a check is due, which is every 12 hours, instead of every time.
+
 #### 🐞 Fixes
 
 - Fixed a semantic version with a numeric or date-like pre-release being parsed as a calendar version, with the semantic version as its scope. For example, `^0.0.46-51` was read as the year 2051 and displayed as `^0.0.46-2051`, and `19.0.0-rc-2024-01-15` as the date 2024-01-15. These are now semantic versions, with everything after the first `-` as the pre-release. Such versions are published to npm, and can appear in lockfiles.

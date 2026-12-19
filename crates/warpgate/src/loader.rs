@@ -372,8 +372,7 @@ impl PluginLoader {
         // extension than "wasm" (e.g. "toml" or "yaml")
         trace!(id = id.as_str(), "Checking if plugin has been cached");
 
-        let loader = get_loader()?;
-        let is_latest = loader.is_latest(locator);
+        let is_latest = L::is_latest(locator);
         let mut expired_path = None;
 
         for ext in &self.extensions {
@@ -444,6 +443,10 @@ impl PluginLoader {
         }
 
         trace!(id = id.as_str(), "Plugin not cached, acquiring");
+
+        // Only create the loader when acquiring, and not for cached plugins, as some
+        // create HTTP clients, which read the system's certificates on Linux
+        let loader = get_loader()?;
 
         let result = match loader.load(id, locator).await {
             Ok(source) => self

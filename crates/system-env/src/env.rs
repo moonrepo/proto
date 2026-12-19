@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::env::consts;
 use std::fmt;
+use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
 
@@ -253,10 +254,16 @@ impl SystemLibc {
         }
     }
 
-    /// Check if musl is available on the current machine, by running the
+    /// Check if musl is the libc of the current machine, by looking for the
+    /// dynamic loaders of glibc and musl. If that's inconclusive, runs the
     /// `ldd --version` command, or the `uname` command. This will return false
     /// on systems that have neither of those commands.
     pub fn is_musl() -> bool {
+        if let Some(libc) = Self::detect_from_loaders(consts::ARCH, |path| Path::new(path).exists())
+        {
+            return libc == Self::Musl;
+        }
+
         let mut command = if let Some(ldd_path) = find_command_on_path("ldd") {
             let mut cmd = Command::new(ldd_path);
             cmd.arg("--version");
@@ -279,6 +286,49 @@ impl SystemLibc {
         }
 
         false
+    }
+
+    /// Detect the libc from the dynamic loader that is installed, as its path
+    /// is fixed by the ABI of each libc and architecture. This avoids running
+    /// `ldd`, which is a shell script on glibc systems.
+    ///
+    /// Returns [`None`] when neither exists (like on NixOS), or when both do, as
+    /// musl can be installed on a glibc system, and the other way around.
+    fn detect_from_loaders(arch: &str, exists: impl Fn(&str) -> bool) -> Option<Self> {
+        let (gnu, musl): (&[&str], &[&str]) = match arch {
+            "x86" => (&["/lib/ld-linux.so.2"], &["/lib/ld-musl-i386.so.1"]),
+            "x86_64" => (
+                &["/lib64/ld-linux-x86-64.so.2"],
+                &["/lib/ld-musl-x86_64.so.1"],
+            ),
+            "arm" => (
+                &["/lib/ld-linux-armhf.so.3", "/lib/ld-linux.so.3"],
+                &["/lib/ld-musl-armhf.so.1", "/lib/ld-musl-arm.so.1"],
+            ),
+            "aarch64" => (
+                &["/lib/ld-linux-aarch64.so.1"],
+                &["/lib/ld-musl-aarch64.so.1"],
+            ),
+            "loongarch64" => (
+                &["/lib64/ld-linux-loongarch-lp64d.so.1"],
+                &["/lib/ld-musl-loongarch64.so.1"],
+            ),
+            "riscv64" => (
+                &["/lib/ld-linux-riscv64-lp64d.so.1"],
+                &["/lib/ld-musl-riscv64.so.1"],
+            ),
+            "s390x" => (&["/lib/ld64.so.1"], &["/lib/ld-musl-s390x.so.1"]),
+            _ => return None,
+        };
+
+        match (
+            gnu.iter().any(|path| exists(path)),
+            musl.iter().any(|path| exists(path)),
+        ) {
+            (true, false) => Some(Self::Gnu),
+            (false, true) => Some(Self::Musl),
+            _ => None,
+        }
     }
 
     /// Return true if the libc appears in a Rust target triple.
@@ -358,7 +408,7 @@ impl SystemPlatform {
     }
 
     /// Return an instance derived from the current system environment.
-    /// The libc is detected, which requires executing a command on Linux.
+    /// The libc is detected, which may require executing a command on Linux.
     pub fn from_env() -> Self {
         let os = SystemOS::from_env();
 
@@ -619,5 +669,70 @@ impl schematic::Schematic for SystemPlatform {
             "A platform target, composed of an architecture, operating system, and libc.",
         );
         schema.string_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod detect_from_loaders {
+        use super::*;
+
+        fn detect(arch: &str, files: &[&str]) -> Option<SystemLibc> {
+            SystemLibc::detect_from_loaders(arch, |path| files.contains(&path))
+        }
+
+        #[test]
+        fn glibc_only() {
+            for (arch, file) in [
+                ("x86", "/lib/ld-linux.so.2"),
+                ("x86_64", "/lib64/ld-linux-x86-64.so.2"),
+                ("arm", "/lib/ld-linux-armhf.so.3"),
+                ("aarch64", "/lib/ld-linux-aarch64.so.1"),
+            ] {
+                assert_eq!(detect(arch, &[file]), Some(SystemLibc::Gnu), "{arch}");
+            }
+        }
+
+        #[test]
+        fn musl_only() {
+            for (arch, file) in [
+                ("x86", "/lib/ld-musl-i386.so.1"),
+                ("x86_64", "/lib/ld-musl-x86_64.so.1"),
+                ("arm", "/lib/ld-musl-armhf.so.1"),
+                ("aarch64", "/lib/ld-musl-aarch64.so.1"),
+            ] {
+                assert_eq!(detect(arch, &[file]), Some(SystemLibc::Musl), "{arch}");
+            }
+        }
+
+        // Like the `musl` package on Debian, or `gcompat` on Alpine
+        #[test]
+        fn inconclusive_with_both() {
+            assert_eq!(
+                detect(
+                    "x86_64",
+                    &["/lib64/ld-linux-x86-64.so.2", "/lib/ld-musl-x86_64.so.1"]
+                ),
+                None
+            );
+        }
+
+        // Like NixOS
+        #[test]
+        fn inconclusive_with_neither() {
+            assert_eq!(detect("x86_64", &[]), None);
+        }
+
+        #[test]
+        fn ignores_loaders_of_other_architectures() {
+            assert_eq!(detect("x86_64", &["/lib/ld-musl-aarch64.so.1"]), None);
+        }
+
+        #[test]
+        fn inconclusive_for_unsupported_architectures() {
+            assert_eq!(SystemLibc::detect_from_loaders("powerpc64", |_| true), None);
+        }
     }
 }
