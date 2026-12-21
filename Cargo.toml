@@ -81,7 +81,7 @@ starbase_utils = { version = "0.14.16", default-features = false, features = [
     "toml",
 ] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.2", features = ["full", "tracing"] }
+tokio = { version = "1.55.0", features = ["full", "tracing"] }
 toml_edit = "0.25.22"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false }
