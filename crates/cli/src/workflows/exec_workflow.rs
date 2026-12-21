@@ -74,8 +74,9 @@ pub struct ExecItem {
 impl ExecItem {
     pub fn add_path(&mut self, path: PathBuf) {
         // Only add absolute paths that exist, as a relative path would
-        // resolve against the current working directory
-        if path.is_absolute() && path.exists() {
+        // resolve against the current working directory. Many tools provide
+        // the same path multiple times, so only check the first one
+        if path.is_absolute() && !self.paths.contains(&path) && path.exists() {
             self.globals_paths.shift_remove(&path);
             self.paths.insert(path);
         }
@@ -85,7 +86,7 @@ impl ExecItem {
         // Only add absolute paths that exist, and skip paths that were already
         // added with a higher precedence, as some tools install globals into
         // their own executables directory
-        if path.is_absolute() && path.exists() && !self.paths.contains(&path) {
+        if path.is_absolute() && !self.paths.contains(&path) && path.exists() {
             self.globals_paths.insert(path);
         }
     }
@@ -595,7 +596,7 @@ async fn prepare_tool(
     // Resolve the version and locate executables
     Resolver::resolve(&tool, &mut spec, true).await?;
 
-    if !tool.is_installed(&spec) {
+    if !tool.is_known_installed(&spec) && !tool.is_installed(&spec) {
         return Ok(item);
     }
 

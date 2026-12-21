@@ -263,7 +263,7 @@ fn find_release_asset<'r>(
 }
 
 impl LoaderProtocol<GitHubLocator> for GitHubLoader {
-    fn is_latest(&self, locator: &GitHubLocator) -> bool {
+    fn is_latest(locator: &GitHubLocator) -> bool {
         locator.tag.as_ref().is_none_or(|tag| tag == "latest")
     }
 

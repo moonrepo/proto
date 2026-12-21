@@ -152,9 +152,7 @@ pub async fn check_for_new_version(
     // Don't check when running tests
     env.test_only ||
         // Or when explicitly disabled
-        env::var("PROTO_VERSION_CHECK").is_ok_and(|var| var == "0" || var == "false") ||
-            // Or when offline
-            is_offline()
+        env::var("PROTO_VERSION_CHECK").is_ok_and(|var| var == "0" || var == "false")
     {
         return Ok(());
     }
@@ -169,7 +167,16 @@ pub async fn check_for_new_version(
         && (last_check + Duration::from_secs(43200).as_millis()) > now()
     {
         return Ok(());
-    } else if let Err(error) = fs::write_file(&cache_file, now().to_string()) {
+    }
+
+    // Detecting this connects to multiple hosts, so only do it when a check
+    // is due, and before saving the time, so that being offline doesn't
+    // postpone the next check
+    if is_offline() {
+        return Ok(());
+    }
+
+    if let Err(error) = fs::write_file(&cache_file, now().to_string()) {
         // The check is only a notice, so a store that can't be written to,
         // like a read-only one, shouldn't fail the command
         debug!("Failed to save the time of the version check: {error}");

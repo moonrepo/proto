@@ -133,14 +133,15 @@ impl Tool {
         wasm: Wasm,
     ) -> Result<PluginManifest, ProtoToolError> {
         let proto = proto.as_ref();
-        let mut virtual_paths = FxHashMap::default();
+        let paths = proto.get_virtual_paths();
 
-        for (host, guest) in proto.get_virtual_paths() {
-            virtual_paths.insert(host.to_string_lossy().to_string(), guest);
+        // The host path must exist or extism errors!
+        proto.create_virtual_path_dirs(&paths)?;
 
-            // The host path must exist or extism errors!
-            fs::create_dir_all(host)?;
-        }
+        let virtual_paths = paths
+            .into_iter()
+            .map(|(host, guest)| (host.to_string_lossy().to_string(), guest))
+            .collect::<FxHashMap<_, _>>();
 
         let mut manifest = PluginManifest::new([wasm]);
         manifest = manifest.with_allowed_host("*");

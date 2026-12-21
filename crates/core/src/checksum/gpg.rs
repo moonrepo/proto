@@ -211,11 +211,11 @@ mod tests {
         let secret_key = params
             .build()
             .unwrap()
-            .generate(StdRng::seed_from_u64(seed))
+            .generate(&mut StdRng::seed_from_u64(seed))
             .unwrap();
         let public_key = SignedPublicKey::from(secret_key.clone());
         let signature = DetachedSignature::sign_binary_data(
-            StdRng::seed_from_u64(seed + 1),
+            &mut StdRng::seed_from_u64(seed + 1),
             &secret_key.secret_subkeys[0].key,
             &Password::empty(),
             HashAlgorithm::Sha256,

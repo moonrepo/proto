@@ -283,8 +283,10 @@ mod general {
 #[cfg(unix)]
 mod version_check {
     use super::*;
+    use proto_core::now;
     use starbase_sandbox::assert_cmd::Command;
     use std::fs;
+    use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
 
     // The check is skipped in tests (by `PROTO_TEST`, and the testing
@@ -319,6 +321,80 @@ mod version_check {
 
         assert!(
             sandbox
+                .path()
+                .join(".proto/temp/.last-version-check")
+                .exists()
+        );
+    }
+
+    // Detect being offline with only the provided host, instead of the default hosts
+    fn set_offline_host(cmd: &mut Command, listener: &TcpListener) {
+        cmd.env_remove("PROTO_OFFLINE")
+            .env("PROTO_OFFLINE_OVERRIDE_HOSTS", "true")
+            .env(
+                "PROTO_OFFLINE_HOSTS",
+                listener.local_addr().unwrap().to_string(),
+            );
+    }
+
+    fn was_connected_to(listener: &TcpListener) -> bool {
+        listener.set_nonblocking(true).unwrap();
+        listener.accept().is_ok()
+    }
+
+    #[test]
+    fn detects_offline_when_a_check_is_due() {
+        let sandbox = create_empty_proto_sandbox();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cache_file = sandbox.path().join(".proto/temp/.last-version-check");
+
+        // Over 12 hours ago
+        sandbox.create_file(".proto/temp/.last-version-check", "1");
+
+        sandbox
+            .run_bin(|cmd| {
+                enable_version_check(&sandbox, cmd);
+                set_offline_host(cmd, &listener);
+            })
+            .success();
+
+        assert!(was_connected_to(&listener));
+        assert_ne!(fs::read_to_string(cache_file).unwrap(), "1");
+    }
+
+    #[test]
+    fn doesnt_detect_offline_when_a_check_isnt_due() {
+        let sandbox = create_empty_proto_sandbox();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cache_file = sandbox.path().join(".proto/temp/.last-version-check");
+        let last_check = now().to_string();
+
+        sandbox.create_file(".proto/temp/.last-version-check", &last_check);
+
+        sandbox
+            .run_bin(|cmd| {
+                enable_version_check(&sandbox, cmd);
+                set_offline_host(cmd, &listener);
+            })
+            .success();
+
+        assert!(!was_connected_to(&listener));
+        assert_eq!(fs::read_to_string(cache_file).unwrap(), last_check);
+    }
+
+    #[test]
+    fn doesnt_save_the_time_of_the_check_when_offline() {
+        let sandbox = create_empty_proto_sandbox();
+
+        sandbox
+            .run_bin(|cmd| {
+                enable_version_check(&sandbox, cmd);
+                cmd.env("PROTO_OFFLINE", "true");
+            })
+            .success();
+
+        assert!(
+            !sandbox
                 .path()
                 .join(".proto/temp/.last-version-check")
                 .exists()

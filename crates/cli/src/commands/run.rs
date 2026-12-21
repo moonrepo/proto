@@ -510,6 +510,8 @@ pub async fn run(session: ProtoSession, mut args: RunArgs) -> SessionResult {
 
     // Check if installed or need to install
     if tool.is_installed(&spec) {
+        tool.known_installed = spec.version.clone();
+
         if tool.get_id() == PROTO_PLUGIN_KEY {
             use_global_proto = false;
         }

@@ -377,7 +377,14 @@ mod run {
         assert!(last_used_file.exists());
         assert_ne!(value, "");
 
-        // Run again and make sure timestamps update
+        // Run again, over an hour later, and make sure timestamps update
+        fs::File::options()
+            .write(true)
+            .open(&last_used_file)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 61))
+            .unwrap();
+
         sandbox
             .run_bin(|cmd| {
                 cmd.arg("run")

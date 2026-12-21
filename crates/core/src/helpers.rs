@@ -3,9 +3,11 @@ use regex::Regex;
 use starbase_archive::is_supported_archive_extension;
 use starbase_utils::{
     envx::{self, bool_var},
+    fs::FsError,
     net,
 };
 use std::env;
+use std::io;
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock};
 use std::time::SystemTime;
@@ -164,6 +166,14 @@ pub fn is_cache_enabled() -> bool {
         Ok(value) => value != "0" && value != "false" && value != "no" && value != "off",
         Err(_) => true,
     }
+}
+
+/// Return true if reading a file failed because it doesn't exist. This avoids checking
+/// whether the file exists before reading it. Like [`Path::exists`], a file that can't be
+/// accessed (a parent directory denies it) also doesn't exist.
+pub(crate) fn is_missing_file(path: &Path, error: &FsError) -> bool {
+    matches!(error, FsError::Read { error, .. } if error.kind() == io::ErrorKind::NotFound)
+        || !path.exists()
 }
 
 pub fn is_archive_file<P: AsRef<Path>>(path: P) -> bool {

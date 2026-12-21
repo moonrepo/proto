@@ -1522,6 +1522,44 @@ mod loader {
 
             assert_eq!(result, toml_path);
         }
+
+        // Creating the client reads every system certificate on Linux, so it must
+        // only happen when a plugin is pulled. The root certificate is missing, so
+        // creating the client fails.
+        #[tokio::test]
+        async fn cached_plugin_doesnt_create_the_oci_client() {
+            let (sandbox, mut loader) = create_loader_with_registries(vec![]);
+            loader.set_http_client_options(&HttpOptions {
+                root_cert: Some(sandbox.path().join("missing.pem")),
+                ..Default::default()
+            });
+
+            assert!(loader.get_oci_client().is_err());
+
+            let locator = make_locator(
+                Some("warpgate-test-nonexistent.invalid"),
+                Some("nope"),
+                "no_such_image",
+                Some("v0.0.0-bogus"),
+            );
+
+            // Not cached yet, so the client is required
+            assert!(
+                loader
+                    .load_plugin(Id::raw("test"), locator.clone())
+                    .await
+                    .is_err()
+            );
+
+            let hash = hash::sha256::from_bytes(locator.to_string());
+            let cache_path = loader.create_cache_path(&Id::raw("test"), &hash, "wasm", false);
+            fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+            fs::write_file(&cache_path, b"\0asm fake wasm").unwrap();
+
+            let result = loader.load_plugin(Id::raw("test"), locator).await.unwrap();
+
+            assert_eq!(result, cache_path);
+        }
     }
 
     // -------------------------------------------------------------------------

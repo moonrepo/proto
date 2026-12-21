@@ -69,6 +69,16 @@ fn should_check_for_new_version(cli: &CLI) -> bool {
     )
 }
 
+/// Return true if the command removes files that were left behind by other versions of
+/// proto. The commands that shims and the activation hook run don't, as they run all the
+/// time, while the files rarely exist, and any other command removes them.
+fn should_clean_leftovers(cli: &CLI) -> bool {
+    !matches!(
+        &cli.command,
+        Commands::Activate(_) | Commands::Bin(_) | Commands::Exec(_) | Commands::Run(_)
+    )
+}
+
 impl ProtoSession {
     pub fn new(cli: CLI) -> Self {
         let mut env = ProtoEnvironment::default();
@@ -491,8 +501,10 @@ impl AppSession for ProtoSession {
     }
 
     async fn execute(&mut self) -> AppResult<Self::Error> {
-        remove_proto_shims(&self.env)?;
-        clean_proto_backups(&self.env)?;
+        if should_clean_leftovers(&self.cli) {
+            remove_proto_shims(&self.env)?;
+            clean_proto_backups(&self.env)?;
+        }
 
         if should_check_for_new_version(&self.cli) {
             check_for_new_version(&self.env, &self.console, &self.cli_version).await?;
@@ -570,6 +582,32 @@ mod tests {
         let cli = CLI::try_parse_from(["proto", "--log", "off", "status"]).unwrap();
 
         assert_eq!(cli.log_level().to_string(), "off");
+    }
+
+    #[test]
+    fn only_cleans_leftovers_in_commands_that_arent_run_all_the_time() {
+        for args in [
+            &["proto", "activate", "zsh"][..],
+            &["proto", "bin", "node"],
+            &["proto", "exec", "node", "--", "node"],
+            &["proto", "run", "node"],
+        ] {
+            let cli = CLI::try_parse_from(args).unwrap();
+
+            assert!(!should_clean_leftovers(&cli), "{args:?}");
+        }
+
+        for args in [
+            &["proto", "install"][..],
+            &["proto", "regen"],
+            &["proto", "setup"],
+            &["proto", "status"],
+            &["proto", "upgrade"],
+        ] {
+            let cli = CLI::try_parse_from(args).unwrap();
+
+            assert!(should_clean_leftovers(&cli), "{args:?}");
+        }
     }
 
     #[test]

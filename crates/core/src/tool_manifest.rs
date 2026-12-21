@@ -1,4 +1,4 @@
-use crate::helpers::now;
+use crate::helpers::{is_missing_file, now};
 use crate::lockfile::LockRecord;
 use serde::{Deserialize, Serialize};
 use starbase_utils::json::{self, JsonError};
@@ -141,11 +141,11 @@ impl ToolManifest {
 /// older proto binaries that still truncate the file in place while holding an
 /// exclusive lock on it.
 fn read_manifest(path: &Path) -> Result<ToolManifest, JsonError> {
-    if !path.exists() {
-        return Ok(ToolManifest::default());
-    }
-
-    let content = fs::read_file_with_lock(path)?;
+    let content = match fs::read_file_with_lock(path) {
+        Ok(content) => content,
+        Err(error) if is_missing_file(path, &error) => return Ok(ToolManifest::default()),
+        Err(error) => return Err(error.into()),
+    };
 
     // An empty file can be left behind when a process is killed mid-write
     // by an older proto binary (truncate-then-write)
