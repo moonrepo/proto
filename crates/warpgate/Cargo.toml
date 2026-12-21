@@ -1,6 +1,6 @@
 [package]
 name = "warpgate"
-version = "0.39.0"
+version = "0.39.1"
 edition = "2024"
 license = "MIT"
 description = "Download, resolve, and manage Extism WASM plugins."
@@ -11,7 +11,7 @@ rust-version = "1.91.0"
 all-features = true
 
 [dependencies]
-system_env = { version = "0.12.1", path = "../system-env" }
+system_env = { version = "0.12.2", path = "../system-env" }
 warpgate_api = { version = "0.21.4", path = "../warpgate-api" }
 async-trait = { workspace = true }
 compact_str = { workspace = true }

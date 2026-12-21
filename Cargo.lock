@@ -4407,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "proto_cli"
-version = "0.65.0"
+version = "0.65.1"
 dependencies = [
  "ai_env",
  "anyhow",
@@ -4447,7 +4447,7 @@ dependencies = [
  "starbase_styles",
  "starbase_utils",
  "sysinfo",
- "system_env 0.12.1",
+ "system_env 0.12.2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4467,7 +4467,7 @@ dependencies = [
 
 [[package]]
 name = "proto_core"
-version = "0.65.0"
+version = "0.65.1"
 dependencies = [
  "ai_env",
  "clap",
@@ -4503,7 +4503,7 @@ dependencies = [
  "starbase_shell",
  "starbase_styles",
  "starbase_utils",
- "system_env 0.12.1",
+ "system_env 0.12.2",
  "thiserror 2.0.21",
  "tokio",
  "toml_edit",
@@ -4537,7 +4537,7 @@ dependencies = [
  "serde",
  "serde_json",
  "starbase_sandbox",
- "system_env 0.12.1",
+ "system_env 0.12.2",
  "thiserror 2.0.21",
  "version_spec",
  "warpgate_api",
@@ -5966,7 +5966,7 @@ dependencies = [
  "starbase_console",
  "starbase_shell",
  "starbase_styles",
- "system_env 0.12.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "system_env 0.12.1",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6187,9 +6187,10 @@ dependencies = [
 [[package]]
 name = "system_env"
 version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbe7937fd7aefc936dc7bd22f847faaca943438afbd5c1cabc4eeb31a4747b58"
 dependencies = [
  "regex",
- "schematic",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6197,11 +6198,10 @@ dependencies = [
 
 [[package]]
 name = "system_env"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbe7937fd7aefc936dc7bd22f847faaca943438afbd5c1cabc4eeb31a4747b58"
+version = "0.12.2"
 dependencies = [
  "regex",
+ "schematic",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6989,7 +6989,7 @@ dependencies = [
 
 [[package]]
 name = "warpgate"
-version = "0.39.0"
+version = "0.39.1"
 dependencies = [
  "async-trait",
  "codspeed-criterion-compat",
@@ -7018,7 +7018,7 @@ dependencies = [
  "starbase_shell",
  "starbase_styles",
  "starbase_utils",
- "system_env 0.12.1",
+ "system_env 0.12.2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -7038,7 +7038,7 @@ dependencies = [
  "serde",
  "serde_json",
  "starbase_id",
- "system_env 0.12.1",
+ "system_env 0.12.2",
  "thiserror 2.0.21",
 ]
 
