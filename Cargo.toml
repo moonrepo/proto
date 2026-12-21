@@ -88,3 +88,7 @@ tracing-subscriber = { version = "0.3.24", default-features = false }
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 windows-sys = { version = "0.101.0", default-features = false }
+
+[patch.crates-io]
+# starbase_process
+system_env = { path = "./crates/system-env" }
