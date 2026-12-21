@@ -439,7 +439,8 @@ fn swap_binary(temp_path: &Path, output_path: &Path) -> Result<(), FsError> {
     }
 
     // A running executable can't be replaced or removed, but it can be
-    // renamed, so move it aside first. The next command removes it.
+    // renamed, so move it aside first. The next command removes it, except
+    // for the ones that shims and the activation hook run.
     let backup_path = output_path.with_file_name(format!(
         "{}.backup",
         output_path

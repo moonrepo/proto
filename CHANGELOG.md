@@ -29,6 +29,11 @@
 - Improved the performance of commands that load a plugin on Linux, including every shim.
   - The HTTP clients for downloading plugins from a registry are no longer created when the plugin is already cached. Creating them loaded the system's certificates each time.
   - glibc and musl are now detected by looking for their dynamic loader, instead of running `ldd --version`, which is a shell script on glibc systems. `ldd` is still used when neither, or both, are found.
+- Reduced the amount of file system calls for every command, especially `proto activate`, `proto run`, and shims.
+  - Config files are only opened, instead of also being checked for up to 2 times in every parent directory. Lockfiles that a config doesn't enable are no longer checked for either.
+  - Checking whether a config is trusted lists the trust records once, instead of checking for a record in every parent directory, and for every config.
+  - When a tool was last used (for `proto clean`) is now written at most once per hour, instead of every time it runs, and on every prompt.
+  - Files left behind by previous versions of proto are no longer looked for by `proto activate`, `proto bin`, `proto exec`, `proto run`, and shims. Other commands still remove them.
 - Commands that check for a new version of proto (like `status` and `install`) now only test for an internet connection when a check is due, which is every 12 hours, instead of every time.
 
 #### 🐞 Fixes

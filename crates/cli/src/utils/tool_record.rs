@@ -18,6 +18,8 @@ pub struct ToolRecord {
     pub detected_source: Option<PathBuf>,
     pub detected_version: Option<ToolSpec>,
     pub installed_versions: Vec<VersionSpec>,
+    /// The version that the current command already checked is installed.
+    pub known_installed: Option<VersionSpec>,
     pub local_aliases: BTreeMap<String, ToolSpec>,
     pub remote_aliases: BTreeMap<String, ToolSpec>,
     pub remote_versions: Vec<VersionSpec>,
@@ -43,6 +45,7 @@ impl ToolRecord {
             local_aliases: BTreeMap::default(),
             remote_aliases: BTreeMap::default(),
             installed_versions: versions,
+            known_installed: None,
             remote_versions: vec![],
         }
     }
@@ -66,6 +69,14 @@ impl ToolRecord {
                 );
             }
         }
+    }
+
+    /// Return true if the version of the provided spec was already checked to be
+    /// installed, so that it doesn't have to be checked again with `is_installed`.
+    pub fn is_known_installed(&self, spec: &ToolSpec) -> bool {
+        self.known_installed
+            .as_ref()
+            .is_some_and(|v| Some(v) == spec.version.as_ref())
     }
 
     pub fn inherit_from_local(&mut self, config: &ProtoConfig) {

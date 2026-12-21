@@ -13,13 +13,15 @@ use crate::telemetry::MetricTimer;
 use crate::tool_context::ToolContext;
 use once_cell::sync::OnceCell;
 use proto_pdk_api::sort_paths_list;
+use rustc_hash::FxHashSet;
 use starbase_styles::color;
 use starbase_utils::dirs::home_dir;
+use starbase_utils::fs::{self, FsError};
 use starbase_utils::{envx, string_vec};
 use std::env;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 use system_env::{SystemDetails, SystemPlatform};
 use toml_edit::DocumentMut;
@@ -37,6 +39,7 @@ pub struct ProtoEnvironment {
     pub trust: TrustStore,
     pub working_dir: PathBuf,
 
+    created_dirs: Arc<Mutex<FxHashSet<PathBuf>>>,
     file_manager: Arc<OnceCell<ProtoFileManager>>,
     foreign_platform: bool,
     host_details: Arc<OnceCell<SystemDetails>>,
@@ -91,6 +94,7 @@ impl ProtoEnvironment {
             env_mode: env::var("PROTO_ENV").ok(),
             home_dir: home.to_owned(),
             otel_enabled: false,
+            created_dirs: Arc::default(),
             file_manager: Arc::new(OnceCell::new()),
             foreign_platform: false,
             host_details: Arc::new(OnceCell::new()),
@@ -237,6 +241,24 @@ impl ProtoEnvironment {
         paths
     }
 
+    /// Create the directories of all virtual paths, as a plugin can't be loaded when one
+    /// doesn't exist. Each directory is only checked for the first plugin.
+    pub(crate) fn create_virtual_path_dirs(
+        &self,
+        paths: &[(PathBuf, PathBuf)],
+    ) -> Result<(), FsError> {
+        let mut created = self.created_dirs.lock().unwrap_or_else(|e| e.into_inner());
+
+        for (host, _) in paths {
+            if !created.contains(host) {
+                fs::create_dir_all(host)?;
+                created.insert(host.to_owned());
+            }
+        }
+
+        Ok(())
+    }
+
     pub fn load_config(&self) -> Result<&ProtoConfig, ProtoConfigError> {
         self.load_config_with_mode(self.config_mode)
     }
@@ -266,14 +288,7 @@ impl ProtoEnvironment {
     /// Return true if the config at the provided path is owned by the user, and
     /// never requires trust. Only the user and global configs are.
     pub fn is_config_owned_by_user(&self, config_path: &Path) -> bool {
-        config_path.parent().is_some_and(|dir| {
-            dir == self.home_dir
-                || dir == self.store.dir
-                || self.get_home_dirs().iter().any(|home| dir == home)
-                || with_resolved_dir(&self.store.dir)
-                    .iter()
-                    .any(|store| dir == store)
-        })
+        UserDirs::new(self).owns_config(config_path)
     }
 
     /// Update a config file through its document, like [`ProtoConfig::update_document`].
@@ -480,14 +495,18 @@ impl ProtoEnvironment {
     #[instrument(skip_all)]
     pub fn load_file_manager(&self) -> Result<&ProtoFileManager, ProtoConfigError> {
         self.file_manager.get_or_try_init(|| {
+            let user_dirs = UserDirs::new(self);
+
             // Don't traverse passed the home directory,
             // but only if working directory is within it!
             let end_dir = if self.working_dir.starts_with(&self.home_dir) {
                 Some(self.home_dir.clone())
             } else {
-                self.get_home_dirs()
-                    .into_iter()
+                user_dirs
+                    .get_home_dirs()
+                    .iter()
                     .find(|home| self.working_dir.starts_with(home))
+                    .cloned()
             };
 
             let mut manager = ProtoFileManager::load(
@@ -498,14 +517,15 @@ impl ProtoEnvironment {
 
             // Always load the proto home/root config last
             let path = self.store.dir.join(PROTO_CONFIG_NAME);
+            let config = ProtoConfig::parse_if_exists(&path, true)?;
 
             manager.entries.push(ProtoDirEntry {
                 path: self.store.dir.clone(),
                 location: PinLocation::Global,
                 configs: vec![ProtoConfigFile {
-                    exists: path.exists(),
+                    exists: config.is_some(),
+                    config: ProtoConfig::resolve_paths(config.unwrap_or_default(), &path)?,
                     path,
-                    config: ProtoConfig::load_from(&self.store.dir, true)?,
                     locked: false,
                     trust: TrustState::NotRequired,
                     sensitive: vec![],
@@ -521,7 +541,7 @@ impl ProtoEnvironment {
             // Remove security-sensitive settings from untrusted configs, once
             // the trust settings of the user's own configs have been applied
             manager.apply_trust(&self.trust, &self.home_dir, |path| {
-                self.is_config_owned_by_user(path)
+                user_dirs.owns_config(path)
             });
 
             Ok(manager)
@@ -557,6 +577,7 @@ impl ProtoEnvironment {
             test_only: self.test_only,
             trust: self.trust.clone(),
             working_dir: self.working_dir.clone(),
+            created_dirs: Arc::default(),
             file_manager: Arc::new(OnceCell::new()),
             foreign_platform: self.foreign_platform,
             host_details: self.host_details.clone(),
@@ -589,6 +610,43 @@ impl fmt::Debug for ProtoEnvironment {
     }
 }
 
+/// The home and store directories, whose configs are owned by the user. Symlinks are only
+/// resolved when a config isn't directly within either, and once for all configs that are
+/// checked. Don't keep this around, as the directories of the environment can be changed.
+struct UserDirs<'env> {
+    env: &'env ProtoEnvironment,
+    home_dirs: OnceCell<Vec<PathBuf>>,
+    store_dirs: OnceCell<Vec<PathBuf>>,
+}
+
+impl<'env> UserDirs<'env> {
+    fn new(env: &'env ProtoEnvironment) -> Self {
+        Self {
+            env,
+            home_dirs: OnceCell::new(),
+            store_dirs: OnceCell::new(),
+        }
+    }
+
+    fn get_home_dirs(&self) -> &[PathBuf] {
+        self.home_dirs.get_or_init(|| self.env.get_home_dirs())
+    }
+
+    fn get_store_dirs(&self) -> &[PathBuf] {
+        self.store_dirs
+            .get_or_init(|| with_resolved_dir(&self.env.store.dir))
+    }
+
+    fn owns_config(&self, config_path: &Path) -> bool {
+        config_path.parent().is_some_and(|dir| {
+            dir == self.env.home_dir
+                || dir == self.env.store.dir
+                || self.get_home_dirs().iter().any(|home| dir == home)
+                || self.get_store_dirs().iter().any(|store| dir == store)
+        })
+    }
+}
+
 /// Return the directory, followed by the directory with its symlinks resolved
 /// when it differs. Only resolved on Unix: on Windows, resolved paths are
 /// verbatim (`\\?\C:\`) and never match, and the working directory keeps
@@ -608,4 +666,32 @@ fn with_resolved_dir(dir: &Path) -> Vec<PathBuf> {
     }
 
     dirs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use starbase_sandbox::create_empty_sandbox;
+
+    #[test]
+    fn creates_virtual_path_dirs_once() {
+        let sandbox = create_empty_sandbox();
+        let env = ProtoEnvironment::new_testing(sandbox.path()).unwrap();
+        let dir = sandbox.path().join("one");
+        let paths = vec![(dir.clone(), "/one".into())];
+
+        env.create_virtual_path_dirs(&paths).unwrap();
+
+        assert!(dir.exists());
+
+        fs::remove_dir_all(&dir).unwrap();
+        env.clone().create_virtual_path_dirs(&paths).unwrap();
+
+        assert!(!dir.exists());
+
+        // Long-lived processes (like the MCP server) reload for each request
+        env.reload().create_virtual_path_dirs(&paths).unwrap();
+
+        assert!(dir.exists());
+    }
 }

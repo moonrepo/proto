@@ -128,6 +128,33 @@ timestamp after the offline check, so that being offline doesn't postpone the ne
 
 All _Measured_. Each is small, but they add up per tool and per prompt.
 
+Done, with these differences from the items below:
+
+- **B1**: `remove_disabled_lockfiles` counted missing files as removed, so it checks for them itself.
+  A config or manifest that can't be accessed is still treated as missing, like `exists()` did.
+- **B2**: directories are resolved once per load instead of once per `ProtoEnvironment`, as its
+  fields are public, and can be changed after it was created.
+- **B3**: the time is kept for an hour, not a day. With a day, `proto clean --days 1` could remove a
+  tool that was used 2 hours ago.
+- **B4**: executables are still checked twice per command, with 1 call each time instead of 2.
+  Keeping the result would skip the check after a reinstall in a long-lived process.
+- **B5**: leftovers are still removed by every command, except for `activate`, `bin`, `exec` and
+  `run`.
+
+Measured on macOS, from after phase 1 to after phase 2. Wasmtime's cache files are excluded, as it
+scans its cache from time to time, which varies by up to 100 calls.
+
+| Command                             | Before | After | Saved |
+| ----------------------------------- | -----: | ----: | ----: |
+| `proto bin node`                    |    164 |   146 |    18 |
+| `proto run node`                    |    169 |   141 |    28 |
+| `proto run node`, trust scenario    |    296 |   193 |   103 |
+| `proto run npm`                     |    288 |   243 |    45 |
+| `proto install node`                |    274 |   252 |    22 |
+| `proto activate zsh --export`       |    450 |   386 |    64 |
+| `proto exec --tools-from-config`    |    459 |   382 |    77 |
+| `proto status`                      |  1,485 | 1,394 |    91 |
+
 ### B1. Config discovery stats each path up to 3 times
 
 42 calls to about 29, for 5 directories and the global config. `PROTO_ENV` adds a second set of
@@ -182,9 +209,6 @@ result, and replace `exists()` plus `is_executable()` with 1 metadata call.
 | `run.rs:512` and `exec_workflow.rs:598`                       | Check `is_installed` once, and pass the result on          | 2 per run      |
 | `crates/cli/src/workflows/exec_workflow.rs:75`                | Skip `exists()` for a path that was already added          | 1 per tool     |
 | `crates/core/src/tool_manifest.rs:144`                        | Drop `exists()`, and treat "not found" as an empty manifest | 1 per tool    |
-
-Estimate after phase 2 on macOS: `run node` from 206 to about 175, and `activate` from 589 to about
-520.
 
 ## Phase 3: larger changes
 

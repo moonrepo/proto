@@ -11,6 +11,7 @@ use proto_shim::{get_exe_file_name, get_shim_file_name};
 use serde::Serialize;
 use starbase_utils::{fs, path};
 use std::env;
+use std::fs::DirEntry;
 use std::path::{Component, Path, PathBuf};
 use tracing::{debug, instrument};
 use version_spec::VersionSpec;
@@ -128,8 +129,8 @@ impl<'tool> Locator<'tool> {
 
             let path = self.product_dir.join(path::normalize_separators(exe_path));
 
-            if config.update_perms && path.exists() && !fs::is_executable(&path) {
-                fs::update_perms(&path, None)?;
+            if config.update_perms {
+                ensure_executable(&path)?;
             }
 
             if config.primary {
@@ -422,16 +423,18 @@ impl<'tool> Locator<'tool> {
 
         let globals_dirs = self.locate_globals_dirs().await?;
         let mut found_dir = None;
+        let mut found_exists = false;
 
         for dir in &globals_dirs {
-            if !dir.exists() {
-                continue;
-            }
-
             // Don't use starbase as it collects all files
-            if std::fs::read_dir(dir).is_ok_and(|list| {
+            let list = std::fs::read_dir(dir);
+
+            // Applies to the last entry when none are usable
+            found_exists = list.is_ok();
+
+            if list.is_ok_and(|list| {
                 list.into_iter()
-                    .any(|entry| entry.is_ok_and(|en| en.path().is_file()))
+                    .any(|entry| entry.is_ok_and(|entry| is_file_entry(&entry)))
             }) {
                 debug!(
                     tool = self.tool.context.as_str(), dir = ?dir,
@@ -456,7 +459,7 @@ impl<'tool> Locator<'tool> {
         }
 
         // Ensure directory exists as some tools require it
-        if let Some(dir) = &found_dir {
+        if !found_exists && let Some(dir) = &found_dir {
             let _ = fs::create_dir_all(dir);
         }
 
@@ -641,6 +644,33 @@ fn is_file_name(name: &str) -> bool {
         && components.next().is_none()
 }
 
+/// Make a file executable if it isn't already. Files that don't exist are ignored.
+#[cfg(unix)]
+fn ensure_executable(path: &Path) -> Result<(), ProtoLocateError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 == 0)
+    {
+        fs::update_perms(path, None)?;
+    }
+
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn ensure_executable(_path: &Path) -> Result<(), ProtoLocateError> {
+    Ok(())
+}
+
+/// Return true if the directory entry is a file, or a symlink to
+/// one. The type of an entry is known without another file check.
+fn is_file_entry(entry: &DirEntry) -> bool {
+    entry
+        .file_type()
+        .is_ok_and(|ty| ty.is_file() || ty.is_symlink() && entry.path().is_file())
+}
+
 /// Return true if the name is one of proto's own binaries. They're compared
 /// ignoring case, as file systems on macOS and Windows do.
 fn is_reserved_name(name: &str) -> bool {
@@ -692,6 +722,62 @@ fn expand_home_dir(dir: &str, home_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use starbase_sandbox::create_empty_sandbox;
+
+    #[cfg(unix)]
+    #[test]
+    fn makes_files_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("none", "");
+        sandbox.create_file("some", "");
+
+        let get_mode = |name: &str| {
+            std::fs::metadata(sandbox.path().join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+
+        for (name, mode, expected) in [("none", 0o644, 0o755), ("some", 0o700, 0o700)] {
+            let file = sandbox.path().join(name);
+
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            ensure_executable(&file).unwrap();
+
+            assert_eq!(get_mode(name), expected, "{name}");
+        }
+
+        ensure_executable(&sandbox.path().join("missing")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detects_files_and_links_to_files() {
+        use std::os::unix::fs::symlink;
+
+        let sandbox = create_empty_sandbox();
+        let dir = sandbox.path().join("bin");
+        sandbox.create_file("bin/file", "");
+        sandbox.create_file("bin/dir/file", "");
+
+        // Global packages are often links
+        symlink(dir.join("file"), dir.join("file-link")).unwrap();
+        symlink(dir.join("dir"), dir.join("dir-link")).unwrap();
+        symlink(dir.join("missing"), dir.join("broken-link")).unwrap();
+
+        let mut files = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(is_file_entry)
+            .map(|entry| entry.file_name())
+            .collect::<Vec<_>>();
+        files.sort();
+
+        assert_eq!(files, ["file", "file-link"]);
+    }
 
     #[test]
     fn accepts_file_names() {

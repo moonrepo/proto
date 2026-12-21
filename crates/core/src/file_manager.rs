@@ -278,8 +278,9 @@ pub struct ProtoFileManager {
     // in which they were enabled
     locks: BTreeMap<PathBuf, Arc<RwLock<ProtoLock>>>,
 
-    // Lockfiles that exist without their config enabling them,
-    // which only explicit flows that write lockfiles remove
+    // Paths of lockfiles that their config doesn't enable, which only
+    // explicit flows that write lockfiles remove. Most don't exist, which
+    // isn't checked while loading, as every command and shim loads
     disabled_locks: Vec<PathBuf>,
 }
 
@@ -356,15 +357,17 @@ impl ProtoFileManager {
                 // within a lock, as a config read while it's being updated by
                 // another process would be empty, losing its settings
                 let config = if config_ignored {
-                    PartialProtoConfig::default()
+                    None
                 } else {
-                    ProtoConfig::parse(&config_path, true)?
+                    ProtoConfig::parse_if_exists(&config_path, true)?
                 };
+                let exists = config.is_some();
+                let config = config.unwrap_or_default();
                 let sensitive = get_sensitive_fields(&config)?;
 
                 let mut file = ProtoConfigFile {
                     config: ProtoConfig::resolve_paths(config, &config_path)?,
-                    exists: !config_ignored && config_path.exists(),
+                    exists,
                     path: config_path,
                     locked: false,
                     trust: TrustState::default(),
@@ -401,7 +404,7 @@ impl ProtoFileManager {
                     );
 
                     file.locked = true;
-                } else if !lock_ignored && lock_path.exists() {
+                } else if !lock_ignored {
                     disabled_locks.push(lock_path);
                 }
 
@@ -512,6 +515,10 @@ impl ProtoFileManager {
         let mut removed = 0;
 
         for path in &self.disabled_locks {
+            if !path.exists() {
+                continue;
+            }
+
             match fs::remove_file(path) {
                 Ok(_) => {
                     debug!(file = ?path, "Removed lockfile, as its config doesn't enable it");
@@ -684,6 +691,7 @@ impl ProtoFileManager {
         self.trust = store;
 
         let store = &self.trust;
+        let records = TrustRecordNames::default();
 
         for dir in &mut self.entries {
             if dir.location != PinLocation::Local {
@@ -695,7 +703,7 @@ impl ProtoFileManager {
                     continue;
                 }
 
-                if store.is_trusted(&file.path) {
+                if store.get_trust_source_with(&file.path, &records).is_some() {
                     file.trust = TrustState::Trusted;
 
                     continue;
@@ -832,6 +840,31 @@ mod tests {
     #[test]
     fn uses_own_configs_in_shared_dirs() {
         let sandbox = create_sandbox(0o777, &[(".prototools", "invalid = [")]);
+
+        assert!(load(&sandbox, true).is_err());
+    }
+
+    // Like running as another user, in a directory of which a parent denies access
+    #[test]
+    fn ignores_configs_in_inaccessible_dirs() {
+        let sandbox = create_sandbox(0o000, &[]);
+
+        let result =
+            ProtoFileManager::load(sandbox.path().join("dir/inner"), Some(sandbox.path()), None);
+
+        std::fs::set_permissions(
+            sandbox.path().join("dir"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+
+        assert!(!get_config(&result.unwrap(), &sandbox).exists);
+    }
+
+    #[test]
+    fn errors_for_configs_that_cant_be_read() {
+        let sandbox = create_sandbox(0o755, &[]);
+        sandbox.create_file("dir/.prototools/file", "");
 
         assert!(load(&sandbox, true).is_err());
     }

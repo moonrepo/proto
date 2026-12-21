@@ -1,6 +1,6 @@
 use crate::config_error::ProtoConfigError;
 use crate::get_builtin_registry;
-use crate::helpers::{ENV_VAR_SUB, fast_map_clone};
+use crate::helpers::{ENV_VAR_SUB, fast_map_clone, is_missing_file};
 use crate::tool_context::ToolContext;
 use crate::tool_spec::ToolSpec;
 use dotenv::{EnvLoader, EnvSequence};
@@ -407,31 +407,42 @@ impl ProtoConfig {
     /// Parse and validate a config file, with its settings exactly as written.
     /// Use [`ProtoConfig::load`] to also resolve the file paths within it.
     pub fn parse(path: &Path, with_lock: bool) -> Result<PartialProtoConfig, ProtoConfigError> {
-        if !path.exists() {
-            return Ok(PartialProtoConfig::default());
-        }
+        Ok(Self::parse_if_exists(path, with_lock)?.unwrap_or_default())
+    }
 
-        debug!(file = ?path, "Loading {}", PROTO_CONFIG_NAME);
-
+    /// Like [`ProtoConfig::parse`], but returns `None` if the file doesn't exist. Most
+    /// directories don't have a config, so only open the file, without checking for it.
+    pub(crate) fn parse_if_exists(
+        path: &Path,
+        with_lock: bool,
+    ) -> Result<Option<PartialProtoConfig>, ProtoConfigError> {
         // A config is rewritten in place within an exclusive lock (see
         // `update_document`), so a shared lock waits for that to finish,
         // instead of reading a truncated file. On file systems that don't
         // support locking (like some network mounts), read it without a lock,
         // instead of failing every command and shim
-        let config_content = if with_lock {
+        let result = if with_lock {
             match fs::read_file_with_lock(path) {
                 Err(FsError::Lock { error, .. }) => {
                     debug!(file = ?path, "Unable to lock config, reading it without: {error}");
 
-                    fs::read_file(path)?
+                    fs::read_file(path)
                 }
-                result => result?,
+                result => result,
             }
         } else {
-            fs::read_file(path)?
+            fs::read_file(path)
         };
 
-        Self::parse_content(config_content, path)
+        let config_content = match result {
+            Ok(content) => content,
+            Err(error) if is_missing_file(path, &error) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+
+        debug!(file = ?path, "Loading {}", PROTO_CONFIG_NAME);
+
+        Self::parse_content(config_content, path).map(Some)
     }
 
     /// Parse and validate the content of a config file, with its settings exactly

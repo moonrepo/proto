@@ -4,14 +4,16 @@ use crate::config::{
 };
 use crate::config_error::ProtoConfigError;
 use crate::tool_context::ToolContext;
-use rustc_hash::FxHashMap;
+use once_cell::unsync::OnceCell;
+use rustc_hash::{FxHashMap, FxHashSet};
 use schematic::derive_enum;
 use serde::{Deserialize, Serialize};
 use starbase_utils::json::{self, JsonError, JsonValue};
 use starbase_utils::{fs, hash};
 use std::collections::BTreeMap;
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tracing::{debug, trace, warn};
@@ -284,6 +286,43 @@ struct TrustRecord {
     path: PathBuf,
 }
 
+/// The file names of all trust records, which are only listed once. A config may be trusted by
+/// a record for any of its parent directories, so this avoids checking the disk for each one.
+/// Trust can be changed at any time, so only use this for checks that are made at once.
+#[derive(Default)]
+pub(crate) struct TrustRecordNames {
+    // `None` when the directory can't be listed
+    names: OnceCell<Option<FxHashSet<OsString>>>,
+}
+
+impl TrustRecordNames {
+    /// Return false if the record doesn't exist. When it's unknown,
+    /// returns true, so that the record is read instead.
+    fn may_contain(&self, record_path: &Path) -> bool {
+        let (Some(dir), Some(name)) = (record_path.parent(), record_path.file_name()) else {
+            return true;
+        };
+
+        self.names
+            .get_or_init(|| {
+                match std::fs::read_dir(dir).and_then(|entries| {
+                    entries
+                        .map(|entry| entry.map(|entry| entry.file_name()))
+                        .collect::<io::Result<_>>()
+                }) {
+                    Ok(names) => Some(names),
+                    // Nothing has been trusted yet
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        Some(FxHashSet::default())
+                    }
+                    Err(_) => None,
+                }
+            })
+            .as_ref()
+            .is_none_or(|names| names.contains(name))
+    }
+}
+
 /// Determines which config files are trusted. A config is trusted when the
 /// user has trusted the file itself or a directory it's within (with
 /// `proto trust`), when it's within a directory listed in
@@ -392,6 +431,16 @@ impl TrustStore {
 
     /// Return why the provided config file is trusted, or `None` if it's not.
     pub fn get_trust_source(&self, config_path: &Path) -> Option<TrustSource> {
+        self.get_trust_source_with(config_path, &TrustRecordNames::default())
+    }
+
+    /// Like [`TrustStore::get_trust_source`], but for checking
+    /// multiple config files at once, with the same list of records.
+    pub(crate) fn get_trust_source_with(
+        &self,
+        config_path: &Path,
+        records: &TrustRecordNames,
+    ) -> Option<TrustSource> {
         if self.trust_all {
             trace!(config = ?config_path, "Trusting config as all configs are trusted (CI)");
 
@@ -438,7 +487,7 @@ impl TrustStore {
         }
 
         // The file itself may be trusted
-        if self.has_record(&config_path) {
+        if self.has_record(&config_path, records) {
             trace!(config = ?config_path, "Trusting config as the file is trusted");
 
             return Some(TrustSource::Record(config_path));
@@ -448,7 +497,7 @@ impl TrustStore {
         let mut current = config_path.parent();
 
         while let Some(dir) = current {
-            if self.has_record(dir) {
+            if self.has_record(dir, records) {
                 trace!(config = ?config_path, dir = ?dir, "Trusting config as its directory is trusted");
 
                 return Some(TrustSource::Record(dir.to_owned()));
@@ -532,10 +581,10 @@ impl TrustStore {
         Ok(pruned)
     }
 
-    fn has_record(&self, path: &Path) -> bool {
+    fn has_record(&self, path: &Path, records: &TrustRecordNames) -> bool {
         let record_path = self.get_record_path(path);
 
-        if !record_path.exists() {
+        if !records.may_contain(&record_path) || !record_path.exists() {
             return false;
         }
 
@@ -1059,6 +1108,48 @@ node = "20"
             store.trust(&sandbox.path().join("a")).unwrap();
 
             assert!(store.is_trusted(&sandbox.path().join("a/.prototools")));
+        }
+
+        #[test]
+        fn lists_records_once_for_the_same_checks() {
+            let sandbox = create_empty_sandbox();
+            let store = create_store(sandbox.path());
+            let config = sandbox.path().join("repo/.prototools");
+            sandbox.create_file("repo/.prototools", "");
+
+            let records = TrustRecordNames::default();
+
+            assert_eq!(store.get_trust_source_with(&config, &records), None);
+
+            store.trust(&sandbox.path().join("repo")).unwrap();
+
+            assert_eq!(store.get_trust_source_with(&config, &records), None);
+            assert!(store.is_trusted(&config));
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn trusts_when_records_cant_be_listed() {
+            use std::os::unix::fs::PermissionsExt;
+
+            let sandbox = create_empty_sandbox();
+            let store = create_store(sandbox.path());
+            let config = sandbox.path().join("repo/.prototools");
+            sandbox.create_file("repo/.prototools", "");
+            sandbox.create_file("other/.prototools", "");
+
+            store.trust(&sandbox.path().join("repo")).unwrap();
+
+            // Files can be read by name, but not listed
+            std::fs::set_permissions(&store.dir, std::fs::Permissions::from_mode(0o311)).unwrap();
+
+            let trusted = store.is_trusted(&config);
+            let other_trusted = store.is_trusted(&sandbox.path().join("other/.prototools"));
+
+            std::fs::set_permissions(&store.dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            assert!(trusted);
+            assert!(!other_trusted);
         }
 
         #[test]
