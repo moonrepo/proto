@@ -12,9 +12,9 @@ rust-version = "1.89.0"
 all-features = true
 
 [dependencies]
-proto_core = { version = "0.65.1", path = "../core" }
-proto_pdk_api = { version = "0.37.0", path = "../pdk-api" }
-warpgate = { version = "0.39.1", path = "../warpgate" }
+proto_core = { version = "0.65.2", path = "../core" }
+proto_pdk_api = { version = "0.37.1", path = "../pdk-api" }
+warpgate = { version = "0.39.2", path = "../warpgate" }
 extism = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
