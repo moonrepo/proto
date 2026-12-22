@@ -9,7 +9,7 @@ use starbase_styles::color;
 use std::time::Instant;
 use tokio::runtime::Handle;
 use tracing::{instrument, trace};
-use warpgate::{HttpClient, WarpgateHttpClientError, host::HostData};
+use warpgate::{HttpClient, WarpgateHttpClientError, host::HostData, security::redact_input};
 
 /// Data passed to proto specific host functions.
 pub struct ProtoHostData {
@@ -90,7 +90,7 @@ fn load_tool_versions(
 
     trace!(
         plugin = &uuid,
-        input = %input_raw,
+        input = %redact_input(&input_raw, "headers"),
         source_type,
         source_url, override_used,
         "Calling host function {}",
@@ -156,7 +156,7 @@ fn load_tool_versions(
 
     trace!(
         plugin = &uuid,
-        input = %input_raw,
+        input = %redact_input(&input_raw, "headers"),
         source_type,
         source_url, override_used,
         "Called host function {} in {:?}",
@@ -271,7 +271,7 @@ fn load_tool_versions_from_index(
         }
 
         for (name, value) in input.headers.into_iter().flatten() {
-            request = request.header(name, value);
+            request = request.header(name, data.http_client.expand_env_vars(value));
         }
 
         let response = request

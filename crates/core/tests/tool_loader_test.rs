@@ -1029,6 +1029,44 @@ mod load_tool_from_locator {
             assert!(requests.lock().unwrap()[0].contains("authorization: bearer secret"));
         }
 
+        // https://github.com/moonrepo/proto/issues/1204
+        #[tokio::test(flavor = "multi_thread")]
+        async fn expands_env_vars_in_headers() {
+            // Unique to this test, so doesn't conflict with other threads
+            unsafe { std::env::set_var("PROTO_TEST_VERSIONS_TOKEN", "from-env") };
+
+            let sandbox = create_empty_sandbox();
+            let (index_url, requests) = spawn_recording_http_server(r#"[{"version":"v1.0.0"}]"#);
+            let tool = load_tool(create_proto(sandbox.path())).await;
+
+            let output = load_output(
+                &tool,
+                LoadToolVersionsInput::Index {
+                    url: index_url,
+                    version_key: None,
+                    headers: [
+                        (
+                            "Authorization".into(),
+                            "Bearer ${PROTO_TEST_VERSIONS_TOKEN}".into(),
+                        ),
+                        ("X-Unset".into(), "${PROTO_TEST_VERSIONS_UNSET}".into()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                    include_body: false,
+                },
+            )
+            .await;
+
+            assert_eq!(output.versions, ["v1.0.0"]);
+
+            // Requests are recorded in lowercase
+            let requests = requests.lock().unwrap();
+
+            assert!(requests[0].contains("authorization: bearer from-env\r\n"));
+            assert!(requests[0].contains("x-unset: ${proto_test_versions_unset}\r\n"));
+        }
+
         #[tokio::test(flavor = "multi_thread")]
         async fn doesnt_send_headers_or_return_body_for_a_configured_index() {
             let sandbox = create_empty_sandbox();
