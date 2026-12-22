@@ -64,7 +64,18 @@
           env.OPENSSL_NO_VENDOR = "1";
         };
 
-        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+        # Crane replaces the sources of workspace crates with stubs when building
+        # dependencies, but `system_env` is patched in `Cargo.toml` to the workspace
+        # crate, and is used by a dependency (`starbase_process`), so keep its source.
+        cargoArtifacts = craneLib.buildDepsOnly (
+          commonArgs
+          // {
+            extraDummyScript = ''
+              rm -rf $out/crates/system-env
+              cp -r --no-preserve=mode ${./crates/system-env} $out/crates/system-env
+            '';
+          }
+        );
         proto = craneLib.buildPackage (
           commonArgs
           // {
