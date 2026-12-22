@@ -62,7 +62,7 @@ pub(crate) fn redact_map(map: &FxHashMap<String, String>) -> FxHashMap<&str, &st
 
 /// Return a host function's raw JSON input to log, with the values
 /// of an object field (like `env` or `headers`) redacted.
-pub(crate) fn redact_input(input: &str, field: &str) -> String {
+pub fn redact_input(input: &str, field: &str) -> String {
     let Ok(mut input) = serde_json::from_str::<serde_json::Value>(input) else {
         return REDACTED.into();
     };

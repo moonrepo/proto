@@ -22,6 +22,13 @@
 - [Zig](https://github.com/moonrepo/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/moonrepo/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
+## Unreleased
+
+#### 🐞 Fixes
+
+- Fixed environment variables (`${VAR}`) in HTTP headers not being expanded when a plugin loads versions, a regression in v0.64. For example, a private `registry-url` for npm, pnpm, or yarn, with `_authToken=${NPM_TOKEN}` in `.npmrc`, failed with a 401. [#1204](https://github.com/moonrepo/proto/issues/1204)
+- Fixed credentials in HTTP headers being included in trace logs when a plugin loads versions.
+
 ## 0.65.1
 
 #### 🚀 Updates

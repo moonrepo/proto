@@ -26,7 +26,8 @@ api_enum!(
             version_key: Option<String>,
 
             /// HTTP headers to send with the request. Only sent to this URL,
-            /// not to an index URL configured by the user.
+            /// not to an index URL configured by the user. Environment variables
+            /// in values, in the form of `${VAR}`, are expanded on the host.
             #[serde(default, skip_serializing_if = "FxHashMap::is_empty")]
             headers: FxHashMap<String, String>,
 
