@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 2 of 8 steps done
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 3 of 8 steps done
 
 ## Goal
 
@@ -121,6 +121,11 @@ in the record, and B5 asks for expired keys to be rejected.
 - **Labelled entries**: a checksum file entry that names an algorithm we don't support, or one that
   doesn't fit the length of its hash, is ignored. SHA3-256 would otherwise be read as sha256.
 - **Extension case**: extensions of checksum files are matched in any case, such as `.SHA256`.
+- **Incomplete verifiers**: `verify_subject` errors for an empty list, or when a material or nested
+  verifier that was declared is missing, so that a mistake in the caller can't pass a download.
+- **GPG key errors**: a keyring where every certificate is unusable is an invalid public key, not
+  "no key matched". Errors for keys use a fixed message, as pgp's text can contain parts of the key.
+- **Text-mode GPG signatures**: accepted, as before, though they ignore differences in line endings.
 
 ## API shape
 
@@ -384,6 +389,12 @@ A signature and key pair passes when the signature verifies cryptographically an
 below accepts it. Verification passes when any pair passes. When none does, report the policy
 error of the first pair that verified cryptographically, otherwise "no key matched".
 
+Replace step 3's use of `verify_bindings`, which treats every signature on a user ID as a
+self-signature, so that one certification by somebody else, common in keys from a keyserver,
+disqualifies the whole certificate. Ignore signatures that don't verify under the certificate's own
+primary key. The primary key is a candidate when at least one self-signature remains, and a subkey
+when a valid binding signature remains, including its back-signature when it has the signing flag.
+
 Key properties come from the key's newest valid self-signature: for a subkey, its binding
 signature; for a primary key, its direct-key signature, or else the self-signature on its primary
 user ID. For a subkey, the primary key's revocation and expiry apply as well.
@@ -417,8 +428,11 @@ impractical, commit small armored fixtures made with `gpg` under
 **Verify:** `cargo nextest run -p proto_core verify`. One test per policy, rejected by default and
 accepted with its option: an authentication-only subkey, an RSA key signing with SHA-1, a
 fingerprint not in the list, a revoked key, and an expired key under each `expiry` value. A key
-with no key-flags subpacket is accepted. A cleartext-signed manifest verifies, and a hash placed
-outside the signed body is not accepted.
+with no key-flags subpacket is accepted. A certificate that is also certified by another key still
+verifies, and a subkey whose only binding is by another key doesn't. A cleartext-signed manifest
+verifies, and a hash placed outside the signed body is not accepted. Both Swift release keys, in
+`tools/swift/src/keys` of the plugins repo, are usable under the default policy; check this by hand
+if they aren't copied in.
 
 ### 5. Read lock records tolerantly and compare by the record's algorithm
 
@@ -492,13 +506,15 @@ Rewrite `prepare_prebuilt` after the archive download:
 2. Download each source with the same downloader and `http_headers` as today, into `temp_dir`
    under `resolve_file_name(name, url)`. If that path is already taken by the archive or another
    file, save it under `temp_dir/verify-<n>/` instead. Emit `InstallPhase::Verify { url, file }`
-   and record the `download_checksum` step for each. Read the file into a `Material`. A failed
-   download fails the install.
+   and record the `download_checksum` step for each. Read the file into a `Material`. Inline
+   sources become one too, as `verify_subject` requires a material for every `sources()` entry,
+   with the same role and in the same order. A failed download fails the install.
 3. In one `tokio::task::spawn_blocking`, call `verify_subject`, then take the subject's digest in
    `lock_algorithm`, which is usually already cached. Map a join failure to `FailedJoin`. Record it
    as the `verify_checksum` step. Log `signers` at `debug`.
-4. With no verifiers, log at `debug` that the download is unverified, and compute the sha256 in
-   `spawn_blocking`, recorded as `generate_checksum`.
+4. With no verifiers, don't call `verify_subject`, as an empty list is an error. Log
+   at `debug` that the download is unverified, and compute the sha256 in `spawn_blocking`, recorded
+   as `generate_checksum`.
 5. Set `record.checksum` from that digest.
 
 Keep the plugin function for legacy output. When `verify` was empty, a legacy verifier was mapped,

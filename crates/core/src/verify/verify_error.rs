@@ -1,10 +1,15 @@
 use proto_pdk_api::{ChecksumAlgorithm, VerifierError};
 use starbase_styles::{Style, Stylize};
+use starbase_utils::fs::FsError;
 use std::io;
 use thiserror::Error;
 
 #[derive(Error, Debug, miette::Diagnostic)]
 pub enum ProtoVerifyError {
+    #[diagnostic(transparent)]
+    #[error(transparent)]
+    Fs(#[from] Box<FsError>),
+
     #[diagnostic(code(proto::verify::io))]
     #[error("Failed to read a file while verifying.")]
     Io {
@@ -77,7 +82,10 @@ pub enum ProtoVerifyError {
         file: String,
     },
 
-    #[diagnostic(code(proto::verify::no_matching_key))]
+    #[diagnostic(
+        code(proto::verify::no_matching_key),
+        help = "Is this download legitimate? Either the file has changed since it was signed, or it was signed with a key that the plugin does not list."
+    )]
     #[error(
         "The {kind} signature of {} does not match any of the public keys.",
         .file.style(Style::File),
@@ -112,6 +120,14 @@ pub enum ProtoVerifyError {
         .value.style(Style::Symbol),
     )]
     UnknownAlgorithm { value: String },
+
+    #[diagnostic(code(proto::verify::unresolved))]
+    #[error("Unable to verify {}, as {reason}.", .file.style(Style::File))]
+    Unresolved {
+        file: String,
+        /// What is missing, like "there are no verifiers".
+        reason: &'static str,
+    },
 }
 
 impl ProtoVerifyError {
@@ -120,6 +136,12 @@ impl ProtoVerifyError {
         Self::UnknownAlgorithm {
             value: get_algorithm_name(algorithm),
         }
+    }
+}
+
+impl From<FsError> for ProtoVerifyError {
+    fn from(error: FsError) -> ProtoVerifyError {
+        ProtoVerifyError::Fs(Box::new(error))
     }
 }
 
