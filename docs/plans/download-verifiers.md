@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 3 of 8 steps done
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 4 of 8 steps done
 
 ## Goal
 
@@ -126,6 +126,15 @@ in the record, and B5 asks for expired keys to be rejected.
 - **GPG key errors**: a keyring where every certificate is unusable is an invalid public key, not
   "no key matched". Errors for keys use a fixed message, as pgp's text can contain parts of the key.
 - **Text-mode GPG signatures**: accepted, as before, though they ignore differences in line endings.
+- **GPG back-signatures**: required for subkeys without key flags too, not only those with the
+  signing flag. We accept them as signers, so a certificate could otherwise claim another's subkey.
+- **GPG key properties**: read separately from the direct-key signature and then the primary user
+  ID, as a direct-key signature may omit flags or expiry. Signatures created at the same second use
+  the most restrictive value, as anyone can reorder them. A version 6 key must have a direct-key
+  signature, since removing it would hide its restrictions.
+- **GPG expiry boundary**: a key or signature has expired at the exact second it expires.
+- **Duplicate GPG certificates**: copies aren't merged, so a revoked copy doesn't affect another.
+  A plugin must replace the old copy of a key.
 
 ## API shape
 
@@ -415,9 +424,10 @@ user ID. For a subkey, the primary key's revocation and expiry apply as well.
   current time.
 
 Cleartext: with `format = "cleartext"` the subject's bytes are the signed message and there is no
-material. Parse with `CleartextSignedMessage::from_string`, which already rejects text outside the
-signed block, verify each of its signatures with the same candidates and policy, and return
-`signed_text()` as `trusted`. Step 3's checksum verifier then parses entries from that text and
+material. Parse with `CleartextSignedMessage::from_string`, verify each of its signatures with the
+same candidates and policy, and return `signed_text()` as `trusted`. The parser rejects text before
+and after the message, but accepts unsigned text between the body and the signature, and any armor
+header on the signature, so only `signed_text()` can be trusted. Step 3's checksum verifier then parses entries from that text and
 never from the raw file.
 
 pgp's key builder has no option for expiry or revocation, so the expired and revoked test keys

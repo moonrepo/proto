@@ -35,8 +35,8 @@ pub(super) fn verify_checksum(
             trusted = trusted.or(outcome.trusted);
         }
 
-        // Only parse what was verified. Without a trusted part,
-        // that's everything the nested verifiers have read.
+        // Only parse what was verified. Without a trusted part, that's everything the nested
+        // verifiers have read. There's at most one, as only one may be a cleartext message.
         let manifest = match trusted {
             Some(contents) => ChecksumManifest::parse(&file.name, &contents),
             None => ChecksumManifest::parse(&file.name, &file.bytes()?),
@@ -66,7 +66,9 @@ mod tests {
     use super::super::minisign::tests::{MINISIGN_KEY, MINISIGN_SIGNATURE};
     use super::super::{Verified, verify_subject};
     use super::*;
-    use proto_pdk_api::{Checksum, ChecksumAlgorithm, Verifier, VerifierError};
+    use proto_pdk_api::{
+        Checksum, ChecksumAlgorithm, GpgSignatureFormat, GpgVerifier, Verifier, VerifierError,
+    };
 
     const CONTENTS: &[u8] = b"proto checksum verification test";
 
@@ -118,6 +120,18 @@ mod tests {
                 name: "checksums.txt.sig".into(),
                 bytes: signature,
             }],
+            nested: vec![],
+        }
+    }
+
+    fn gpg_cleartext(key: &TestKey) -> ResolvedVerifier {
+        ResolvedVerifier {
+            verifier: Verifier::Gpg(GpgVerifier {
+                format: GpgSignatureFormat::Cleartext,
+                public_keys: vec![key.armored_public()],
+                ..Default::default()
+            }),
+            materials: vec![],
             nested: vec![],
         }
     }
@@ -370,6 +384,142 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn verifies_cleartext_signed_checksum_file() {
+        let key = create_key(1);
+        let contents = key.sign_cleartext(&format!(
+            "{}  other.tar.gz\n{}  tool.tar.gz\n",
+            "a".repeat(64),
+            sha256()
+        ));
+
+        for contents in [contents.clone(), contents.replace('\n', "\r\n")] {
+            let result = verify(checksum_file(
+                ChecksumVerifier::default(),
+                &contents,
+                vec![gpg_cleartext(&key)],
+            ))
+            .unwrap();
+
+            assert_eq!(result.signers, vec![key.subkey_fingerprint()]);
+            assert_eq!(result.lock_algorithm, ChecksumAlgorithm::Sha256);
+        }
+
+        let contents = key.sign_cleartext(&format!("{}  tool.tar.gz\n", "a".repeat(64)));
+
+        assert!(matches!(
+            verify(checksum_file(
+                ChecksumVerifier::default(),
+                contents,
+                vec![gpg_cleartext(&key)],
+            )),
+            Err(ProtoVerifyError::MismatchedHash { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_hash_outside_of_cleartext_message() {
+        let key = create_key(1);
+        let contents = key.sign_cleartext(&format!("{}  other.tar.gz\n", "a".repeat(64)));
+        let entry = format!("{}  tool.tar.gz\n", sha256());
+
+        for contents in [format!("{entry}{contents}"), format!("{contents}{entry}")] {
+            assert!(matches!(
+                verify(checksum_file(
+                    ChecksumVerifier::default(),
+                    contents,
+                    vec![gpg_cleartext(&key)],
+                )),
+                Err(ProtoVerifyError::InvalidMaterial { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn only_parses_signed_text_of_cleartext_message() {
+        const SIGNATURE_BEGIN: &str = "-----BEGIN PGP SIGNATURE-----\n";
+
+        let key = create_key(1);
+        let contents = key.sign_cleartext(&format!("{}  other.tar.gz\n", "a".repeat(64)));
+
+        // Neither is signed, but our dependency accepts both
+        for unsigned in [
+            // An armor header that looks like `Get-FileHash` output
+            format!("{SIGNATURE_BEGIN}Hash: {}\n", sha256()),
+            // Text between the message and signature
+            format!(
+                "-----END-----\n{}  tool.tar.gz\n{SIGNATURE_BEGIN}",
+                sha256()
+            ),
+        ] {
+            let contents = contents.replace(SIGNATURE_BEGIN, &unsigned);
+            let verify_nested = |nested| {
+                verify(checksum_file(
+                    ChecksumVerifier::default(),
+                    &contents,
+                    nested,
+                ))
+            };
+            let detached = || gpg(&key, key.sign(contents.as_bytes()));
+            let cleartext = || gpg_cleartext(&key);
+
+            // Everything is parsed for these
+            verify_nested(vec![]).unwrap();
+            verify_nested(vec![detached()]).unwrap();
+
+            // But not for these, even when another verifier passes for the entire file
+            for nested in [
+                vec![cleartext()],
+                vec![cleartext(), detached()],
+                vec![detached(), cleartext()],
+            ] {
+                assert!(matches!(
+                    verify_nested(nested),
+                    Err(ProtoVerifyError::MissingEntry { .. })
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn requires_every_verifier_of_cleartext_message() {
+        let key = create_key(1);
+        let contents = key.sign_cleartext(&format!("{}  tool.tar.gz\n", sha256()));
+        let good = || gpg(&key, key.sign(contents.as_bytes()));
+        let bad = || gpg(&key, key.sign(b"other"));
+        let verify_nested = |nested| {
+            verify(checksum_file(
+                ChecksumVerifier::default(),
+                &contents,
+                nested,
+            ))
+        };
+
+        for nested in [
+            vec![good(), gpg_cleartext(&key)],
+            vec![gpg_cleartext(&key), good()],
+        ] {
+            assert_eq!(verify_nested(nested).unwrap().signers.len(), 2);
+        }
+
+        for nested in [
+            vec![bad(), gpg_cleartext(&key)],
+            vec![gpg_cleartext(&key), bad()],
+            vec![good(), gpg_cleartext(&create_key(10))],
+        ] {
+            assert!(matches!(
+                verify_nested(nested),
+                Err(ProtoVerifyError::NoMatchingKey { .. })
+            ));
+        }
+
+        // Only one can decide what is parsed
+        assert!(matches!(
+            verify_nested(vec![gpg_cleartext(&key), gpg_cleartext(&key)]),
+            Err(ProtoVerifyError::InvalidVerifier { .. })
+        ));
     }
 
     #[test]
