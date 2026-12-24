@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 1 of 8 steps done
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 2 of 8 steps done
 
 ## Goal
 
@@ -118,6 +118,9 @@ in the record, and B5 asks for expired keys to be rejected.
 - **Chained constructor**: `ChecksumVerifier::from_url(url)` was added while building, because
   `signed_by` is on that struct and `Verifier::checksum_url` returns the enum, so the two couldn't
   be chained.
+- **Labelled entries**: a checksum file entry that names an algorithm we don't support, or one that
+  doesn't fit the length of its hash, is ignored. SHA3-256 would otherwise be read as sha256.
+- **Extension case**: extensions of checksum files are matched in any case, such as `.SHA256`.
 
 ## API shape
 
@@ -538,8 +541,9 @@ verifier file is requested. A TOML test in `crates/core` parses `[[verify]]` wit
 
 **Files:** `crates/pdk-api/src/api/checksum.rs`, `crates/pdk-api/src/api/verify.rs`,
 `crates/pdk-api/tests/checksum_test.rs`, `crates/core/src/lockfile.rs`,
-`crates/core/src/verify/digest.rs`, `crates/core/src/verify/legacy.rs`,
-`crates/core/src/verify/checksum.rs`, `crates/cli/tests/install_one_lockfile_test.rs`,
+`crates/core/src/verify/digest.rs`, `crates/core/src/verify/manifest.rs`,
+`crates/core/src/verify/legacy.rs`, `crates/core/src/verify/checksum.rs`,
+`crates/cli/tests/install_one_lockfile_test.rs`,
 `crates/cli/tests/install_all_lockfile_test.rs`
 
 Nothing constructs a key-based checksum after step 6. Remove `Checksum.key`,
@@ -547,8 +551,9 @@ Nothing constructs a key-based checksum after step 6. Remove `Checksum.key`,
 a `String`. Parsing does not validate the hash, as tests rely on values like `sha256:invalid`.
 `gpg:` and `minisign:` strings now fail with `UnsupportedAlgorithm`, which the deserializer from
 step 5 already turns into no checksum; remove its explicit algorithm check. `Checksum` keeps `Eq`.
-Remove the unknown-algorithm arms added in step 2, and update the places that read `hash` as an
-`Option` (`Verifier::checksum`, `legacy.rs`, and the tests at
+Remove the unknown-algorithm arm in `Hasher::new`, the algorithm check at the top of
+`ChecksumManifest::lookup`, and their tests, all added in step 2. Update the places that read
+`hash` as an `Option` (`Verifier::checksum`, `verify_digest`, `legacy.rs`, and the tests at
 `install_one_lockfile_test.rs:841,851`).
 
 **Verify:** `just test`. `crates/pdk-api/tests/checksum_test.rs` asserts that `gpg:` and

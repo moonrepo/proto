@@ -25,6 +25,7 @@ mod tool_error;
 mod tool_manifest;
 mod tool_spec;
 pub mod utils;
+pub mod verify;
 mod version_resolver;
 
 pub use config::*;
