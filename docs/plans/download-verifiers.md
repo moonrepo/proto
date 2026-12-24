@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Approved
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 1 of 8 steps done
 
 ## Goal
 
@@ -114,6 +114,10 @@ in the record, and B5 asks for expired keys to be rejected.
   following AUDIT B3 and D5.
 - **`verify_checksum` function**: only called when the legacy fields were used and `verify` is
   empty. No official plugin exports it. Assumption.
+
+- **Chained constructor**: `ChecksumVerifier::from_url(url)` was added while building, because
+  `signed_by` is on that struct and `Verifier::checksum_url` returns the enum, so the two couldn't
+  be chained.
 
 ## API shape
 

@@ -66,3 +66,40 @@ fn parses_sha512() {
         Checksum::sha512("85d7de8e96b19a450d4cea0adc09f5bd6ab8a3bff4cfc164a1533f2099b136856ecbba8d1caf33fb738b78513ea34f751a5e30ca962f0072c70e93cded503880".into())
     );
 }
+
+#[test]
+fn parses_md5() {
+    let checksum = Checksum::from_str("md5:098f6bcd4621d373cade4e832627b4f6").unwrap();
+
+    assert_eq!(
+        checksum,
+        Checksum::md5("098f6bcd4621d373cade4e832627b4f6".into())
+    );
+    assert_eq!(checksum.to_string(), "md5:098f6bcd4621d373cade4e832627b4f6");
+}
+
+#[test]
+fn parses_sha1() {
+    let checksum = Checksum::from_str("sha1:a94a8fe5ccb19ba61c4c0873d391e987982fbbd3").unwrap();
+
+    assert_eq!(
+        checksum,
+        Checksum::sha1("a94a8fe5ccb19ba61c4c0873d391e987982fbbd3".into())
+    );
+    assert_eq!(
+        checksum.to_string(),
+        "sha1:a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
+    );
+}
+
+#[test]
+#[should_panic(expected = "MissingAlgorithm")]
+fn doesnt_guess_md5_when_untagged() {
+    Checksum::from_str("098f6bcd4621d373cade4e832627b4f6").unwrap();
+}
+
+#[test]
+#[should_panic(expected = "MissingAlgorithm")]
+fn doesnt_guess_sha1_when_untagged() {
+    Checksum::from_str("a94a8fe5ccb19ba61c4c0873d391e987982fbbd3").unwrap();
+}

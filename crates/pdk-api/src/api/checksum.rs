@@ -15,10 +15,13 @@ pub enum ChecksumError {
 
 /// Supported checksum algorithms.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "schematic", derive(schematic::Schematic))]
 #[serde(rename_all = "lowercase")]
 pub enum ChecksumAlgorithm {
     Gpg,
+    Md5,
     Minisign,
+    Sha1,
     Sha256,
     Sha512,
 }
@@ -57,11 +60,27 @@ impl Checksum {
         }
     }
 
+    pub fn md5(hash: String) -> Self {
+        Self {
+            algo: ChecksumAlgorithm::Md5,
+            key: None,
+            hash: Some(hash),
+        }
+    }
+
     pub fn minisign(key: String) -> Self {
         Self {
             algo: ChecksumAlgorithm::Minisign,
             key: Some(key),
             hash: None,
+        }
+    }
+
+    pub fn sha1(hash: String) -> Self {
+        Self {
+            algo: ChecksumAlgorithm::Sha1,
+            key: None,
+            hash: Some(hash),
         }
     }
 
@@ -111,7 +130,9 @@ impl FromStr for Checksum {
                         Ok(Self::gpg(hash.to_owned()))
                     }
                 }
+                "md5" => Ok(Self::md5(hash.to_owned())),
                 "minisign" => Ok(Self::minisign(hash.to_owned())),
+                "sha1" => Ok(Self::sha1(hash.to_owned())),
                 "sha256" => Ok(Self::sha256(hash.to_owned())),
                 "sha512" => Ok(Self::sha512(hash.to_owned())),
                 _ => Err(ChecksumError::UnsupportedAlgorithm {
@@ -143,8 +164,14 @@ impl fmt::Display for Checksum {
 
                 Ok(())
             }
+            ChecksumAlgorithm::Md5 => {
+                write!(f, "md5:{}", self.hash.as_deref().unwrap_or_default())
+            }
             ChecksumAlgorithm::Minisign => {
                 write!(f, "minisign:{}", self.key.as_deref().unwrap_or_default())
+            }
+            ChecksumAlgorithm::Sha1 => {
+                write!(f, "sha1:{}", self.hash.as_deref().unwrap_or_default())
             }
             ChecksumAlgorithm::Sha256 => {
                 write!(f, "sha256:{}", self.hash.as_deref().unwrap_or_default())

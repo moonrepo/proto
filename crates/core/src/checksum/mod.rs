@@ -56,7 +56,10 @@ pub fn verify_checksum_with_metadata(
                 .ok_or(ProtoChecksumError::MissingPublicKey)?,
         )?
         .then(|| checksum.clone())),
-        ChecksumAlgorithm::Sha256 | ChecksumAlgorithm::Sha512 => Ok(sha::verify_checksum(
+        ChecksumAlgorithm::Md5
+        | ChecksumAlgorithm::Sha1
+        | ChecksumAlgorithm::Sha256
+        | ChecksumAlgorithm::Sha512 => Ok(sha::verify_checksum(
             download_file,
             checksum_file,
             checksum
