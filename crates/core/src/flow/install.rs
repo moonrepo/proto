@@ -3,7 +3,7 @@ pub use super::build_error::ProtoBuildError;
 pub use super::install_error::ProtoInstallError;
 use crate::checksum::*;
 use crate::flow::locate::{Locator, ProtoLocateError};
-use crate::flow::lock::{LockOutcome, LockSkipReason, Locker, ProtoLockError};
+use crate::flow::lock::{LockOutcome, LockSkipReason, Locker, ProtoLockError, compare_checksums};
 use crate::helpers::{is_archive_file, is_offline};
 use crate::lockfile::*;
 use crate::reporter::ProtoConsole;
@@ -11,6 +11,7 @@ use crate::tool::Tool;
 use crate::tool_spec::ToolSpec;
 use crate::utils::log::LogWriter;
 use crate::utils::{archive, process};
+use crate::verify::{Subject, SubjectData};
 use proto_pdk_api::*;
 use starbase_archive::get_compression_extensions;
 use starbase_styles::color;
@@ -328,20 +329,17 @@ impl<'tool> Installer<'tool> {
 
         if let Some(existing) = existing
             && let (Some(checksum), Some(locked_checksum)) = (&record.checksum, &existing.checksum)
-            && checksum != locked_checksum
+            && let Some(rehashed_checksum) = compare_checksums(
+                checksum,
+                locked_checksum,
+                Some(&|algorithm| rehash_download(&prepared.download_file, algorithm)),
+                |actual, expected| {
+                    ProtoLockError::mismatched_checksum(record.source.as_ref(), actual, expected)
+                },
+            )?
         {
-            return Err(match &record.source {
-                Some(source) => ProtoLockError::MismatchedChecksumWithSource {
-                    checksum: checksum.to_string(),
-                    lockfile_checksum: locked_checksum.to_string(),
-                    source_url: source.to_owned(),
-                },
-                None => ProtoLockError::MismatchedChecksum {
-                    checksum: checksum.to_string(),
-                    lockfile_checksum: locked_checksum.to_string(),
-                },
-            }
-            .into());
+            // Keep the algorithm that was locked
+            record.checksum = Some(rehashed_checksum);
         }
 
         locker.replace_record_in_lockfile(&record)?;
@@ -661,13 +659,20 @@ impl<'tool> Installer<'tool> {
             download_file,
             download_name,
             output,
-            record,
+            mut record,
         } = self.prepare_prebuilt(&download_dir, &options).await?;
 
         // Verify against the lockfile before anything is unpacked or executed,
         // as a download that matches its own (upstream) checksum may still
         // differ from the one that was locked
-        Locker::new(self.tool).verify_locked_record(self.spec, &record)?;
+        if let Some(rehashed_checksum) = Locker::new(self.tool).verify_locked_record_with(
+            self.spec,
+            &record,
+            Some(&|algorithm| rehash_download(&download_file, algorithm)),
+        )? {
+            // Keep the algorithm that was locked
+            record.checksum = Some(rehashed_checksum);
+        }
 
         let proto = &self.tool.proto;
 
@@ -1053,6 +1058,16 @@ impl<'tool> Installer<'tool> {
     }
 }
 
+/// Hash the downloaded file with the algorithm of its locked checksum.
+fn rehash_download(file: &Path, algorithm: ChecksumAlgorithm) -> Result<Checksum, ProtoLockError> {
+    Subject::new(fs::file_name(file), SubjectData::File(file.to_path_buf()))
+        .digest(algorithm)
+        .map_err(|error| ProtoLockError::FailedRehash {
+            path: file.to_path_buf(),
+            error: Box::new(error),
+        })
+}
+
 /// Move a directory, retrying for a few seconds on Windows, where an antivirus
 /// scanning newly unpacked files briefly denies access to them. When the
 /// directories are on different devices, copy it instead.
@@ -1126,4 +1141,20 @@ fn copy_dir_with_links(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rehash_errors_when_the_download_cant_be_read() {
+        let sandbox = starbase_sandbox::create_empty_sandbox();
+        let file = sandbox.path().join("missing.tar.gz");
+
+        assert!(matches!(
+            rehash_download(&file, ChecksumAlgorithm::Sha512),
+            Err(ProtoLockError::FailedRehash { path, .. }) if path == file
+        ));
+    }
 }

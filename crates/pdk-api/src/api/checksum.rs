@@ -26,6 +26,31 @@ pub enum ChecksumAlgorithm {
     Sha512,
 }
 
+impl ChecksumAlgorithm {
+    /// Whether the checksum is a public key, and not a hash of the file.
+    pub fn is_key(&self) -> bool {
+        matches!(self, Self::Gpg | Self::Minisign)
+    }
+
+    /// Whether the algorithm is a hash that is not collision resistant.
+    pub fn is_weak(&self) -> bool {
+        matches!(self, Self::Md5 | Self::Sha1)
+    }
+}
+
+impl fmt::Display for ChecksumAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Gpg => "gpg",
+            Self::Md5 => "md5",
+            Self::Minisign => "minisign",
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+            Self::Sha512 => "sha512",
+        })
+    }
+}
+
 /// Represents a checksum for a specific algorithm.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(into = "String", try_from = "String")]

@@ -1,6 +1,7 @@
 use proto_core::{Id, LockRecord, ProtoLock, get_lockable_libc};
-use proto_pdk_api::ToolLockOptions;
+use proto_pdk_api::{Checksum, ToolLockOptions};
 use starbase_sandbox::create_empty_sandbox;
+use std::error::Error;
 use system_env::{SystemArch, SystemLibc, SystemOS, SystemPlatform};
 use version_spec::{UnresolvedVersionSpec, VersionSpec};
 
@@ -520,6 +521,112 @@ future-field = "value"
                     ..Default::default()
                 }]
             );
+        }
+
+        #[test]
+        fn errors_for_unreadable_checksums() {
+            for (checksum, message) in [
+                ("blake3:abc", "unsupported checksum algorithm blake3"),
+                // A typo
+                ("sha25:abc", "unsupported checksum algorithm sha25"),
+                ("abc", "algorithm is not defined"),
+                ("", "algorithm is not defined"),
+            ] {
+                let sandbox = create_empty_sandbox();
+                let path = sandbox.path().join(".protolock");
+
+                sandbox.create_file(".protolock", "[[tools.node]]\nspec = \"20\"\n");
+
+                let mut lock = ProtoLock::load(&path).unwrap();
+                let content = format!("[[tools.node]]\nspec = \"20\"\nchecksum = \"{checksum}\"\n");
+
+                sandbox.create_file(".protolock", &content);
+
+                let error = ProtoLock::load(&path).unwrap_err();
+                let source = error.source().unwrap().to_string();
+
+                assert!(error.to_string().contains(".protolock"), "{error}");
+                assert!(source.contains(message), "{source}");
+                assert!(source.contains("line 3"), "{source}");
+
+                // Damaged since it was loaded, so must not be replaced
+                assert!(
+                    lock.update(|lockfile| {
+                        lockfile.tools.clear();
+                        true
+                    })
+                    .is_err()
+                );
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+            }
+        }
+
+        #[test]
+        fn save_and_load_roundtrip_with_weak_checksums() {
+            for (checksum, expected) in [
+                ("md5:abc", Checksum::md5("abc".into())),
+                ("sha1:abc", Checksum::sha1("abc".into())),
+            ] {
+                let sandbox = create_empty_sandbox();
+                sandbox.create_file(
+                    ".protolock",
+                    format!("[[tools.node]]\nchecksum = \"{checksum}\"\n"),
+                );
+
+                let lock = ProtoLock::load_from(sandbox.path()).unwrap();
+                lock.save().unwrap();
+
+                for lock in [lock, ProtoLock::load_from(sandbox.path()).unwrap()] {
+                    assert_eq!(
+                        lock.tools[&Id::raw("node")][0].checksum,
+                        Some(expected.clone())
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn loads_public_keys_as_checksums() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(
+                ".protolock",
+                r#"
+[[tools.node]]
+checksum = "minisign:abc"
+
+[[tools.node]]
+checksum = """
+gpg:-----BEGIN PGP PUBLIC KEY BLOCK-----
+Comment: abc
+
+def
+-----END PGP PUBLIC KEY BLOCK-----"""
+"#,
+            );
+
+            let lock = ProtoLock::load_from(sandbox.path()).unwrap();
+
+            assert_eq!(
+                lock.tools[&Id::raw("node")]
+                    .iter()
+                    .map(|record| record.checksum.clone().unwrap())
+                    .collect::<Vec<_>>(),
+                vec![
+                    Checksum::minisign("abc".into()),
+                    Checksum::gpg(
+                        "-----BEGIN PGP PUBLIC KEY BLOCK-----\nComment: abc\n\ndef\n-----END PGP PUBLIC KEY BLOCK-----"
+                            .into()
+                    ),
+                ]
+            );
+        }
+
+        #[test]
+        fn errors_for_a_checksum_that_isnt_a_string() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".protolock", "[[tools.node]]\nchecksum = 1\n");
+
+            assert!(ProtoLock::load_from(sandbox.path()).is_err());
         }
 
         #[test]

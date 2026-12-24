@@ -72,7 +72,7 @@ pub enum ProtoVerifyError {
     #[error(
         "Checksum file {} does not list a{} hash for {}.",
         .checksum_file.style(Style::File),
-        .algorithm.map(|algo| format!(" {}", get_algorithm_name(algo))).unwrap_or_default(),
+        .algorithm.map(|algo| format!(" {algo}")).unwrap_or_default(),
         .file.style(Style::File),
     )]
     MissingEntry {
@@ -134,7 +134,7 @@ impl ProtoVerifyError {
     /// For an algorithm that is not a hash.
     pub(super) fn unknown_algorithm(algorithm: ChecksumAlgorithm) -> Self {
         Self::UnknownAlgorithm {
-            value: get_algorithm_name(algorithm),
+            value: algorithm.to_string(),
         }
     }
 }
@@ -159,11 +159,6 @@ impl From<VerifierError> for ProtoVerifyError {
             error: Box::new(error),
         }
     }
-}
-
-// The variants are named after the algorithms
-fn get_algorithm_name(algorithm: ChecksumAlgorithm) -> String {
-    format!("{algorithm:?}").to_lowercase()
 }
 
 /// Trusted comments and key user IDs are written by third parties, so remove

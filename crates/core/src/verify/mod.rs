@@ -184,16 +184,11 @@ pub fn verify_subject(
 
     let outcomes = run_verifiers(&mut subject, verifiers, false)?;
 
-    // Older versions of proto only support these algorithms in a lockfile
+    // Older versions of proto don't support weak algorithms in a lockfile
     let lock_algorithm = outcomes
         .iter()
         .filter_map(|outcome| outcome.algorithm)
-        .find(|algorithm| {
-            matches!(
-                algorithm,
-                ChecksumAlgorithm::Sha256 | ChecksumAlgorithm::Sha512
-            )
-        })
+        .find(|algorithm| !algorithm.is_key() && !algorithm.is_weak())
         .unwrap_or(ChecksumAlgorithm::Sha256);
 
     Ok(Verified {

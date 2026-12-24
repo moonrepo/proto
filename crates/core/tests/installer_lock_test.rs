@@ -1,10 +1,12 @@
 use proto_core::flow::install::{InstallOptions, Installer, ProtoInstallError};
-use proto_core::flow::lock::{LockOutcome, LockSkipReason};
+use proto_core::flow::lock::{LockOutcome, LockSkipReason, Locker, ProtoLockError};
+use proto_core::flow::manage::Manager;
+use proto_core::verify::hash_reader;
 use proto_core::{
     Id, LockRecord, ProtoEnvironment, ProtoLock, Tool, ToolContext, ToolSpec,
     load_tool_from_locator,
 };
-use proto_pdk_api::{Checksum, InstallStrategy};
+use proto_pdk_api::{Checksum, ChecksumAlgorithm, InstallStrategy};
 use starbase_sandbox::{Sandbox, create_empty_sandbox};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -173,6 +175,45 @@ fn make_record(version: &str, platform: &str) -> LockRecord {
     };
     record.set_platform(&SystemPlatform::parse(platform).unwrap());
     record
+}
+
+// The server responds with the path that was requested
+fn hash_download(algorithm: ChecksumAlgorithm) -> Checksum {
+    hash_reader(b"/1.0.0/x64-linux-gnu.txt".as_slice(), &[algorithm])
+        .unwrap()
+        .remove(0)
+}
+
+fn make_record_with(checksum: Checksum) -> LockRecord {
+    LockRecord {
+        checksum: Some(checksum),
+        ..make_record("1.0.0", "x64-linux")
+    }
+}
+
+// Write the lockfile by hand, for checksums that we never write
+fn write_lockfile(sandbox: &Sandbox, id: &str, platform: &str, checksum: &str) {
+    sandbox.create_file(
+        ".protolock",
+        format!(
+            "[[tools.{id}]]\n{platform}\nspec = \"1\"\nversion = \"1.0.0\"\nchecksum = \"{checksum}\"\n"
+        ),
+    );
+}
+
+const LINUX: &str = "os = \"linux\"\narch = \"x64\"\nlibc = \"gnu\"";
+
+// Resolve the version with the lockfile, like an install does
+fn locked_spec(tool: &Tool, immutable: bool) -> ToolSpec {
+    let mut spec = ToolSpec::parse("1").unwrap();
+    spec.immutable = immutable;
+    spec.update_lockfile = !immutable;
+    spec.version_locked = Locker::new(tool).resolve_locked_record(&spec).unwrap();
+    spec.resolve(VersionSpec::parse("1.0.0").unwrap());
+
+    assert!(spec.version_locked.is_some());
+
+    spec
 }
 
 fn unwrap_locked(outcome: LockOutcome) -> LockRecord {
@@ -360,6 +401,131 @@ mod installer_lock {
             load_records(&sandbox),
             vec![make_record("1.0.0", "x64-linux")]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn force_keeps_the_locked_algorithm() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let existing = make_record_with(hash_download(ChecksumAlgorithm::Sha512));
+
+        save_records(&sandbox, vec![existing.clone()]);
+
+        let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+        let record = unwrap_locked(
+            lock_with_options(
+                &tool,
+                &resolved_spec("1", "1.0.0"),
+                InstallOptions {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+        );
+
+        assert_eq!(record.checksum, existing.checksum);
+        assert_eq!(load_records(&sandbox), vec![existing]);
+        assert_eq!(server.requests(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn force_replaces_a_weak_checksum() {
+        for algorithm in [ChecksumAlgorithm::Md5, ChecksumAlgorithm::Sha1] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let existing = make_record_with(hash_download(algorithm));
+
+            save_records(&sandbox, vec![existing.clone()]);
+
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let spec = resolved_spec("1", "1.0.0");
+
+            // Already locked, so nothing is downloaded unless forced
+            assert_eq!(
+                lock(&tool, &spec).await.unwrap(),
+                LockOutcome::AlreadyLocked(existing.clone())
+            );
+            assert_eq!(load_records(&sandbox), vec![existing]);
+            assert_eq!(server.requests(), 0);
+
+            unwrap_locked(
+                lock_with_options(
+                    &tool,
+                    &spec,
+                    InstallOptions {
+                        force: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap(),
+            );
+
+            assert_eq!(
+                load_records(&sandbox),
+                vec![make_record_with(hash_download(ChecksumAlgorithm::Sha256))]
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn force_errors_when_another_algorithm_doesnt_match_the_record() {
+        for checksum in [
+            Checksum::sha512("existing".into()),
+            Checksum::md5("existing".into()),
+        ] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let existing = make_record_with(checksum);
+
+            save_records(&sandbox, vec![existing.clone()]);
+
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let error = lock_with_options(
+                &tool,
+                &resolved_spec("1", "1.0.0"),
+                InstallOptions {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+
+            assert!(error.contains("Checksum mismatch"), "{error}");
+            assert_eq!(load_records(&sandbox), vec![existing]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_the_lockfile_has_an_unreadable_checksum() {
+        for checksum in ["blake3:abc", "sha25:abc", "abc", ""] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let path = sandbox.path().join(".protolock");
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let spec = resolved_spec("1", "1.0.0");
+
+            // Load the lockfile before it's damaged, like a long-lived process
+            assert!(Locker::new(&tool).has_lockfile().unwrap());
+
+            write_lockfile(&sandbox, "api-usage", LINUX, checksum);
+
+            let content = std::fs::read_to_string(&path).unwrap();
+
+            let error = lock(&tool, &spec).await.unwrap_err().to_string();
+
+            assert!(error.contains("Failed to parse TOML file"), "{error}");
+            assert!(error.contains(".protolock"), "{error}");
+
+            // While a new process fails before it does anything
+            assert!(create_proto(&sandbox).load_file_manager().is_err());
+
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -572,6 +738,248 @@ mod installer_verify {
         installer.install(InstallOptions::default()).await.unwrap();
 
         assert!(installer.product_dir.exists());
+    }
+}
+
+mod installer_verify_algorithm {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_and_keeps_the_locked_algorithm() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let existing = make_record_with(hash_download(ChecksumAlgorithm::Sha512));
+
+        save_records(&sandbox, vec![existing.clone()]);
+
+        let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+        let mut spec = locked_spec(&tool, false);
+
+        Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap();
+
+        assert!(tool.get_product_dir(&spec).exists());
+        assert_eq!(load_records(&sandbox), vec![existing.clone()]);
+
+        // Recorded in the manifest too
+        assert_eq!(
+            tool.inventory
+                .get_locked_record(&VersionSpec::parse("1.0.0").unwrap())
+                .unwrap()
+                .checksum,
+            existing.checksum
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_and_replaces_a_weak_checksum() {
+        for algorithm in [ChecksumAlgorithm::Md5, ChecksumAlgorithm::Sha1] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+
+            save_records(&sandbox, vec![make_record_with(hash_download(algorithm))]);
+
+            let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let mut spec = locked_spec(&tool, false);
+
+            Manager::new(&mut tool)
+                .install(&mut spec, InstallOptions::default())
+                .await
+                .unwrap();
+
+            assert!(tool.get_product_dir(&spec).exists());
+            assert_eq!(
+                load_records(&sandbox),
+                vec![make_record_with(hash_download(ChecksumAlgorithm::Sha256))]
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_with_a_weak_checksum_when_immutable() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+
+        save_records(
+            &sandbox,
+            vec![make_record_with(hash_download(ChecksumAlgorithm::Md5))],
+        );
+
+        let path = sandbox.path().join(".protolock");
+        let content = std::fs::read_to_string(&path).unwrap();
+        let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+        let mut spec = locked_spec(&tool, true);
+
+        Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap();
+
+        assert!(tool.get_product_dir(&spec).exists());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_before_unpacking_when_the_locked_algorithm_doesnt_match() {
+        for checksum in [
+            Checksum::sha512("existing".into()),
+            Checksum::md5("existing".into()),
+        ] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let existing = make_record_with(checksum);
+
+            save_records(&sandbox, vec![existing.clone()]);
+
+            let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let mut spec = locked_spec(&tool, false);
+
+            let error = Manager::new(&mut tool)
+                .install(&mut spec, InstallOptions::default())
+                .await
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("Checksum mismatch"), "{error}");
+            assert!(!tool.get_product_dir(&spec).exists());
+            assert_eq!(load_records(&sandbox), vec![existing]);
+        }
+    }
+
+    // What an install writes for a signed download, before the lockfile is
+    // committed and used by another machine
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verifies_a_recorded_public_key_when_immutable() {
+        for checksum in [
+            Checksum::minisign("key".into()),
+            Checksum::gpg("-----BEGIN-----\nabc\n-----END-----".into()),
+        ] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let record = make_record_with(checksum);
+
+            save_records(&sandbox, vec![record.clone()]);
+
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let spec = locked_spec(&tool, true);
+
+            Locker::new(&tool)
+                .verify_locked_record(&spec, &record)
+                .unwrap();
+            assert_eq!(
+                lock(&tool, &spec).await.unwrap(),
+                LockOutcome::AlreadyLocked(record)
+            );
+        }
+    }
+
+    // The plugin returns an md5 checksum for this tool
+    #[tokio::test(flavor = "multi_thread")]
+    async fn records_and_verifies_a_weak_checksum_of_a_native_install() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let path = sandbox.path().join(".protolock");
+        let force = || InstallOptions {
+            force: true,
+            ..Default::default()
+        };
+
+        let mut tool = load_weak_tool(&sandbox).await;
+        let mut spec = resolved_spec("1", "1.0.0");
+        spec.update_lockfile = true;
+
+        Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+
+        assert!(content.contains("checksum = \"md5:"), "{content}");
+
+        // Matches when installed again
+        for immutable in [false, true] {
+            let mut tool = load_weak_tool(&sandbox).await;
+            let mut spec = locked_spec(&tool, immutable);
+
+            Manager::new(&mut tool)
+                .install(&mut spec, force())
+                .await
+                .unwrap();
+
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+
+        // But not when another was locked
+        let content = content.replace("\"md5:", "\"md5:0");
+        sandbox.create_file(".protolock", &content);
+
+        for immutable in [false, true] {
+            let mut tool = load_weak_tool(&sandbox).await;
+            let mut spec = locked_spec(&tool, immutable);
+
+            let error = Manager::new(&mut tool)
+                .install(&mut spec, force())
+                .await
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("Checksum mismatch"), "{error}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_immutable_and_a_native_install_isnt_locked_with_a_checksum() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+
+        sandbox.create_file(
+            ".protolock",
+            "[[tools.protoweak]]\nspec = \"1\"\nversion = \"1.0.0\"\n",
+        );
+
+        let tool = load_weak_tool(&sandbox).await;
+        let spec = locked_spec(&tool, true);
+
+        match Installer::new(&tool, &spec)
+            .install(InstallOptions::default())
+            .await
+        {
+            Err(ProtoInstallError::Lock(error)) => {
+                assert!(
+                    matches!(*error, ProtoLockError::ImmutableMissingChecksum { .. }),
+                    "{error:?}"
+                );
+            }
+            result => panic!("Expected a missing checksum, received {result:?}"),
+        };
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_a_weak_checksum_of_a_native_install_when_locked_with_another() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+
+        write_lockfile(&sandbox, "protoweak", "", "sha256:abc");
+
+        let tool = load_weak_tool(&sandbox).await;
+        let spec = locked_spec(&tool, false);
+
+        let error = Installer::new(&tool, &spec)
+            .install(InstallOptions::default())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("Received md5:"), "{error}");
+        assert!(error.contains("expected sha256:abc"), "{error}");
+    }
+
+    async fn load_weak_tool(sandbox: &Sandbox) -> Tool {
+        load_tool_with_plugin(&create_proto(sandbox), "protoweak", "proto_mocked_tool").await
     }
 }
 
@@ -1150,7 +1558,6 @@ primary-exe = "bin/api-usage"
 
 mod manager_install {
     use super::*;
-    use proto_core::flow::manage::Manager;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn failing_install_keeps_the_install_of_a_similar_version() {

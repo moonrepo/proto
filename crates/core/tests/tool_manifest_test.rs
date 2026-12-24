@@ -1,6 +1,8 @@
 use proto_core::{MANIFEST_NAME, ToolManifest, ToolManifestVersion};
+use proto_pdk_api::Checksum;
 use starbase_sandbox::create_empty_sandbox;
 use std::collections::BTreeSet;
+use std::error::Error;
 use std::path::Path;
 use std::thread;
 use version_spec::VersionSpec;
@@ -51,6 +53,71 @@ mod tool_manifest {
             assert_eq!(manifest.installed_versions, versions(&["1.0.0"]));
             assert_eq!(manifest.shim_version, 2);
             assert!(manifest.versions[&version("1.0.0")].no_clean);
+        }
+
+        fn create_manifest(checksum: &str) -> String {
+            format!(
+                r#"{{ "installed_versions": ["1.0.0"], "versions": {{ "1.0.0": {{ "lock": {{ "checksum": "{checksum}" }} }} }} }}"#,
+            )
+        }
+
+        #[test]
+        fn loads_and_writes_checksums() {
+            for (checksum, expected) in [
+                ("md5:abc", Checksum::md5("abc".into())),
+                ("sha1:abc", Checksum::sha1("abc".into())),
+                ("sha512:abc", Checksum::sha512("abc".into())),
+                ("minisign:abc", Checksum::minisign("abc".into())),
+                (
+                    r"gpg:-----BEGIN-----\nabc\n-----END-----",
+                    Checksum::gpg("-----BEGIN-----\nabc\n-----END-----".into()),
+                ),
+            ] {
+                let sandbox = create_empty_sandbox();
+
+                sandbox.create_file(MANIFEST_NAME, create_manifest(checksum));
+
+                let manifest = ToolManifest::load_from(sandbox.path()).unwrap();
+                let record = manifest.versions[&version("1.0.0")].lock.as_ref().unwrap();
+
+                assert_eq!(record.checksum, Some(expected.clone()));
+
+                // And is written the same
+                ToolManifest::update_at(&manifest.path, |_| {}).unwrap();
+
+                let manifest = ToolManifest::load_from(sandbox.path()).unwrap();
+                let record = manifest.versions[&version("1.0.0")].lock.as_ref().unwrap();
+
+                assert_eq!(record.checksum, Some(expected));
+            }
+        }
+
+        #[test]
+        fn errors_for_unreadable_checksums() {
+            for (checksum, message) in [
+                ("blake3:abc", "unsupported checksum algorithm blake3"),
+                // A typo
+                ("sha25:abc", "unsupported checksum algorithm sha25"),
+                ("abc", "algorithm is not defined"),
+                ("", "algorithm is not defined"),
+            ] {
+                let sandbox = create_empty_sandbox();
+                let path = sandbox.path().join(MANIFEST_NAME);
+                let content = create_manifest(checksum);
+
+                sandbox.create_file(MANIFEST_NAME, &content);
+
+                let error = ToolManifest::load(&path).unwrap_err();
+                let source = error.source().unwrap().to_string();
+
+                assert!(error.to_string().contains(MANIFEST_NAME), "{error}");
+                assert!(source.contains(message), "{source}");
+                assert!(source.contains("line 1"), "{source}");
+
+                // Must not be replaced with an empty manifest
+                assert!(ToolManifest::update_at(&path, |_| {}).is_err());
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+            }
         }
 
         #[test]

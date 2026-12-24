@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 4 of 8 steps done
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 5 of 8 steps done
 
 ## Goal
 
@@ -112,6 +112,16 @@ in the record, and B5 asks for expired keys to be rejected.
   `--immutable-lockfile` they fail with the existing `ImmutableMissingChecksum` error until
   `proto lock` is run. Among official plugins this only affects Swift on Linux. Assumption,
   following AUDIT B3 and D5.
+- **Weak lock checksums**: proto never has the file of a native install, so it can't compute a
+  stronger digest. An md5 or sha1 that the plugin reports for one is recorded and compared like any
+  other checksum, as it's better than none. Regular downloads never record one, as proto computes
+  a sha256 of the file. Proto 0.65 can't load a lockfile with an md5 or sha1 record, but it can't
+  run a plugin that reports those algorithms either. Confirmed by the user. Rejected: dropping
+  them, which leaves nothing to compare and fails immutable installs.
+- **Unreadable lock checksums are an error**: any other value that doesn't parse fails to load, as
+  in 0.65. A typo can't be told apart from an algorithm added by a newer
+  proto, and ignoring either would skip a check without anyone noticing, and drop the value the next
+  time the lockfile is written. Confirmed by the user.
 - **`verify_checksum` function**: only called when the legacy fields were used and `verify` is
   empty. No official plugin exports it. Assumption.
 
@@ -427,8 +437,8 @@ Cleartext: with `format = "cleartext"` the subject's bytes are the signed messag
 material. Parse with `CleartextSignedMessage::from_string`, verify each of its signatures with the
 same candidates and policy, and return `signed_text()` as `trusted`. The parser rejects text before
 and after the message, but accepts unsigned text between the body and the signature, and any armor
-header on the signature, so only `signed_text()` can be trusted. Step 3's checksum verifier then parses entries from that text and
-never from the raw file.
+header on the signature, so only `signed_text()` can be trusted. Step 3's checksum verifier then
+parses entries from that text and never from the raw file.
 
 pgp's key builder has no option for expiry or revocation, so the expired and revoked test keys
 need their self-signature or revocation built by hand with `SignatureConfig`. If that proves
@@ -444,26 +454,37 @@ verifies, and a hash placed outside the signed body is not accepted. Both Swift 
 `tools/swift/src/keys` of the plugins repo, are usable under the default policy; check this by hand
 if they aren't copied in.
 
-### 5. Read lock records tolerantly and compare by the record's algorithm
+### 5. Compare lock records by the record's algorithm
 
 **Files:** `crates/core/src/lockfile.rs`, `crates/core/src/flow/lock.rs`,
 `crates/core/src/flow/lock_error.rs`, `crates/core/src/flow/install.rs`,
 `crates/core/tests/locker_test.rs`, `crates/core/tests/lockfile_test.rs`,
-`crates/core/tests/tool_manifest_test.rs`
+`crates/core/tests/tool_manifest_test.rs`, `crates/core/tests/installer_lock_test.rs`,
+`crates/core/src/verify/mod.rs`, `crates/core/src/verify/verify_error.rs`,
+`crates/pdk-api/src/api/checksum.rs`, `crates/pdk-api/tests/checksum_test.rs`,
+`plugins/mocked-tool/src/proto.rs`
 
-This lands before the flow changes, so that a tool with a key-only record never sees a mismatch.
+The install flow writes `gpg:<key>` and `minisign:<key>` records until step 6, so those keep
+loading and comparing as they do today. Step 6 starts ignoring them in the same commit that stops
+writing them. Ignoring them here would make each such record unusable by the next process, which
+fails an immutable install even after `proto lock`.
 
-- Add a deserializer on the `LockRecord.checksum` field that returns `None`, with a `debug` log
-  naming the prefix but not the value, when the string doesn't parse as a `Checksum`, or parses
-  with the `Gpg` or `Minisign` algorithm. It covers both `.protolock` and `manifest.json`. Do not
-  put this leniency in `Checksum` itself, where a plugin's typo would turn into an unverified
-  install.
-- Add `compare_checksums(install, locked, rehash) -> Result<Option<Checksum>, ProtoLockError>` in
-  `lock.rs`, where `rehash` is `Option<&dyn Fn(ChecksumAlgorithm) -> Result<Checksum, ProtoLockError>>`.
-  Equal checksums return `Ok(None)`. With different algorithms and a `rehash`, it hashes the
-  download with the locked algorithm, and returns `Ok(Some(locked))` when that matches. Everything
+- `LockRecord.checksum` needs no deserializer yet. `md5:` and `sha1:` values load since step 1, and
+  values that don't parse as a `Checksum` keep failing as they do today, in both `.protolock` and
+  `manifest.json`. Add tests for both.
+- Add `compare_checksums(install, locked, rehash, make_error)` in `lock.rs`, returning
+  `Result<Option<Checksum>, ProtoLockError>`, where `rehash` is
+  `Option<&dyn Fn(ChecksumAlgorithm) -> Result<Checksum, ProtoLockError>>`. Equal checksums return
+  `Ok(None)`. With different algorithms and a `rehash`, it hashes the download with the locked
+  algorithm (any but the `gpg` and `minisign` keys). When that matches, it returns
+  `Ok(Some(locked))` for sha256 and sha512, and `Ok(None)` for md5 and sha1, so that the install's
+  stronger checksum replaces a weak one, such as from a hand edit. Until step 6 the install's can
+  be a public key, which never replaces a weak hash. A plain `proto lock` skips a record that has
+  any checksum, so only an install that downloads or `proto lock --force` replaces it. Everything
   else is the existing mismatch error, built by the caller's `make_error`. Add a `ProtoLockError`
   variant for a failed re-hash.
+- Put checks on the algorithm in methods on `ChecksumAlgorithm`: `is_key`, `is_weak` and `Display`.
+  They replace the checks in `verify/mod.rs` and the name helper in `verify_error.rs`.
 - Add `Locker::verify_locked_record_with(spec, install_record, rehash)`, returning
   `Result<Option<Checksum>, ProtoLockError>` and using `compare_checksums` for the
   `(Some, Some)` arm at `lock.rs:845`. `verify_locked_record` calls it with `None` and discards the
@@ -473,28 +494,33 @@ This lands before the flow changes, so that a tool with a key-only record never 
   with another algorithm.
 - In `lock_with_temp_dir` (`install.rs:326-345`), replace the inline comparison with
   `compare_checksums` against the record from `find_platform_record`, with the same `rehash`.
-  It can't use `verify_locked_record_with`, which reads the host machine's record.
-- For native installs (`install.rs:156`), drop a plugin checksum whose algorithm isn't sha256 or
-  sha512 before recording it, with a `debug` log, as proto 0.65 can't load a lockfile containing
-  another prefix. With no file to hash, differing algorithms stay a mismatch.
+  It can't use `verify_locked_record_with`, which reads the host machine's record. When a checksum
+  comes back, keep it in the record, so that `--force` doesn't rewrite its algorithm either.
+- Native installs (`install.rs:156`) record whatever checksum the plugin reports, including md5 and
+  sha1, and compare it on later installs. With no file to hash, differing algorithms stay a
+  mismatch.
 
 The re-hash runs synchronously. It only happens when a record's algorithm differs from the
 install's, which is rare.
 
 **Verify:** `cargo nextest run -p proto_core`. New tests: a lockfile and a manifest with
-`minisign:<key>` and with a multi-line `gpg:<armored key>` value load with no checksum; such a
-record fails with `ImmutableMissingChecksum` when immutable; `proto lock` re-locks it without
-`--force` (`installer_lock_test.rs`); a `sha512:` record verifies a download whose install record
-is sha256, and is still `sha512:` afterwards; a wrong `sha512:` record fails with the mismatch
-error; an unknown prefix such as `blake3:` loads as no checksum.
+an unknown prefix such as `blake3:` or a typo such as `sha25:` fail to load, and the lockfile isn't
+changed; `md5:` and `sha1:` load from both; `minisign:<key>` and a multi-line `gpg:<armored key>`
+still load and compare; a `sha512:` record verifies a download whose install record is sha256, and is still
+`sha512:` afterwards, also with `proto lock --force`; a wrong `sha512:` record fails with the
+mismatch error; an `md5:` record verifies a download and is replaced by its sha256, and a wrong one
+fails; a native md5 checksum is recorded, passes when it matches, also when immutable, and fails
+when it differs.
 
 ### 6. Switch the install flow to verifiers
 
 **Files:** `crates/pdk-api/src/api/mod.rs`, `crates/core/src/verify/legacy.rs` (new),
 `crates/core/src/verify/mod.rs`, `crates/core/src/flow/install.rs`,
 `crates/core/src/flow/install_error.rs`, `crates/core/src/checksum/` (deleted),
-`crates/core/src/lib.rs`, `plugins/api-usage/src/lib.rs`,
-`crates/core/tests/installer_lock_test.rs`, `crates/pdk-test-utils/src/wrapper.rs`
+`crates/core/src/lib.rs`, `crates/core/src/lockfile.rs`, `plugins/api-usage/src/lib.rs`,
+`crates/core/tests/installer_lock_test.rs`, `crates/core/tests/locker_test.rs`,
+`crates/core/tests/lockfile_test.rs`, `crates/core/tests/tool_manifest_test.rs`,
+`crates/pdk-test-utils/src/wrapper.rs`
 
 Add `verify: Vec<Verifier>` to `DownloadPrebuiltOutput`, skipped when empty. Mark the four legacy
 fields as deprecated in their doc comments, pointing at `verify`.
@@ -542,6 +568,13 @@ Put the choice of these three values in a function that takes no plugin, so it c
 No test plugin exports `verify_checksum`, and adding it to `api-usage` would route every legacy
 test through it, so the WASM call itself stays untested, as it is today.
 
+In the same commit, add a deserializer on `LockRecord.checksum` (`crates/core/src/lockfile.rs`) that
+returns `None` for values starting with `gpg:` or `minisign:`, with a `debug` log that doesn't include the value.
+Go by the prefix, so that step 7 can remove the algorithms. Every other value that doesn't parse stays an error. Do not put this leniency in `Checksum` itself, where a plugin's typo would
+turn into an unverified install. Have native installs drop `gpg` and `minisign` checksums before
+recording, but only after `verify_locked_record`, otherwise an immutable install whose record has no
+checksum would pass without being verified.
+
 Replace `ProtoInstallError::Checksum` with a variant wrapping `ProtoVerifyError`, remove
 `Installer::verify_checksum`, and delete `crates/core/src/checksum/`.
 
@@ -555,12 +588,14 @@ or signature. Set `context` in `WasmTestWrapper::verify_checksum`
 `WARPGATE_PLUGINS_DIR` pointing at the directory that holds the freshly built test plugins. New
 tests in `installer_lock_test.rs`: a legacy `checksum_url` install succeeds and records `sha256:`;
 a `.sha512` checksum file records `sha512:`; a wrong hash fails before unpacking; an inline legacy
-checksum; a `verify` list with a checksum file signed by a nested GPG verifier; a minisign
-verifier records `sha256:<hex>` and not the key; a tool with an existing `minisign:<key>` record
-installs and the record becomes `sha256:`; a 404 for a signature fails the install; two verifiers
-with the same file name don't overwrite each other; an insecure nested URL is rejected before any
-verifier file is requested. A TOML test in `crates/core` parses `[[verify]]` with a nested
-`[[verify.verify]]` through `starbase_utils::toml`. The existing test at
+checksum; a `verify` list with a checksum file signed by a nested GPG verifier; a minisign verifier
+records `sha256:<hex>` and not the key; a tool with an existing `minisign:<key>` record installs
+and the record becomes `sha256:`; `minisign:<key>` and a multi-line `gpg:<armored key>` value now
+load with no checksum from a lockfile and a manifest, fail with `ImmutableMissingChecksum` when
+immutable, and are re-locked by `proto lock` without `--force`; a 404 for a signature fails the
+install; two verifiers with the same file name don't overwrite each other; an insecure nested URL
+is rejected before any verifier file is requested. A TOML test in `crates/core` parses `[[verify]]`
+with a nested `[[verify.verify]]` through `starbase_utils::toml`. The existing test at
 `installer_lock_test.rs:814` still passes.
 
 ### 7. Make `Checksum` digest-only
@@ -569,21 +604,23 @@ verifier file is requested. A TOML test in `crates/core` parses `[[verify]]` wit
 `crates/pdk-api/tests/checksum_test.rs`, `crates/core/src/lockfile.rs`,
 `crates/core/src/verify/digest.rs`, `crates/core/src/verify/manifest.rs`,
 `crates/core/src/verify/legacy.rs`, `crates/core/src/verify/checksum.rs`,
+`crates/core/src/flow/lock.rs`, `crates/core/tests/locker_test.rs`,
 `crates/cli/tests/install_one_lockfile_test.rs`,
 `crates/cli/tests/install_all_lockfile_test.rs`
 
 Nothing constructs a key-based checksum after step 6. Remove `Checksum.key`,
-`ChecksumAlgorithm::{Gpg, Minisign}` and `Checksum::{gpg, gpg_verified, minisign}`, and make `hash`
-a `String`. Parsing does not validate the hash, as tests rely on values like `sha256:invalid`.
-`gpg:` and `minisign:` strings now fail with `UnsupportedAlgorithm`, which the deserializer from
-step 5 already turns into no checksum; remove its explicit algorithm check. `Checksum` keeps `Eq`.
-Remove the unknown-algorithm arm in `Hasher::new`, the algorithm check at the top of
+`ChecksumAlgorithm::{Gpg, Minisign}`, `ChecksumAlgorithm::is_key` and
+`Checksum::{gpg, gpg_verified, minisign}`, and make `hash` a `String`. Parsing does not validate the hash, as tests rely on values like `sha256:invalid`.
+`gpg:` and `minisign:` strings now fail with `UnsupportedAlgorithm`, and the deserializer from step
+6 keeps reading them from lock records as no checksum, as it goes by the prefix. `Checksum` keeps `Eq`.
+Remove the public-key handling in `compare_checksums` and its tests in `locker_test.rs`, the
+unknown-algorithm arm in `Hasher::new`, the algorithm check at the top of
 `ChecksumManifest::lookup`, and their tests, all added in step 2. Update the places that read
 `hash` as an `Option` (`Verifier::checksum`, `verify_digest`, `legacy.rs`, and the tests at
 `install_one_lockfile_test.rs:841,851`).
 
 **Verify:** `just test`. `crates/pdk-api/tests/checksum_test.rs` asserts that `gpg:` and
-`minisign:` strings are rejected, and the step 5 tests for legacy records still pass.
+`minisign:` strings are rejected, and the step 6 tests for legacy records still pass.
 
 ### 8. Regenerate types and write the changelog
 
@@ -603,7 +640,8 @@ Add an unreleased section to `CHANGELOG.md` in the existing style:
     RIPEMD-160 signatures, non-signing keys and revoked keys by default; minisign requires the
     trusted comment's `file:` to match the download.
   - **Lockfile**: GPG and minisign records now hold a digest of the download instead of the public
-    key. Existing ones are rewritten by `proto lock`, or by the next install that downloads the
+    key. A native install's md5 or sha1 checksum is recorded as is, which older versions can't
+    read. Existing GPG and minisign records are rewritten by `proto lock`, or by the next install that downloads the
     tool, and `--immutable-lockfile` fails for them until then. proto 0.65 reports a mismatch for
     such a tool once a newer proto has re-locked it.
 - `🚀 Updates`, under **Checksums**: the `verify` field and each verifier's options; signed and
@@ -642,10 +680,10 @@ still as a string.
   checksum files are handled on every host. Steps 2 and 6.
 - **A lockfile rewrite drops legacy values of other platforms**: any command that writes
   `.protolock` rewrites every record, so key-only values disappear for all platforms at once. They
-  bound nothing, and `proto lock` fills them in. Step 5.
+  bound nothing, and `proto lock` fills them in. Step 6.
 - **A tool already installed with a key-only record**: an install that downloads nothing leaves a
   same-version record alone (`lock.rs:264-272`), so the record stays without a checksum until
-  `proto lock` runs. Step 5.
+  `proto lock` runs. Step 6.
 - **Minisign legacy signatures on large files**: `allow_legacy` reads the file into memory, which
   is today's behaviour for every minisign file. Step 3.
 

@@ -1,4 +1,4 @@
-use proto_pdk_api::Checksum;
+use proto_pdk_api::{Checksum, ChecksumAlgorithm};
 use std::str::FromStr;
 
 #[test]
@@ -102,4 +102,20 @@ fn doesnt_guess_md5_when_untagged() {
 #[should_panic(expected = "MissingAlgorithm")]
 fn doesnt_guess_sha1_when_untagged() {
     Checksum::from_str("a94a8fe5ccb19ba61c4c0873d391e987982fbbd3").unwrap();
+}
+
+#[test]
+fn classifies_algorithms() {
+    for (algorithm, name, is_key, is_weak) in [
+        (ChecksumAlgorithm::Gpg, "gpg", true, false),
+        (ChecksumAlgorithm::Md5, "md5", false, true),
+        (ChecksumAlgorithm::Minisign, "minisign", true, false),
+        (ChecksumAlgorithm::Sha1, "sha1", false, true),
+        (ChecksumAlgorithm::Sha256, "sha256", false, false),
+        (ChecksumAlgorithm::Sha512, "sha512", false, false),
+    ] {
+        assert_eq!(algorithm.to_string(), name);
+        assert_eq!(algorithm.is_key(), is_key);
+        assert_eq!(algorithm.is_weak(), is_weak);
+    }
 }
