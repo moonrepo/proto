@@ -74,9 +74,17 @@ fn parse_public_keys(keyring: &str) -> Result<Vec<SignedPublicKey>, ProtoVerifyE
     {
         let (keys, _) = SignedPublicKey::from_armor_many(block.as_bytes()).map_err(handle_error)?;
 
-        for key in keys {
-            public_keys.push(key.map_err(handle_error)?);
+        let keys = keys.collect::<Result<Vec<_>, _>>().map_err(handle_error)?;
+
+        // The parser ignores what isn't part of a key, but it may be the revocation
+        // certificate of another one, which has no effect in a block of its own
+        if keys.is_empty() {
+            return Err(invalid_public_key(
+                "an armored block does not contain a key",
+            ));
         }
+
+        public_keys.extend(keys);
     }
 
     if public_keys.is_empty() {
@@ -1113,6 +1121,50 @@ pub(super) mod tests {
                 })
             ));
         }
+    }
+
+    #[test]
+    fn rejects_keyring_with_a_block_without_keys() {
+        let key = create_key(1);
+        let revocation = key.sign_primary_key(create_config(
+            SignatureType::KeyRevocation,
+            KEY_CREATED,
+            vec![],
+        ));
+
+        // Like `gpg --gen-revoke`, which exports it as a public key
+        let mut block = vec![];
+        armor::write(
+            &DetachedSignature::new(revocation),
+            BlockType::PublicKey,
+            &mut block,
+            None,
+            true,
+        )
+        .unwrap();
+        let block = String::from_utf8(block).unwrap();
+
+        for keyring in [
+            block.clone(),
+            format!("{}\n{block}", key.armored_public()),
+            format!("{block}\n{}", key.armored_public()),
+        ] {
+            let error = verify(key.sign(CONTENTS), keyring).unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                "Invalid gpg public key: an armored block does not contain a key."
+            );
+        }
+
+        assert!(matches!(
+            verify_data(
+                SubjectData::Bytes(CONTENTS.into()),
+                key.sign(CONTENTS),
+                vec![key.armored_public(), block],
+            ),
+            Err(ProtoVerifyError::InvalidMaterial { .. })
+        ));
     }
 
     #[test]

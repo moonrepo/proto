@@ -1,3 +1,4 @@
+use serde::de::{IntoDeserializer, value};
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Debug};
 use std::str::FromStr;
@@ -17,7 +18,8 @@ pub enum ChecksumError {
 }
 
 /// Supported checksum algorithms.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+// Keep in order from the weakest to the strongest, as this is what `Ord` compares
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[cfg_attr(feature = "schematic", derive(schematic::Schematic))]
 #[serde(rename_all = "lowercase")]
 pub enum ChecksumAlgorithm {
@@ -28,19 +30,52 @@ pub enum ChecksumAlgorithm {
 }
 
 impl ChecksumAlgorithm {
+    /// Length of a hash, as a hexadecimal string.
+    pub fn hash_len(&self) -> usize {
+        match self {
+            Self::Md5 => 32,
+            Self::Sha1 => 40,
+            Self::Sha256 => 64,
+            Self::Sha512 => 128,
+        }
+    }
+
+    /// Whether the value is a hexadecimal string with the length of a hash.
+    /// Algorithms may share a length, so it can be valid for multiple.
+    pub fn is_valid_hash(&self, value: &str) -> bool {
+        value.len() == self.hash_len() && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+
     /// Whether the algorithm is a hash that is not collision resistant.
     pub fn is_weak(&self) -> bool {
         matches!(self, Self::Md5 | Self::Sha1)
+    }
+
+    /// Whether downloads are locked with the algorithm when it's what verified them.
+    /// Otherwise they're locked with SHA-256. An older proto fails to load a lockfile with
+    /// an algorithm that it doesn't know, so only list one that has been supported for long.
+    pub fn locks_downloads(&self) -> bool {
+        matches!(self, Self::Sha256 | Self::Sha512)
     }
 }
 
 impl fmt::Display for ChecksumAlgorithm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Md5 => "md5",
-            Self::Sha1 => "sha1",
-            Self::Sha256 => "sha256",
-            Self::Sha512 => "sha512",
+        // Writes the name of the variant
+        self.serialize(f)
+    }
+}
+
+impl FromStr for ChecksumAlgorithm {
+    type Err = ChecksumError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        // Uses the same names as when formatting, so that a checksum that
+        // was written to a lockfile can always be read again
+        Self::deserialize(value.into_deserializer()).map_err(|_: value::Error| {
+            ChecksumError::UnsupportedAlgorithm {
+                kind: value.to_owned(),
+            }
         })
     }
 }
@@ -91,9 +126,9 @@ impl FromStr for Checksum {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         if !value.contains(':') {
-            if value.len() == 64 {
+            if value.len() == ChecksumAlgorithm::Sha256.hash_len() {
                 return Ok(Self::sha256(value.to_owned()));
-            } else if value.len() == 128 {
+            } else if value.len() == ChecksumAlgorithm::Sha512.hash_len() {
                 return Ok(Self::sha512(value.to_owned()));
             }
         }
@@ -102,26 +137,17 @@ impl FromStr for Checksum {
             return Err(ChecksumError::MissingAlgorithm);
         };
 
-        let checksum = match tag {
-            "md5" => Self::md5(hash.to_owned()),
-            "sha1" => Self::sha1(hash.to_owned()),
-            "sha256" => Self::sha256(hash.to_owned()),
-            "sha512" => Self::sha512(hash.to_owned()),
-            _ => {
-                return Err(ChecksumError::UnsupportedAlgorithm {
-                    kind: tag.to_owned(),
-                });
-            }
-        };
+        let algo = tag.parse()?;
 
         // Otherwise 2 checksums without a hash would be equal
-        if checksum.hash.trim().is_empty() {
-            return Err(ChecksumError::MissingHash {
-                kind: checksum.algo,
-            });
+        if hash.trim().is_empty() {
+            return Err(ChecksumError::MissingHash { kind: algo });
         }
 
-        Ok(checksum)
+        Ok(Self {
+            algo,
+            hash: hash.to_owned(),
+        })
     }
 }
 

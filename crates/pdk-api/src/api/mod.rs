@@ -118,7 +118,8 @@ pub enum PluginFunction {
     /// Verify download checksums.
     ///
     /// Provides custom checksum verification logic for downloaded tool archives
-    /// to ensure integrity.
+    /// to ensure integrity. Only called for the deprecated `checksum*` fields of
+    /// [`DownloadPrebuiltOutput`], and never when its `verify` field is set.
     ///
     /// **Input:** [`VerifyChecksumInput`] | **Output:** [`VerifyChecksumOutput`]
     VerifyChecksum,
@@ -736,7 +737,7 @@ api_struct!(
 );
 
 api_struct!(
-    /// Output returned by the `verify_checksum` function.
+    /// Input passed to the `verify_checksum` function.
     pub struct VerifyChecksumInput {
         /// Current tool context.
         pub context: PluginContext,
@@ -744,9 +745,10 @@ api_struct!(
         /// Virtual path to the checksum file.
         pub checksum_file: VirtualPath,
 
-        /// A checksum of the downloaded file. The type of hash
-        /// is derived from the checksum file's extension, otherwise
-        /// it defaults to SHA256.
+        /// A checksum of the downloaded file. Uses the algorithm of the inline
+        /// checksum, otherwise it's detected from the name of the checksum file,
+        /// or the hashes within it. Defaults to SHA256 if it can't be detected,
+        /// and for signature files.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub download_checksum: Option<Checksum>,
 

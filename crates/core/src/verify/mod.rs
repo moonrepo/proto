@@ -236,11 +236,10 @@ pub fn verify_subject(
 
     let outcomes = run_verifiers(&mut subject, verifiers, false)?;
 
-    // Older versions of proto don't support weak algorithms in a lockfile
     let lock_algorithm = outcomes
         .iter()
         .filter_map(|outcome| outcome.algorithm)
-        .find(|algorithm| !algorithm.is_weak())
+        .find(ChecksumAlgorithm::locks_downloads)
         .unwrap_or(ChecksumAlgorithm::Sha256);
 
     Ok(Verified {

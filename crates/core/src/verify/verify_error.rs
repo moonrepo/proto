@@ -32,9 +32,10 @@ pub enum ProtoVerifyError {
         code(proto::verify::invalid_verifier),
         help = "This setting must be fixed in the plugin."
     )]
-    #[error("Invalid verifier configuration.")]
+    #[error("Invalid verifier configuration. {error}")]
     InvalidVerifier {
-        #[source]
+        /// Not a source, as it's already part of the message, which
+        /// is all that some commands print.
         error: Box<VerifierError>,
     },
 
@@ -191,13 +192,16 @@ mod tests {
     }
 
     #[test]
-    fn keeps_verifier_error_as_source() {
-        let error = ProtoVerifyError::from(VerifierError::VerifyWhenNested);
+    fn includes_verifier_error_once() {
+        let error = ProtoVerifyError::from(VerifierError::MissingPublicKeys { kind: "gpg" });
 
         assert_eq!(
-            error.source().unwrap().to_string(),
-            VerifierError::VerifyWhenNested.to_string()
+            error.to_string(),
+            "Invalid verifier configuration. The gpg verifier requires at least one key in `public_keys`."
         );
+
+        // Reports print every source below the message
+        assert!(error.source().is_none());
     }
 
     #[test]

@@ -92,10 +92,10 @@ impl LegacyChecksum {
         .unwrap_or(ChecksumAlgorithm::Sha256);
 
         let download_checksum = subject.digest(algorithm)?;
-        let lock_checksum = subject.digest(if algorithm.is_weak() {
-            ChecksumAlgorithm::Sha256
-        } else {
+        let lock_checksum = subject.digest(if algorithm.locks_downloads() {
             algorithm
+        } else {
+            ChecksumAlgorithm::Sha256
         })?;
 
         let checksum_file = match (downloaded_file, &resolved.verifier) {

@@ -6,7 +6,7 @@
 
 Replace proto's checksum handling with a list of typed verifiers that a plugin returns from
 `download_prebuilt`. Each verifier (`checksum`, `minisign`, `gpg`) has its own options with
-defaults, a checksum file can itself be signature-verified, and a new algorithm is a new enum
+defaults, a checksum file can itself be signature-verified, and a new kind of signature is a new enum
 variant plus one host module. Lock records always become a content digest of the download, which
 they are not today for minisign and GPG tools. Plugins that only use the existing `checksum*`
 fields keep working.
@@ -48,7 +48,7 @@ fields keep working.
   - Lock records for GPG hold the whole armored key, and for minisign the public key, so they
     don't bind the download (AUDIT B3). The install path calls `verify_checksum`, which discards
     what `verify_checksum_with_metadata` returns (`crates/core/src/checksum/mod.rs:20`), and
-    `CHANGELOG.md:1012` describes behaviour the install path doesn't have.
+    the 0.61 entry in `CHANGELOG.md` describes behaviour the install path doesn't have.
   - An inline `gpg:` or `minisign:` checksum can't verify: the temp file is empty (`install.rs:601`).
   - Manifest entries match with `line.ends_with(name)` (`sha.rs:65`), so `foo-tool.tar.gz`
     authorises `tool.tar.gz`.
@@ -89,7 +89,7 @@ in the record, and B5 asks for expired keys to be rejected.
   upstream sha256 or sha512). Rejected: always sha256, which makes proto 0.65 and moon report a
   mismatch for dotnet and some Java records.
 - **No signer in the record**: the record is only the digest. The verifying key's fingerprint is
-  logged at `debug`. This departs from AUDIT B3 and from `CHANGELOG.md:1012`; a signer in the
+  logged at `debug`. This departs from AUDIT B3 and from the 0.61 entry in `CHANGELOG.md`; a signer in the
   record would make a key rotation look like a changed download. Assumption.
 - **Compatibility**: the four legacy fields stay and are mapped to verifiers by the host. They are
   deprecated in doc comments only, with no `#[deprecated]` attribute yet, since the schema plugin
@@ -150,11 +150,15 @@ in the record, and B5 asks for expired keys to be rejected.
 - **`ProtoInstallError::Hash` removed**: only the old `checksum` module produced it. Removing it and
   `Installer::verify_checksum` changes the public Rust API.
 - **Legacy file type**: comes from the name or URL that the plugin returned, not from the URL after
-  `rewrite_url`, so a mirror can't change how a file is verified.
+  `rewrite_url`, so a mirror can't change whether it's a checksum file or a signature. Without a
+  configured name, a file is still saved under the name in the rewritten URL, which is used to detect
+  the algorithm of a checksum file.
 - **Plugin hook for signatures**: `verify_checksum` receives a sha256 of the download for signature
   files. It used to receive the public key, which said nothing about the download.
 - **Empty hashes are an error**: a checksum like `sha256:` used to parse, and two of them were equal,
   so a native install could match a lock record without either having a hash.
+- **Key blocks**: an armored block in `public_keys` that has no key is an error, as it may be a
+  revocation certificate, which has no effect there.
 - **Mismatch error code**: a wrong hash is now `proto::verify::mismatched_hash`. The previous
   `proto::install::invalid_checksum` remains for a plugin's `verify_checksum` function.
 
@@ -235,13 +239,28 @@ public_keys = ["-----BEGIN PGP PUBLIC KEY BLOCK-----..."]
 
 ### Adding an algorithm later
 
-1. An options struct and a `Verifier` variant in `crates/pdk-api/src/api/verify.rs`.
+For a new kind of verifier, such as cosign:
+
+1. An options struct and a `Verifier` variant in `crates/pdk-api/src/api/verify.rs`, with its arms in
+   `validate` and `nested`, which the compiler asks for.
 2. Its entry in `Verifier::sources()` (step 1): the files or inline values it needs, each with a
    role. A type that needs two files, such as a signature and a certificate, returns two.
 3. A module in `crates/core/src/verify/` and an arm in the dispatch in `verify/mod.rs` (step 3).
 4. `just gen`, and a changelog entry telling plugin authors which `minimum_proto_version` to set.
 
 Nothing in the install flow, the lockfile, or the legacy mapping changes.
+
+For a new hash algorithm, such as BLAKE3:
+
+1. A `ChecksumAlgorithm` variant in `crates/pdk-api/src/api/checksum.rs`, with its name, hash length,
+   and whether it's weak or used for lock records.
+2. A `Hasher` arm in `verify/digest.rs`.
+3. File extensions in `verify/detect.rs`. When its hashes are as long as another algorithm's, it's
+   only used when a plugin, label or file name asks for it.
+4. `just gen`, and a changelog entry.
+
+Don't use it for lock records at first. An older proto fails to load a lockfile with an algorithm it
+doesn't know, so the version that adds support must ship well before one that records it.
 
 ## Steps
 
@@ -308,10 +327,12 @@ unknown-algorithm error wherever this module matches on the enum.
     the rest of the line, so names with spaces work
   - BSD `ALG (name) = hash`: name and algorithm
   - PowerShell `Get-FileHash` output: the `Hash` line gives the hash and the `Algorithm` line the
-    algorithm. The `Path` line is ignored, as today, so the entry has no name.
+    algorithm. The `Path` line is ignored, as today, so the entry has no name, unless the file
+    lists more than one path. Each entry is then named after its own.
 - Lookup, given the wanted file name and an optional algorithm:
   - A named entry is a candidate when its name, after removing a leading `*` and `./`, equals the
-    wanted name, or its last path component does (split on `/` and `\`). An entry without a name
+    wanted name, after removing a leading `./`, or its last path component does (split on `/` and
+    `\`). An entry without a name
     is always a candidate, as today.
   - The algorithm is the configured one, else from `detect.rs` by extension or file name, else the
     strongest among the candidates (an entry's own algorithm, or its hash length), in the order
@@ -424,7 +445,7 @@ Replace step 3's use of `verify_bindings`, which treats every signature on a use
 self-signature, so that one certification by somebody else, common in keys from a keyserver,
 disqualifies the whole certificate. Ignore signatures that don't verify under the certificate's own
 primary key. The primary key is a candidate when at least one self-signature remains, and a subkey
-when a valid binding signature remains, including its back-signature when it has the signing flag.
+when a valid binding signature remains, including its back-signature (see the decision on those).
 
 Key properties come from the key's newest valid self-signature: for a subkey, its binding
 signature; for a primary key, its direct-key signature, or else the self-signature on its primary
@@ -570,7 +591,7 @@ and the plugin exports `verify_checksum`, call it in place of step 3's `verify_s
 
 - For a signature file, `download_checksum` is a sha256. The plugin used to receive the public key.
 - `checksum_file` is the downloaded checksum or signature file. For an inline `checksum` it is a
-  file named `CHECKSUM.<algo>` (lowercased, as today) containing the hash.
+  file named `checksum.<algo>`, like `checksum.sha256`, containing the hash.
 - `download_checksum` is the archive's digest in the algorithm that step 2's detection and lookup
   give for that file, or sha256 when they give none. Detection failing no longer stops the plugin
   from being asked.
@@ -748,8 +769,7 @@ Per-step checks cover unit and offline integration tests. Beyond those:
   name.** No official or community plugin uses minisign today. The plugin moves to `verify` with
   `file_name` or `ignore_file_name`.
 - **Mixed proto versions on one lockfile.** Limited to GPG and minisign tools by the lock digest
-  decision. Steps 6 and 7 can be reverted together without step 5; reverting step 5 as well brings
-  back key-only records.
+  decision. Reverting step 6 brings back key-only records, and needs step 7 to be reverted too.
 - **An extra pass over large downloads.** Signature-verified tools are read twice (verify, then
   sha256), as GPG tools are today. If Swift's roughly 1 GB archive becomes too slow in debug
   builds, hash through a tee reader during signature verification.
@@ -765,3 +785,29 @@ Per-step checks cover unit and offline integration tests. Beyond those:
   plan, as npm, pnpm, yarn and Ruby publish nothing and would warn on every install.
 - Should the legacy fields get `#[deprecated]`, and in which release are they removed?
   Recommended: add the attribute once the official plugins have moved to `verify`.
+
+## Review log
+
+### Round 1
+
+- **Fixed**: adding a hash algorithm took more than this plan said. One with 64-character hashes, like
+  BLAKE3, was read as sha256 in checksum files, and would have been written to lock records. The
+  names, hash lengths, order of strength, and which algorithms downloads are locked with are now
+  methods or traits of `ChecksumAlgorithm`. Tried with a temporary BLAKE3 variant.
+- **Fixed**: a `Get-FileHash` file that lists several files accepted the hash of any of them. Entries
+  are now named after their path when there is more than one distinct path.
+- **Fixed**: a block in `public_keys` without a key, such as a separate revocation certificate, was
+  silently dropped. It's now an error.
+- **Fixed**: a `file_name` that starts with `./`, copied as listed, never matched.
+- **Fixed**: `proto lock` printed only "Invalid verifier configuration.". The message now includes
+  what is invalid.
+- **Fixed**: the docs of `VerifyChecksumInput.download_checksum` and `PluginFunction::VerifyChecksum`
+  didn't match when the function is called and with what.
+- **Fixed**: out-of-date plan text: what reverting step 6 does, back-signatures in step 4, the name of
+  an inline checksum file, what a rewritten URL still affects, and how to add an algorithm.
+- **Declined**: a revocation in the same armored block as a key, but in the wrong place, such as after
+  the last subkey, is ignored, as the parser attaches it to something else or skips it. The user
+  accepted this as a known limit: it takes a hand-assembled block.
+- **Declined**: with `expiry` set to `now` or `when-signed`, the expiration of a key's self-signature
+  is ignored; only the key's own expiration counts. The user accepted this as a known limit: it's
+  rare, and both settings are opt-in.

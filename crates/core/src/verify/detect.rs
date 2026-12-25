@@ -37,28 +37,21 @@ pub fn detect_algorithm_from_file_name(file_name: &str) -> Option<ChecksumAlgori
 /// Detect the algorithm of a hexadecimal hash from its length. Returns `None`
 /// if the value is not a hash.
 pub fn detect_algorithm_from_hash(hash: &str) -> Option<ChecksumAlgorithm> {
-    if !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-
-    match hash.len() {
-        32 => Some(ChecksumAlgorithm::Md5),
-        40 => Some(ChecksumAlgorithm::Sha1),
-        64 => Some(ChecksumAlgorithm::Sha256),
-        128 => Some(ChecksumAlgorithm::Sha512),
-        _ => None,
-    }
+    // Must have one for each length. When algorithms share a length, only list the most
+    // common, as the others must be named by the plugin or checksum file.
+    [
+        ChecksumAlgorithm::Md5,
+        ChecksumAlgorithm::Sha1,
+        ChecksumAlgorithm::Sha256,
+        ChecksumAlgorithm::Sha512,
+    ]
+    .into_iter()
+    .find(|algorithm| algorithm.is_valid_hash(hash))
 }
 
 /// Detect the algorithm from a label within a checksum file, like `SHA256`.
 pub fn detect_algorithm_from_label(label: &str) -> Option<ChecksumAlgorithm> {
-    match label.to_lowercase().as_str() {
-        "md5" => Some(ChecksumAlgorithm::Md5),
-        "sha1" => Some(ChecksumAlgorithm::Sha1),
-        "sha256" => Some(ChecksumAlgorithm::Sha256),
-        "sha512" => Some(ChecksumAlgorithm::Sha512),
-        _ => None,
-    }
+    label.to_lowercase().parse().ok()
 }
 
 /// Detect whether a legacy checksum file is a signature or a list of hashes,

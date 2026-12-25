@@ -671,16 +671,17 @@ export interface UnpackArchiveInput {
 	output_dir: VirtualPath;
 }
 
-/** Output returned by the `verify_checksum` function. */
+/** Input passed to the `verify_checksum` function. */
 export interface VerifyChecksumInput {
 	/** Virtual path to the checksum file. */
 	checksum_file: VirtualPath;
 	/** Current tool context. */
 	context: PluginContext;
 	/**
-	 * A checksum of the downloaded file. The type of hash
-	 * is derived from the checksum file's extension, otherwise
-	 * it defaults to SHA256.
+	 * A checksum of the downloaded file. Uses the algorithm of the inline
+	 * checksum, otherwise it's detected from the name of the checksum file,
+	 * or the hashes within it. Defaults to SHA256 if it can't be detected,
+	 * and for signature files.
 	 */
 	download_checksum?: Checksum | null;
 	/** Virtual path to the downloaded file. */

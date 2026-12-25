@@ -157,6 +157,49 @@ fn classifies_algorithms() {
         (ChecksumAlgorithm::Sha512, "sha512", false),
     ] {
         assert_eq!(algorithm.to_string(), name);
+        assert_eq!(name.parse::<ChecksumAlgorithm>().unwrap(), algorithm);
+        assert_eq!(json!(algorithm), json!(name));
         assert_eq!(algorithm.is_weak(), is_weak);
+
+        // What proto v0.65 can load from a lockfile
+        assert_eq!(
+            algorithm.locks_downloads(),
+            matches!(name, "sha256" | "sha512")
+        );
+    }
+}
+
+#[test]
+fn orders_algorithms_by_strength() {
+    assert!(ChecksumAlgorithm::Md5 < ChecksumAlgorithm::Sha1);
+    assert!(ChecksumAlgorithm::Sha1 < ChecksumAlgorithm::Sha256);
+    assert!(ChecksumAlgorithm::Sha256 < ChecksumAlgorithm::Sha512);
+}
+
+#[test]
+fn errors_for_unknown_algorithm_name() {
+    for name in ["", "SHA256", "sha3-256", " sha256", "gpg"] {
+        match name.parse::<ChecksumAlgorithm>() {
+            Err(ChecksumError::UnsupportedAlgorithm { kind }) => assert_eq!(kind, name),
+            result => panic!("Expected an unsupported algorithm, received {result:?}"),
+        };
+    }
+}
+
+#[test]
+fn validates_hashes() {
+    for (algorithm, length) in [
+        (ChecksumAlgorithm::Md5, 32),
+        (ChecksumAlgorithm::Sha1, 40),
+        (ChecksumAlgorithm::Sha256, 64),
+        (ChecksumAlgorithm::Sha512, 128),
+    ] {
+        assert_eq!(algorithm.hash_len(), length);
+        assert!(algorithm.is_valid_hash(&"aB".repeat(length / 2)));
+        assert!(!algorithm.is_valid_hash(&"a".repeat(length - 1)));
+        assert!(!algorithm.is_valid_hash(&"a".repeat(length + 1)));
+        assert!(!algorithm.is_valid_hash(&"g".repeat(length)));
+        // The right amount of bytes, but not of characters
+        assert!(!algorithm.is_valid_hash(&"é".repeat(length / 2)));
     }
 }

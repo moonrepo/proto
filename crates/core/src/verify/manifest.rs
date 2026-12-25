@@ -3,13 +3,7 @@ use super::detect::{
 };
 use super::verify_error::ProtoVerifyError;
 use proto_pdk_api::ChecksumAlgorithm;
-
-const STRONGEST_ALGORITHMS: [ChecksumAlgorithm; 4] = [
-    ChecksumAlgorithm::Sha512,
-    ChecksumAlgorithm::Sha256,
-    ChecksumAlgorithm::Sha1,
-    ChecksumAlgorithm::Md5,
-];
+use std::mem;
 
 /// A hash listed in a checksum file.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,7 +53,7 @@ impl ManifestEntry {
     fn from_labeled_hash(label: &str, hash: &str, name: Option<String>) -> Option<Self> {
         let algorithm = detect_algorithm_from_label(label)?;
 
-        if detect_algorithm_from_hash(hash)? != algorithm {
+        if !algorithm.is_valid_hash(hash) {
             return None;
         }
 
@@ -70,10 +64,12 @@ impl ManifestEntry {
         })
     }
 
+    /// Without a label, the hash may be of any algorithm with the same length.
     fn uses_algorithm(&self, algorithm: ChecksumAlgorithm) -> bool {
-        self.algorithm
-            .or_else(|| detect_algorithm_from_hash(&self.hash))
-            == Some(algorithm)
+        match self.algorithm {
+            Some(label) => label == algorithm,
+            None => algorithm.is_valid_hash(&self.hash),
+        }
     }
 
     /// Entries without a name apply to every file.
@@ -86,6 +82,9 @@ impl ManifestEntry {
         let name = name.strip_prefix('*').unwrap_or(name);
         let name = name.strip_prefix("./").unwrap_or(name);
 
+        // Plugins may configure the name as it's written in the file
+        let file_name = file_name.strip_prefix("./").unwrap_or(file_name);
+
         // A name like `dir/` has an empty last component
         if file_name.is_empty() {
             return false;
@@ -94,6 +93,50 @@ impl ManifestEntry {
         // Split on both separators, as the file may have been created on
         // another operating system
         name == file_name || name.rsplit(['/', '\\']).next() == Some(file_name)
+    }
+}
+
+/// A file hashed with `Get-FileHash` on Windows, which writes each property on its own line.
+///
+/// <https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash?view=powershell-7.5>
+#[derive(Default)]
+struct PowershellBlock {
+    algorithm: Option<String>,
+    hash: Option<String>,
+
+    /// Has a new line wherever PowerShell has wrapped it.
+    path: Option<String>,
+}
+
+impl PowershellBlock {
+    fn property_mut(&mut self, name: &str) -> Option<&mut Option<String>> {
+        match name {
+            "Algorithm" => Some(&mut self.algorithm),
+            "Hash" => Some(&mut self.hash),
+            "Path" => Some(&mut self.path),
+            _ => None,
+        }
+    }
+
+    /// The path is empty when a stream was hashed.
+    fn path(&self) -> Option<&str> {
+        self.path.as_deref().filter(|path| !path.is_empty())
+    }
+
+    fn to_entry(&self, name: Option<String>) -> Option<ManifestEntry> {
+        let hash = self.hash.as_deref()?;
+
+        if let Some(label) = &self.algorithm {
+            return ManifestEntry::from_labeled_hash(label, hash, name);
+        }
+
+        detect_algorithm_from_hash(hash)?;
+
+        Some(ManifestEntry {
+            hash: hash.to_owned(),
+            name,
+            algorithm: None,
+        })
     }
 }
 
@@ -122,44 +165,74 @@ impl ChecksumManifest {
     pub fn parse(name: impl Into<String>, contents: &[u8]) -> Self {
         let contents = String::from_utf8_lossy(contents);
         let mut entries = vec![];
-        let mut powershell_label = None;
+        let mut blocks = vec![];
+        let mut block = PowershellBlock::default();
+        let mut in_path = false;
 
         // PowerShell may write a byte order mark
-        for line in contents.trim_start_matches('\u{feff}').lines() {
-            let line = line.trim();
+        for raw_line in contents.trim_start_matches('\u{feff}').lines() {
+            let line = raw_line.trim();
 
             if line.is_empty() {
-                powershell_label = None;
+                blocks.push(mem::take(&mut block));
+                in_path = false;
                 continue;
             }
 
-            if let Some(entry) =
-                ManifestEntry::from_hash_line(line).or_else(|| ManifestEntry::from_bsd_line(line))
+            if let Some((name, value)) = line.split_once(':') {
+                let name = name.trim();
+
+                // Without a blank line, the next block starts at a repeated property
+                if block
+                    .property_mut(name)
+                    .is_some_and(|property| property.is_some())
+                {
+                    blocks.push(mem::take(&mut block));
+                }
+
+                if let Some(property) = block.property_mut(name) {
+                    *property = Some(value.trim().to_owned());
+                    in_path = name == "Path";
+                    continue;
+                }
+            }
+
+            // The other lines of a wrapped path are indented
+            let is_wrapped = in_path && raw_line.starts_with(char::is_whitespace);
+
+            if !is_wrapped
+                && let Some(entry) = ManifestEntry::from_hash_line(line)
+                    .or_else(|| ManifestEntry::from_bsd_line(line))
             {
                 entries.push(entry);
+                in_path = false;
                 continue;
             }
 
-            // Checksum files on Windows are created with `Get-FileHash`,
-            // which writes each property on its own line
-            // https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash?view=powershell-7.5
-            if let Some((property, value)) = line.split_once(':') {
-                match (property.trim(), value.trim()) {
-                    ("Algorithm", label) => {
-                        powershell_label = Some(label);
-                    }
-                    ("Hash", hash) => {
-                        entries.extend(match powershell_label.take() {
-                            Some(label) => ManifestEntry::from_labeled_hash(label, hash, None),
-                            // Only the hash itself, and not a name after it
-                            None => ManifestEntry::from_hash_line(hash)
-                                .filter(|entry| entry.name.is_none()),
-                        });
-                    }
-                    _ => {}
-                };
+            // Keep where it was wrapped, as a space may have been removed there. A file name
+            // that was wrapped then matches nothing, while a part of it could be another file.
+            if in_path && let Some(path) = &mut block.path {
+                path.push('\n');
+                path.push_str(line);
             }
         }
+
+        blocks.push(block);
+
+        // A file is often hashed under another name than it's published as,
+        // so only use the paths when they tell multiple files apart
+        let mut paths = blocks.iter().filter_map(PowershellBlock::path);
+        let first_path = paths.next();
+        let has_multiple_files = paths.any(|path| Some(path) != first_path);
+
+        entries.extend(blocks.iter().filter_map(|block| {
+            block.to_entry(
+                block
+                    .path()
+                    .filter(|_| has_multiple_files)
+                    .map(ToOwned::to_owned),
+            )
+        }));
 
         Self {
             name: name.into(),
@@ -190,11 +263,14 @@ impl ChecksumManifest {
 
         let algorithm = algorithm
             .or_else(|| {
-                STRONGEST_ALGORITHMS.into_iter().find(|algorithm| {
-                    candidates
-                        .iter()
-                        .any(|entry| entry.uses_algorithm(*algorithm))
-                })
+                candidates
+                    .iter()
+                    .filter_map(|entry| {
+                        entry
+                            .algorithm
+                            .or_else(|| detect_algorithm_from_hash(&entry.hash))
+                    })
+                    .max()
             })
             .ok_or_else(missing_error)?;
 
@@ -351,6 +427,135 @@ mod tests {
     }
 
     #[test]
+    fn uses_windows_paths_when_multiple_files_are_listed() {
+        let bad_hash = "a".repeat(64);
+        let listed = |hash: &str, path: &str| {
+            [
+                "Algorithm : SHA256".to_owned(),
+                format!("Hash      : {hash}"),
+                format!("Path      : {path}"),
+            ]
+        };
+
+        let other = listed(SHA256, "C:\\dist\\other.tar.gz");
+        let good = listed(SHA256, "C:\\dist\\tool.tar.gz");
+        let bad = listed(&bad_hash, "C:\\dist\\tool.tar.gz");
+        let unsupported = [
+            "Algorithm : SHA384".to_owned(),
+            format!("Hash : {}", "a".repeat(96)),
+            "Path : C:\\dist\\tool.tar.gz".to_owned(),
+        ];
+
+        // Properties may be in any order
+        for order in [[0, 1, 2], [2, 1, 0], [2, 0, 1], [0, 2, 1], [1, 2, 0]] {
+            for separator in ["\n\n", "\n", "\r\n\r\n", "\r\n"] {
+                let new_line = if separator.contains('\r') {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                let join = |blocks: &[&[String; 3]]| {
+                    blocks
+                        .iter()
+                        .map(|block| order.map(|index| block[index].as_str()).join(new_line))
+                        .collect::<Vec<_>>()
+                        .join(separator)
+                };
+
+                for (blocks, outcome) in [
+                    ([&other, &good], VERIFIED),
+                    ([&good, &other], VERIFIED),
+                    // The hash of the other file matches
+                    ([&other, &bad], Outcome::Mismatch),
+                    ([&bad, &other], Outcome::Mismatch),
+                    ([&other, &unsupported], Outcome::NoEntry),
+                    // The same file twice
+                    ([&other, &other], VERIFIED),
+                ] {
+                    let contents = join(&blocks);
+
+                    assert_eq!(verify(&contents), outcome, "{contents}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn windows_hash_without_a_path_applies_to_every_file() {
+        for path in ["", "Path :"] {
+            assert_eq!(
+                verify(format!(
+                    "Hash : {SHA256}\n{path}\n\nHash : {}\nPath : C:\\a.zip\n\nHash : {}\nPath : C:\\b.zip",
+                    "a".repeat(64),
+                    "b".repeat(64),
+                )),
+                VERIFIED
+            );
+        }
+    }
+
+    #[test]
+    fn never_matches_a_part_of_a_wrapped_windows_file_name() {
+        let block = |hash: &str, path: &str| {
+            format!("Algorithm : SHA256\nHash      : {hash}\nPath      : {path}\n\n")
+        };
+        let other = block(&"a".repeat(64), "C:\\dist\\other.tar.gz");
+
+        for path in [
+            // The first or last line is the name of the download, but the file is another
+            "C:\\dist\\tool.tar.gz\n            .sig",
+            "C:\\dist\\tool.tar.gz\n.sig",
+            "C:\\dist\\debug-\n            tool.tar.gz",
+            // May have been "tool .tar.gz"
+            "C:\\dist\\tool\n            .tar.gz",
+            "C:\\dist\\\n            tool.tar.gz",
+        ] {
+            assert_eq!(
+                verify(format!("{other}{}", block(SHA256, path))),
+                Outcome::NoEntry,
+                "{path}"
+            );
+        }
+
+        // Looks like a hash
+        assert_eq!(
+            verify(format!(
+                "{other}{}",
+                block(
+                    SHA256,
+                    &format!("C:\\dist\\tool.tar.gz\n            {SHA256}")
+                )
+            )),
+            Outcome::NoEntry
+        );
+
+        // Different files whose first lines are the same
+        assert_eq!(
+            verify(format!(
+                "{}{}",
+                block(SHA256, "C:\\dist\\\n            a.zip"),
+                block(SHA256, "C:\\dist\\\n            b.zip")
+            )),
+            Outcome::NoEntry
+        );
+
+        // Only wrapped within a directory
+        assert_eq!(
+            verify(format!(
+                "{other}{}",
+                block(SHA256, "C:\\di\n            st\\tool.tar.gz")
+            )),
+            VERIFIED
+        );
+
+        // Is still ignored for a single file
+        assert_eq!(
+            verify(block(SHA256, "C:\\dist\\other\n            .tar.gz")),
+            VERIFIED
+        );
+    }
+
+    #[test]
     fn ignores_windows_hash_of_another_algorithm() {
         // Both have the same length as an algorithm that we do support
         assert_eq!(
@@ -480,18 +685,61 @@ mod tests {
     }
 
     #[test]
-    fn never_matches_names_with_an_empty_file_name() {
-        for name in ["*", "dir/", "*./"] {
+    fn matches_configured_name_as_it_is_listed() {
+        for name in ["./tool", "./linux/tool"] {
+            for listed in [name, &name[2..]] {
+                for contents in [
+                    format!("{SHA256}  {listed}"),
+                    format!("{SHA256} *{listed}"),
+                    format!("SHA256 ({listed}) = {SHA256}"),
+                ] {
+                    assert_eq!(
+                        verify_with("checksums.txt", &contents, name, None),
+                        VERIFIED,
+                        "{contents}"
+                    );
+                }
+            }
+        }
+
+        for listed in ["./macos/tool", "tool", "./linux/tool2"] {
             assert_eq!(
-                verify_with("checksums.txt", format!("{SHA256}  {name}"), "", None),
+                verify_with(
+                    "checksums.txt",
+                    format!("{SHA256}  {listed}"),
+                    "./linux/tool",
+                    None
+                ),
                 Outcome::NoEntry
             );
         }
+    }
 
-        assert_eq!(
-            verify_with("checksums.txt", format!("SHA256 () = {SHA256}"), "", None),
-            Outcome::NoEntry
-        );
+    #[test]
+    fn never_matches_names_with_an_empty_file_name() {
+        for file_name in ["", "./"] {
+            for name in ["*", "dir/", "*./", "./", "dir/./"] {
+                assert_eq!(
+                    verify_with(
+                        "checksums.txt",
+                        format!("{SHA256}  {name}"),
+                        file_name,
+                        None
+                    ),
+                    Outcome::NoEntry
+                );
+            }
+
+            assert_eq!(
+                verify_with(
+                    "checksums.txt",
+                    format!("SHA256 () = {SHA256}"),
+                    file_name,
+                    None
+                ),
+                Outcome::NoEntry
+            );
+        }
     }
 
     #[test]
