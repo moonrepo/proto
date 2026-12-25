@@ -22,6 +22,61 @@
 - [Zig](https://github.com/moonrepo/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/moonrepo/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
+## Unreleased
+
+#### 💥 Breaking
+
+- **Checksums**
+  - A file name in a checksum file must now match the name of the download exactly, or be a path whose last part does (like `./dist/tool.tar.gz`). Previously, it only had to end with it, so the hash listed for `foo-tool.tar.gz` was also accepted for `tool.tar.gz`. If the file is listed with another name, a plugin can set `file_name` with the new `verify` field (see below).
+  - GPG signatures are now rejected when they use a weak digest (MD5, SHA-1, or RIPEMD-160), or when the key has been revoked, or isn't for signing. A subkey must also have signed its primary key (a back-signature). Expired keys are still accepted by default. This also applies to signatures from `checksum_url`. When possible, the error names the `gpg` verifier option that allows the signature. Of the built-in tools, only Swift on Linux uses GPG.
+  - Minisign signatures are now rejected when their trusted comment has a `file:` field that isn't the name of the download, as the signature is for another file. A plugin can set `file_name` or `ignore_file_name` with the new `verify` field.
+- **Lockfile**
+  - Downloads that are verified with a GPG or Minisign signature are now locked with a SHA-256 checksum of the download. Previously, the public key was locked, which didn't detect a download that had changed.
+    - Existing `gpg:` and `minisign:` checksums are read as if there's no checksum, and are removed the next time that the lockfile is written. Run `proto lock` to record new ones for every locked platform. An install that downloads the tool also records one, but only for the current platform.
+    - Until then, installs that download the tool with `--immutable-lockfile` fail.
+    - proto v0.65 reports a checksum mismatch for these tools once they've been locked by this version, so upgrade every machine that shares the lockfile.
+  - Native installs whose plugin returns an md5 or sha1 checksum are now locked with it. proto v0.65 fails to load a lockfile that contains one.
+  - A checksum with an empty hash, like `sha256:`, is now an error, in a lockfile and when returned by a plugin. Two of them were considered equal, so a native install could match its record without a hash.
+- **WASM API**
+  - Removed `Checksum.key`, `Checksum::gpg`, `Checksum::gpg_verified`, `Checksum::minisign`, and the `Gpg` and `Minisign` variants of `ChecksumAlgorithm`. An install now fails when its plugin returns a `gpg:` or `minisign:` checksum. For downloads, use a `gpg` or `minisign` verifier instead.
+  - Updated `Checksum.hash` to be a `String`, instead of an `Option<String>`.
+  - The `verify_checksum` plugin function is only called for the deprecated `checksum*` fields, and not when `verify` is set. For a signature file, `download_checksum` is now a SHA-256 of the download, instead of the public key.
+
+#### 🚀 Updates
+
+- **Checksums**
+  - Added support for md5 and sha1 checksums, for tools that don't publish anything stronger. The download is still locked with a SHA-256 checksum.
+  - Added support for checksum files in the BSD format, like `SHA256 (tool.tar.gz) = <hash>`.
+  - Added support for `.minisig2` signature files, which are created by Minisign 2.
+  - Improved how the algorithm of a checksum file is detected. When its name doesn't include the algorithm, it's based on the length of the hashes, including in a file with only a hash. If the download is listed with multiple algorithms, only the strongest is compared.
+  - Improved the errors for a failed verification. A mismatch now includes the received and expected hash, and a download that isn't listed in its checksum file has its own error.
+- **WASM API**
+  - Added a `DownloadPrebuiltOutput.verify` field, a list of verifiers for the download, all of which must pass. Every verifier and its URLs are checked before anything is downloaded.
+    - `checksum` compares a `hash`, or a checksum file from a `url`. Supports `algorithm`, `file_name` (the name to look up in the checksum file), and `name` (the name to save the checksum file as).
+    - `gpg` verifies a signature from a `url`, or an inline `signature`, with a list of `public_keys`. Supports `fingerprints` (accepted signers), `expiry` (`ignore` by default, `when-signed`, or `now`), `allow_revoked`, `allow_weak_digests`, `format`, and `name`.
+    - `minisign` verifies a signature from a `url`, or an inline `signature`, with a list of `public_keys`. Supports `file_name` (the name expected in the trusted comment), `ignore_file_name`, `allow_legacy` (for signatures that aren't pre-hashed), and `name`.
+    - A `checksum` verifier with a `url` has a `verify` field of its own, for when the checksum file is signed instead of the download, like Node.js' `SHASUMS256.txt.sig`. When the checksum file contains its own signature, use a `gpg` verifier with the `cleartext` format, and only the signed text is read.
+    - In Rust, use the constructors of `Verifier`, for example, `Verifier::checksum_url(url)`, or `Verifier::Checksum(ChecksumVerifier::from_url(url).signed_by(Verifier::gpg(signature_url, public_key)))` for a signed checksum file.
+    - Older versions of proto ignore this field, and install the download **without verifying it**. A plugin that only returns `verify` must set `minimum_proto_version` to this release.
+  - Added `Md5` and `Sha1` variants to `ChecksumAlgorithm`, and `Checksum::md5` and `Checksum::sha1`.
+  - Deprecated `DownloadPrebuiltOutput.checksum`, `checksum_name`, `checksum_public_key`, and `checksum_url` in favor of `verify`. They still work, but are ignored when `verify` is set.
+
+#### 🐞 Fixes
+
+- **Checksums**
+  - Fixed a GPG key being rejected when it's also signed by other people's keys, which is common for keys from a keyserver.
+  - Fixed one GPG key with an invalid self-signature failing the verification when a plugin provides multiple keys. It's now skipped, and the other keys are still tried. A key that can't be parsed is still an error.
+  - Fixed a checksum file whose algorithm can't be detected failing the install before the plugin's `verify_checksum` function was called.
+  - Fixed Minisign verification reading the entire download into memory. This is now only required for legacy signatures, which must be allowed with `allow_legacy`.
+  - Fixed hashing and verifying a download blocking a thread that's shared with other installs. It now runs on a background thread.
+- **Lockfile**
+  - Fixed a download being reported as a checksum mismatch when it's locked with another algorithm than the plugin uses, like after a plugin switches from sha256 to sha512. The download is now also hashed with the locked algorithm, and when it matches, the locked checksum is kept, also with `proto lock --force`. A locked md5 or sha1 checksum that matches is replaced with the stronger one, unless the lockfile is immutable. Native installs still report a mismatch, as there's no download to hash.
+
+#### ⚙️ Internal
+
+- Replaced the `proto_core::checksum` module with `proto_core::verify`, and removed `Installer::verify_checksum`.
+- Replaced `ProtoInstallError::Checksum` with `ProtoInstallError::Verify`, and removed `ProtoInstallError::Hash`. Error codes that started with `proto::checksum` now start with `proto::verify`, and a checksum mismatch is now `proto::verify::mismatched_hash` instead of `proto::install::invalid_checksum`, except when reported by a plugin's `verify_checksum` function.
+
 ## 0.65.2
 
 #### 🐞 Fixes

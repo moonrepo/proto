@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 7 of 8 steps done
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 8 of 8 steps done
 
 ## Goal
 
@@ -155,6 +155,8 @@ in the record, and B5 asks for expired keys to be rejected.
   files. It used to receive the public key, which said nothing about the download.
 - **Empty hashes are an error**: a checksum like `sha256:` used to parse, and two of them were equal,
   so a native install could match a lock record without either having a hash.
+- **Mismatch error code**: a wrong hash is now `proto::verify::mismatched_hash`. The previous
+  `proto::install::invalid_checksum` remains for a plugin's `verify_checksum` function.
 
 ## API shape
 

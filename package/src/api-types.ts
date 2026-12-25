@@ -484,6 +484,114 @@ export interface DownloadPrebuiltInput {
 	temp_dir?: VirtualPath;
 }
 
+/** Supported checksum algorithms. */
+export type ChecksumAlgorithm = 'md5' | 'sha1' | 'sha256' | 'sha512';
+
+/** Verifies a file by comparing its hash. */
+export interface ChecksumVerifier {
+	/** Algorithm of the hash. If not provided, will attempt to detect it. */
+	algorithm?: ChecksumAlgorithm | null;
+	/**
+	 * File name to look up within the checksum file. Defaults to the name
+	 * of the file being verified.
+	 */
+	file_name?: string | null;
+	/** The expected hash, as a hexadecimal string. Cannot be used with `url`. */
+	hash?: string | null;
+	/**
+	 * File name to save the checksum file as. If not provided,
+	 * will attempt to extract it from the URL.
+	 */
+	name?: string | null;
+	/** A secure URL to download the checksum file. Cannot be used with `hash`. */
+	url?: string | null;
+	/** Verifiers for the checksum file itself, all of which must pass. */
+	verify?: Verifier[];
+}
+
+/** How the expiration of a GPG key is handled. */
+export type GpgExpiry = 'ignore' | 'when-signed' | 'now';
+
+/** The format of a GPG signature. */
+export type GpgSignatureFormat = 'detached' | 'cleartext';
+
+/** Verifies a file with a GPG signature. */
+export interface GpgVerifier {
+	/** Accept keys that have been revoked. */
+	allow_revoked?: boolean;
+	/** Accept signatures that use a weak digest: MD5, SHA-1, or RIPEMD-160. */
+	allow_weak_digests?: boolean;
+	/**
+	 * How to handle expired keys and signatures.
+	 *
+	 * @default 'ignore'
+	 * @type {'ignore' | 'when-signed' | 'now'}
+	 */
+	expiry?: GpgExpiry;
+	/** Fingerprints of accepted signers. If empty, accepts any key in `public_keys`. */
+	fingerprints?: string[];
+	/**
+	 * Format of the signature.
+	 *
+	 * @default 'detached'
+	 * @type {'detached' | 'cleartext'}
+	 */
+	format?: GpgSignatureFormat;
+	/**
+	 * File name to save the signature file as. If not provided,
+	 * will attempt to extract it from the URL.
+	 */
+	name?: string | null;
+	/** Accepted public keys, as armored strings. Each may contain many certificates. */
+	public_keys?: string[];
+	/**
+	 * Contents of the armored signature. Cannot be used with `url`,
+	 * or the cleartext format.
+	 */
+	signature?: string | null;
+	/**
+	 * A secure URL to download the signature file. Cannot be used with `signature`,
+	 * or the cleartext format.
+	 */
+	url?: string | null;
+}
+
+/** Verifies a file with a Minisign signature. */
+export interface MinisignVerifier {
+	/** Accept legacy signatures, which are not pre-hashed. */
+	allow_legacy?: boolean;
+	/**
+	 * File name expected in the `file:` field of the trusted comment.
+	 * Defaults to the name of the file being verified.
+	 */
+	file_name?: string | null;
+	/** Do not check the `file:` field of the trusted comment. */
+	ignore_file_name?: boolean;
+	/**
+	 * File name to save the signature file as. If not provided,
+	 * will attempt to extract it from the URL.
+	 */
+	name?: string | null;
+	/**
+	 * Accepted public keys, either as a base64 string,
+	 * or the contents of a `.pub` file.
+	 */
+	public_keys?: string[];
+	/** Contents of the signature file. Cannot be used with `url`. */
+	signature?: string | null;
+	/** A secure URL to download the signature file. Cannot be used with `signature`. */
+	url?: string | null;
+}
+
+/** A method for verifying a downloaded file. */
+export type Verifier = ({
+	type: 'checksum';
+} & ChecksumVerifier) | ({
+	type: 'gpg';
+} & GpgVerifier) | ({
+	type: 'minisign';
+} & MinisignVerifier);
+
 /** Output returned by the `download_prebuilt` function. */
 export interface DownloadPrebuiltOutput {
 	/**
@@ -491,18 +599,30 @@ export interface DownloadPrebuiltOutput {
 	 * and will be removed when unpacking the archive.
 	 */
 	archive_prefix?: string | null;
-	/** The checksum hash itself. */
+	/**
+	 * The checksum hash itself.
+	 *
+	 * Deprecated, use `verify` instead.
+	 */
 	checksum?: Checksum | null;
 	/**
 	 * File name of the checksum to download. If not provided,
 	 * will attempt to extract it from the URL.
+	 *
+	 * Deprecated, use `verify` instead.
 	 */
 	checksum_name?: string | null;
-	/** Public key to use for checksum verification. */
+	/**
+	 * Public key to use for checksum verification.
+	 *
+	 * Deprecated, use `verify` instead.
+	 */
 	checksum_public_key?: string | null;
 	/**
 	 * A secure URL to download the checksum file for verification.
 	 * If the tool does not support checksum verification, this setting can be omitted.
+	 *
+	 * Deprecated, use `verify` instead.
 	 */
 	checksum_url?: string | null;
 	/**
@@ -532,6 +652,13 @@ export interface DownloadPrebuiltOutput {
 	 * against its own checksum.
 	 */
 	variant?: string | null;
+	/**
+	 * Verifiers for the downloaded archive, all of which must pass. When set,
+	 * the deprecated `checksum*` fields, and the `verify_checksum` function,
+	 * are ignored. If empty, and those fields are not set, the download is
+	 * not verified.
+	 */
+	verify?: Verifier[];
 }
 
 /** Input passed to the `unpack_archive` function. */
