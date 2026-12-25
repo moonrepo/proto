@@ -1,4 +1,7 @@
-use proto_pdk_api::{Checksum, ChecksumAlgorithm};
+use proto_pdk_api::{
+    Checksum, ChecksumAlgorithm, ChecksumError, DownloadPrebuiltOutput, NativeInstallOutput,
+};
+use serde_json::json;
 use std::str::FromStr;
 
 #[test]
@@ -14,23 +17,64 @@ fn errors_unknown_algo() {
 }
 
 #[test]
-fn parses_gpg() {
-    let public_key =
-        "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----";
+fn errors_for_public_keys() {
+    let fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567";
 
-    assert_eq!(
-        Checksum::from_str(&format!("gpg:{public_key}")).unwrap(),
-        Checksum::gpg(public_key.into())
-    );
+    for (value, kind) in [
+        (
+            "minisign:RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U".to_owned(),
+            "minisign",
+        ),
+        (
+            "gpg:-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----"
+                .into(),
+            "gpg",
+        ),
+        (
+            format!("gpg:{fingerprint}:sha256:{}", "a".repeat(64)),
+            "gpg",
+        ),
+        ("gpg:".into(), "gpg"),
+        ("minisign:".into(), "minisign"),
+    ] {
+        match Checksum::from_str(&value) {
+            Err(ChecksumError::UnsupportedAlgorithm { kind: actual }) => assert_eq!(actual, kind),
+            result => panic!("Expected an unsupported algorithm, received {result:?}"),
+        };
+
+        // Must never be read as an output without a checksum,
+        // otherwise the install would not be verified
+        let message = format!("unsupported checksum algorithm {kind}");
+
+        for error in [
+            serde_json::from_value::<Checksum>(json!(value)).unwrap_err(),
+            serde_json::from_value::<DownloadPrebuiltOutput>(json!({ "checksum": value }))
+                .unwrap_err(),
+            serde_json::from_value::<NativeInstallOutput>(json!({ "checksum": value }))
+                .unwrap_err(),
+        ] {
+            assert!(error.to_string().contains(&message), "{error}");
+        }
+    }
 }
 
 #[test]
-fn parses_minisign() {
-    assert_eq!(
-        Checksum::from_str("minisign:RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U")
-            .unwrap(),
-        Checksum::minisign("RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U".into())
-    );
+fn errors_for_empty_hash() {
+    for algorithm in [
+        ChecksumAlgorithm::Md5,
+        ChecksumAlgorithm::Sha1,
+        ChecksumAlgorithm::Sha256,
+        ChecksumAlgorithm::Sha512,
+    ] {
+        for value in [format!("{algorithm}:"), format!("{algorithm}: \n")] {
+            match Checksum::from_str(&value) {
+                Err(ChecksumError::MissingHash { kind }) => assert_eq!(kind, algorithm),
+                result => panic!("Expected a missing hash, received {result:?}"),
+            };
+
+            assert!(serde_json::from_value::<Checksum>(json!(value)).is_err());
+        }
+    }
 }
 
 #[test]
@@ -106,16 +150,13 @@ fn doesnt_guess_sha1_when_untagged() {
 
 #[test]
 fn classifies_algorithms() {
-    for (algorithm, name, is_key, is_weak) in [
-        (ChecksumAlgorithm::Gpg, "gpg", true, false),
-        (ChecksumAlgorithm::Md5, "md5", false, true),
-        (ChecksumAlgorithm::Minisign, "minisign", true, false),
-        (ChecksumAlgorithm::Sha1, "sha1", false, true),
-        (ChecksumAlgorithm::Sha256, "sha256", false, false),
-        (ChecksumAlgorithm::Sha512, "sha512", false, false),
+    for (algorithm, name, is_weak) in [
+        (ChecksumAlgorithm::Md5, "md5", true),
+        (ChecksumAlgorithm::Sha1, "sha1", true),
+        (ChecksumAlgorithm::Sha256, "sha256", false),
+        (ChecksumAlgorithm::Sha512, "sha512", false),
     ] {
         assert_eq!(algorithm.to_string(), name);
-        assert_eq!(algorithm.is_key(), is_key);
         assert_eq!(algorithm.is_weak(), is_weak);
     }
 }

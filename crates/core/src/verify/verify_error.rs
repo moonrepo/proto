@@ -130,15 +130,6 @@ pub enum ProtoVerifyError {
     },
 }
 
-impl ProtoVerifyError {
-    /// For an algorithm that is not a hash.
-    pub(super) fn unknown_algorithm(algorithm: ChecksumAlgorithm) -> Self {
-        Self::UnknownAlgorithm {
-            value: algorithm.to_string(),
-        }
-    }
-}
-
 impl From<FsError> for ProtoVerifyError {
     fn from(error: FsError) -> ProtoVerifyError {
         ProtoVerifyError::Fs(Box::new(error))

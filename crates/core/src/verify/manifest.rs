@@ -175,12 +175,6 @@ impl ChecksumManifest {
         file_name: &str,
         algorithm: Option<ChecksumAlgorithm>,
     ) -> Result<ManifestLookup, ProtoVerifyError> {
-        if let Some(algorithm) = algorithm
-            && !STRONGEST_ALGORITHMS.contains(&algorithm)
-        {
-            return Err(ProtoVerifyError::unknown_algorithm(algorithm));
-        }
-
         let candidates = self
             .entries
             .iter()
@@ -236,7 +230,6 @@ mod tests {
         Verified(ChecksumAlgorithm),
         Mismatch,
         NoEntry,
-        UnknownAlgorithm,
     }
 
     const VERIFIED: Outcome = Outcome::Verified(ChecksumAlgorithm::Sha256);
@@ -262,7 +255,6 @@ mod tests {
             Ok(algorithm) => Outcome::Verified(algorithm),
             Err(ProtoVerifyError::MismatchedHash { .. }) => Outcome::Mismatch,
             Err(ProtoVerifyError::MissingEntry { .. }) => Outcome::NoEntry,
-            Err(ProtoVerifyError::UnknownAlgorithm { .. }) => Outcome::UnknownAlgorithm,
             Err(error) => panic!("{error:?}"),
         }
     }
@@ -638,21 +630,6 @@ mod tests {
             ),
             Outcome::NoEntry
         );
-    }
-
-    #[test]
-    fn rejects_configured_algorithms_that_are_not_hashes() {
-        for algorithm in [ChecksumAlgorithm::Gpg, ChecksumAlgorithm::Minisign] {
-            assert_eq!(
-                verify_with(
-                    "tool.tar.gz.sha256",
-                    format!("{SHA256}  tool.tar.gz"),
-                    "tool.tar.gz",
-                    Some(algorithm)
-                ),
-                Outcome::UnknownAlgorithm
-            );
-        }
     }
 
     #[test]

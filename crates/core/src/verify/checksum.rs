@@ -77,7 +77,7 @@ mod tests {
     }
 
     fn hash(algorithm: ChecksumAlgorithm) -> String {
-        create_subject().digest(algorithm).unwrap().hash.unwrap()
+        create_subject().digest(algorithm).unwrap().hash
     }
 
     fn sha256() -> String {
@@ -185,8 +185,6 @@ mod tests {
             (None, String::new()),
             (None, "unknown".into()),
             (None, format!("sha256:{}", sha256())),
-            (Some(ChecksumAlgorithm::Gpg), sha256()),
-            (Some(ChecksumAlgorithm::Minisign), sha256()),
         ] {
             assert!(matches!(
                 verify(inline(ChecksumVerifier {
@@ -197,16 +195,6 @@ mod tests {
                 Err(ProtoVerifyError::UnknownAlgorithm { .. })
             ));
         }
-
-        // The hash is missing for these
-        assert!(matches!(
-            verify(ResolvedVerifier {
-                verifier: Verifier::checksum(Checksum::gpg("key".into())),
-                materials: vec![],
-                nested: vec![],
-            }),
-            Err(ProtoVerifyError::InvalidVerifier { .. })
-        ));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 6 of 8 steps done
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 7 of 8 steps done
 
 ## Goal
 
@@ -153,6 +153,8 @@ in the record, and B5 asks for expired keys to be rejected.
   `rewrite_url`, so a mirror can't change how a file is verified.
 - **Plugin hook for signatures**: `verify_checksum` receives a sha256 of the download for signature
   files. It used to receive the public key, which said nothing about the download.
+- **Empty hashes are an error**: a checksum like `sha256:` used to parse, and two of them were equal,
+  so a native install could match a lock record without either having a hash.
 
 ## API shape
 
@@ -622,8 +624,8 @@ with a nested `[[verify.verify]]` through `starbase_utils::toml`. The existing t
 
 Nothing constructs a key-based checksum after step 6. Remove `Checksum.key`,
 `ChecksumAlgorithm::{Gpg, Minisign}`, `ChecksumAlgorithm::is_key` and
-`Checksum::{gpg, gpg_verified, minisign}`, and make `hash` a `String`. Parsing does not validate the
-hash, as tests rely on values like `sha256:invalid`.
+`Checksum::{gpg, gpg_verified, minisign}`, and make `hash` a `String`. Parsing only requires a
+hash that isn't empty, as tests rely on values like `sha256:invalid`.
 `gpg:` and `minisign:` strings now fail with `UnsupportedAlgorithm`, and the deserializer from step
 6 keeps reading them from lock records as no checksum, as it goes by the prefix. `Checksum` keeps `Eq`.
 Remove the `is_key` checks in `verify/mod.rs` and for native installs in `install.rs`, along with the
@@ -650,13 +652,15 @@ Run `just gen` and commit the output, except for an unrelated change to a `homep
 Add an unreleased section to `CHANGELOG.md` in the existing style:
 
 - `💥 Breaking`
-  - **WASM API**: removed `Checksum.key`, `Checksum::gpg`, `Checksum::minisign` and the
-    `gpg`/`minisign` algorithms, so a plugin that returns one now fails; `Checksum.hash` is no longer optional; `verify_checksum` is only
-    called for the deprecated `checksum*` fields.
+  - **WASM API**: removed `Checksum.key`, `Checksum::gpg`, `Checksum::gpg_verified`,
+    `Checksum::minisign` and the `gpg`/`minisign` algorithms, so a plugin that returns one now
+    fails; `Checksum.hash` is no longer optional, and an empty hash is an error; `verify_checksum`
+    is only called for the deprecated `checksum*` fields.
   - **Checksums**: file names in a checksum file must match exactly; GPG rejects MD5, SHA-1 and
     RIPEMD-160 signatures, non-signing keys and revoked keys by default; minisign requires the
     trusted comment's `file:` to match the download.
-  - **Lockfile**: GPG and minisign records now hold a digest of the download instead of the public
+  - **Lockfile**: a checksum with an empty hash, such as `sha256:`, no longer loads. GPG and
+    minisign records now hold a digest of the download instead of the public
     key. A native install's md5 or sha1 checksum is recorded as is, which older versions can't
     read. Existing GPG and minisign records are rewritten by `proto lock`, or by the next install that downloads the
     tool, and `--immutable-lockfile` fails for them until then. proto 0.65 reports a mismatch for

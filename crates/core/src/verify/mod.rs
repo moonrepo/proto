@@ -55,13 +55,11 @@ impl Subject {
             return Ok(digest.clone());
         }
 
-        let digests = hash_reader(self.reader()?, &[algorithm])?;
-        self.digests.extend(digests.iter().cloned());
+        // Returns one for each algorithm
+        let digest = hash_reader(self.reader()?, &[algorithm])?.remove(0);
+        self.digests.push(digest.clone());
 
-        digests
-            .into_iter()
-            .next()
-            .ok_or_else(|| ProtoVerifyError::unknown_algorithm(algorithm))
+        Ok(digest)
     }
 
     /// Read the file from the start.
@@ -242,7 +240,7 @@ pub fn verify_subject(
     let lock_algorithm = outcomes
         .iter()
         .filter_map(|outcome| outcome.algorithm)
-        .find(|algorithm| !algorithm.is_key() && !algorithm.is_weak())
+        .find(|algorithm| !algorithm.is_weak())
         .unwrap_or(ChecksumAlgorithm::Sha256);
 
     Ok(Verified {

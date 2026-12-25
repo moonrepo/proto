@@ -16,16 +16,12 @@ enum Hasher {
 }
 
 impl Hasher {
-    fn new(algorithm: ChecksumAlgorithm) -> Result<Self, ProtoVerifyError> {
+    fn new(algorithm: ChecksumAlgorithm) -> Self {
         match algorithm {
-            ChecksumAlgorithm::Md5 => Ok(Self::Md5(Md5::new())),
-            ChecksumAlgorithm::Sha1 => Ok(Self::Sha1(Sha1::new())),
-            ChecksumAlgorithm::Sha256 => Ok(Self::Sha256(Sha256::new())),
-            ChecksumAlgorithm::Sha512 => Ok(Self::Sha512(Sha512::new())),
-            // These are signatures and not hashes
-            ChecksumAlgorithm::Gpg | ChecksumAlgorithm::Minisign => {
-                Err(ProtoVerifyError::unknown_algorithm(algorithm))
-            }
+            ChecksumAlgorithm::Md5 => Self::Md5(Md5::new()),
+            ChecksumAlgorithm::Sha1 => Self::Sha1(Sha1::new()),
+            ChecksumAlgorithm::Sha256 => Self::Sha256(Sha256::new()),
+            ChecksumAlgorithm::Sha512 => Self::Sha512(Sha512::new()),
         }
     }
 
@@ -57,7 +53,7 @@ pub fn hash_reader<R: Read>(
     let mut hashers = algorithms
         .iter()
         .map(|algorithm| Hasher::new(*algorithm))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Vec<_>>();
     let mut buffer = vec![0u8; 64 * 1024];
 
     loop {
@@ -82,7 +78,7 @@ pub fn verify_digest(
     digest: &Checksum,
     expected_hashes: &[String],
 ) -> Result<(), ProtoVerifyError> {
-    let actual = digest.hash.as_deref().unwrap_or_default();
+    let actual = digest.hash.as_str();
 
     if !actual.is_empty()
         && expected_hashes
@@ -163,16 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_algorithms_that_are_not_hashes() {
-        for algorithm in [ChecksumAlgorithm::Gpg, ChecksumAlgorithm::Minisign] {
-            assert!(matches!(
-                hash_reader(b"abc".as_slice(), &[ChecksumAlgorithm::Sha256, algorithm]),
-                Err(ProtoVerifyError::UnknownAlgorithm { .. })
-            ));
-        }
-    }
-
-    #[test]
     fn retries_interrupted_reads() {
         let reader = FailingReader(vec![
             Ok(b"a"),
@@ -226,6 +212,5 @@ mod tests {
     fn never_verifies_without_hashes() {
         assert!(verify_digest("tool", &Checksum::md5("ab".repeat(16)), &[]).is_err());
         assert!(verify_digest("tool", &Checksum::md5("".into()), &["".into()]).is_err());
-        assert!(verify_digest("tool", &Checksum::gpg("key".into()), &["".into()]).is_err());
     }
 }

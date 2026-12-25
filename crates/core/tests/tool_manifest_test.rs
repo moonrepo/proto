@@ -120,6 +120,7 @@ mod tool_manifest {
                 ("sha25:abc", "unsupported checksum algorithm sha25"),
                 ("abc", "algorithm is not defined"),
                 ("", "algorithm is not defined"),
+                ("sha256:", "hash for algorithm sha256 is empty"),
             ] {
                 let sandbox = create_empty_sandbox();
                 let path = sandbox.path().join(MANIFEST_NAME);

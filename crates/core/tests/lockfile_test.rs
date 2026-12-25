@@ -531,6 +531,7 @@ future-field = "value"
                 ("sha25:abc", "unsupported checksum algorithm sha25"),
                 ("abc", "algorithm is not defined"),
                 ("", "algorithm is not defined"),
+                ("sha256:", "hash for algorithm sha256 is empty"),
                 // Similar to the public keys that are ignored
                 ("gpg", "algorithm is not defined"),
                 ("GPG:abc", "unsupported checksum algorithm GPG"),

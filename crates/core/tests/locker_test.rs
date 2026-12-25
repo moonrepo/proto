@@ -1795,6 +1795,14 @@ mod locker {
         }
 
         #[tokio::test(flavor = "multi_thread")]
+        async fn never_matches_an_empty_hash() {
+            let empty = Checksum::sha256("".into());
+            let (result, _) = verify(empty.clone(), empty.clone()).await;
+
+            assert_mismatch(result, &empty, &empty);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
         async fn hashes_again_with_the_locked_algorithm() {
             for (install, locked) in [
                 (ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Sha512),
@@ -1812,52 +1820,6 @@ mod locker {
                 let (result, _) = verify(install, expected.clone()).await;
 
                 assert_mismatch(result, &hash(DOWNLOAD, locked), &expected);
-            }
-        }
-
-        #[tokio::test(flavor = "multi_thread")]
-        async fn hashes_again_when_only_the_install_has_a_public_key() {
-            for install in [
-                Checksum::gpg("key".into()),
-                Checksum::minisign("key".into()),
-            ] {
-                for algorithm in [ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Sha512] {
-                    let expected = hash(DOWNLOAD, algorithm);
-                    let (result, _) = verify(install.clone(), expected.clone()).await;
-
-                    assert_eq!(result.unwrap(), Some(expected));
-
-                    let expected = hash(b"other", algorithm);
-                    let (result, _) = verify(install.clone(), expected.clone()).await;
-
-                    assert_mismatch(result, &hash(DOWNLOAD, algorithm), &expected);
-                }
-            }
-        }
-
-        #[tokio::test(flavor = "multi_thread")]
-        async fn mismatches_when_a_different_public_key_is_locked() {
-            for locked in [
-                Checksum::gpg("key".into()),
-                Checksum::minisign("key".into()),
-            ] {
-                // The same key still passes
-                let (result, hashed) = verify(locked.clone(), locked.clone()).await;
-
-                assert_eq!(result.unwrap(), None);
-                assert!(hashed.is_empty());
-
-                for install in [
-                    hash(DOWNLOAD, ChecksumAlgorithm::Sha256),
-                    hash(DOWNLOAD, ChecksumAlgorithm::Sha512),
-                    Checksum::gpg("other".into()),
-                    Checksum::minisign("other".into()),
-                ] {
-                    let (result, hashed) = verify(install.clone(), locked.clone()).await;
-
-                    assert_mismatch(result, &install, &locked);
-                    assert!(hashed.is_empty());
-                }
             }
         }
 
@@ -1892,19 +1854,6 @@ mod locker {
                 hash(DOWNLOAD, ChecksumAlgorithm::Sha1),
             ] {
                 for locked in [ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Sha512] {
-                    let locked = hash(DOWNLOAD, locked);
-                    let (result, _) = verify(install.clone(), locked.clone()).await;
-
-                    assert_eq!(result.unwrap(), Some(locked));
-                }
-            }
-
-            // A public key doesn't identify the download
-            for install in [
-                Checksum::gpg("key".into()),
-                Checksum::minisign("key".into()),
-            ] {
-                for locked in [ChecksumAlgorithm::Md5, ChecksumAlgorithm::Sha1] {
                     let locked = hash(DOWNLOAD, locked);
                     let (result, _) = verify(install.clone(), locked.clone()).await;
 

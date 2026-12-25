@@ -84,13 +84,12 @@ pub(super) fn compare_checksums(
     rehash: Option<RehashFn<'_>>,
     make_error: impl FnOnce(String, String) -> ProtoLockError,
 ) -> Result<Option<Checksum>, ProtoLockError> {
-    if install == locked {
+    // Without a hash there's nothing to compare
+    if install == locked && !install.hash.is_empty() {
         return Ok(None);
     }
 
-    // Public keys aren't hashes, and can only be compared
     if install.algo != locked.algo
-        && !locked.algo.is_key()
         && let Some(rehash) = rehash
     {
         debug!(
@@ -104,10 +103,7 @@ pub(super) fn compare_checksums(
             return Err(make_error(actual.to_string(), locked.to_string()));
         }
 
-        // Even a weak hash is better than a key, which says nothing about the download
-        let is_replaceable = locked.algo.is_weak() && !install.algo.is_key();
-
-        return Ok((!is_replaceable).then_some(actual));
+        return Ok((!locked.algo.is_weak()).then_some(actual));
     }
 
     Err(make_error(install.to_string(), locked.to_string()))

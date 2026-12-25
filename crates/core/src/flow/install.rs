@@ -166,11 +166,6 @@ impl<'tool> Installer<'tool> {
                 // Verify against lockfile
                 Locker::new(self.tool).verify_locked_record(self.spec, &record)?;
 
-                // A public key says nothing about what was installed, so don't record
-                // it. This must come after verifying, as an immutable lockfile requires
-                // a locked checksum only when the install has one
-                record.checksum = record.checksum.filter(|checksum| !checksum.algo.is_key());
-
                 return Ok(Some(record));
             }
 

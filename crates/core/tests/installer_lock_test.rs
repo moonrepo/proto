@@ -950,54 +950,6 @@ mod installer_verify_algorithm {
         }
     }
 
-    // The plugin returns a public key as the checksum for this tool
-    #[tokio::test(flavor = "multi_thread")]
-    async fn doesnt_record_a_public_key_of_a_native_install() {
-        let server = spawn_prebuilt_server();
-        let sandbox = create_sandbox(&server, true);
-        let mut tool =
-            load_tool_with_plugin(&create_proto(&sandbox), "protokey", "proto_mocked_tool").await;
-        let mut spec = resolved_spec("1", "1.0.0");
-        spec.update_lockfile = true;
-
-        let record = Manager::new(&mut tool)
-            .install(&mut spec, InstallOptions::default())
-            .await
-            .unwrap()
-            .unwrap();
-
-        assert_eq!(record.checksum, None);
-
-        let content = std::fs::read_to_string(sandbox.path().join(".protolock")).unwrap();
-
-        assert!(content.contains("[[tools.protokey]]"), "{content}");
-        assert!(!content.contains("checksum"), "{content}");
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn errors_when_immutable_and_a_native_install_reports_a_public_key() {
-        for checksum in ["", "checksum = \"minisign:key\"\n"] {
-            let server = spawn_prebuilt_server();
-            let sandbox = create_sandbox(&server, true);
-
-            sandbox.create_file(
-                ".protolock",
-                format!("[[tools.protokey]]\nspec = \"1\"\nversion = \"1.0.0\"\n{checksum}"),
-            );
-
-            let tool =
-                load_tool_with_plugin(&create_proto(&sandbox), "protokey", "proto_mocked_tool")
-                    .await;
-            let spec = locked_spec(&tool, true);
-
-            assert_missing_checksum(
-                Installer::new(&tool, &spec)
-                    .install(InstallOptions::default())
-                    .await,
-            );
-        }
-    }
-
     // The plugin returns an md5 checksum for this tool
     #[tokio::test(flavor = "multi_thread")]
     async fn records_and_verifies_a_weak_checksum_of_a_native_install() {
@@ -1056,22 +1008,25 @@ mod installer_verify_algorithm {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn errors_when_immutable_and_a_native_install_isnt_locked_with_a_checksum() {
-        let server = spawn_prebuilt_server();
-        let sandbox = create_sandbox(&server, true);
+        // A public key is the same as no checksum
+        for checksum in ["", "checksum = \"minisign:key\"\n"] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
 
-        sandbox.create_file(
-            ".protolock",
-            "[[tools.protoweak]]\nspec = \"1\"\nversion = \"1.0.0\"\n",
-        );
+            sandbox.create_file(
+                ".protolock",
+                format!("[[tools.protoweak]]\nspec = \"1\"\nversion = \"1.0.0\"\n{checksum}"),
+            );
 
-        let tool = load_weak_tool(&sandbox).await;
-        let spec = locked_spec(&tool, true);
+            let tool = load_weak_tool(&sandbox).await;
+            let spec = locked_spec(&tool, true);
 
-        assert_missing_checksum(
-            Installer::new(&tool, &spec)
-                .install(InstallOptions::default())
-                .await,
-        );
+            assert_missing_checksum(
+                Installer::new(&tool, &spec)
+                    .install(InstallOptions::default())
+                    .await,
+            );
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1211,10 +1166,7 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
 
     // A line in a checksum file for the download
     fn manifest(algorithm: ChecksumAlgorithm) -> String {
-        format!(
-            "{}  {DOWNLOAD_NAME}\n",
-            hash_download(algorithm).hash.unwrap()
-        )
+        format!("{}  {DOWNLOAD_NAME}\n", hash_download(algorithm).hash)
     }
 
     fn read_installed(dir: &Path) -> String {
@@ -1335,8 +1287,6 @@ prebuilt-checksum-public-key = """{key}"""
             r#"prebuilt-checksum-url = "{url}/tool.sig""#,
             r#"prebuilt-verify = [{ type = "minisign", url = "{url}/tool.minisig" }]"#,
             r#"prebuilt-verify = [{ type = "checksum", url = "{url}/tool.sha256", verify = [{ type = "gpg", url = "{url}/tool.sig" }] }]"#,
-            // Is a public key, and not a hash
-            r#"prebuilt-checksum = "minisign:key""#,
             // Missing a source
             r#"prebuilt-verify = [{ type = "checksum" }]"#,
         ] {
@@ -1447,7 +1397,7 @@ public_keys = ["""{}"""]
     #[tokio::test(flavor = "multi_thread")]
     async fn requires_every_verifier() {
         let server = spawn_prebuilt_server();
-        let good = hash_download(ChecksumAlgorithm::Sha512).hash.unwrap();
+        let good = hash_download(ChecksumAlgorithm::Sha512).hash;
         let bad = "a".repeat(64);
 
         let error = install(
@@ -1468,7 +1418,7 @@ public_keys = ["""{}"""]
     #[tokio::test(flavor = "multi_thread")]
     async fn ignores_legacy_fields_with_verifiers() {
         let server = spawn_prebuilt_server();
-        let good = hash_download(ChecksumAlgorithm::Sha256).hash.unwrap();
+        let good = hash_download(ChecksumAlgorithm::Sha256).hash;
         let bad = "a".repeat(64);
         let create_extra = |verify: &str, legacy: &str| {
             format!(

@@ -244,7 +244,7 @@ impl Verifier {
     pub fn checksum(checksum: Checksum) -> Self {
         Self::Checksum(ChecksumVerifier {
             algorithm: Some(checksum.algo),
-            hash: checksum.hash,
+            hash: Some(checksum.hash),
             ..Default::default()
         })
     }

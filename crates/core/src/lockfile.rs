@@ -26,7 +26,7 @@ fn deserialize_checksum<'de, D: Deserializer<'de>>(
         return Ok(None);
     };
 
-    // By prefix, as `Checksum` may not support these algorithms
+    // By prefix, as `Checksum` doesn't support these
     if value.starts_with("gpg:") || value.starts_with("minisign:") {
         debug!("Ignoring a lock record checksum that is a public key");
 
