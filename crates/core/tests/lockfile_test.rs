@@ -531,6 +531,11 @@ future-field = "value"
                 ("sha25:abc", "unsupported checksum algorithm sha25"),
                 ("abc", "algorithm is not defined"),
                 ("", "algorithm is not defined"),
+                // Similar to the public keys that are ignored
+                ("gpg", "algorithm is not defined"),
+                ("GPG:abc", "unsupported checksum algorithm GPG"),
+                ("minisig:abc", "unsupported checksum algorithm minisig"),
+                (" minisign:abc", "unsupported checksum algorithm"),
             ] {
                 let sandbox = create_empty_sandbox();
                 let path = sandbox.path().join(".protolock");
@@ -586,7 +591,7 @@ future-field = "value"
         }
 
         #[test]
-        fn loads_public_keys_as_checksums() {
+        fn loads_public_keys_without_a_checksum() {
             let sandbox = create_empty_sandbox();
             sandbox.create_file(
                 ".protolock",
@@ -601,24 +606,25 @@ Comment: abc
 
 def
 -----END PGP PUBLIC KEY BLOCK-----"""
+
+[[tools.node]]
+checksum = "gpg:ABC:sha256:def"
 "#,
             );
 
             let lock = ProtoLock::load_from(sandbox.path()).unwrap();
 
-            assert_eq!(
-                lock.tools[&Id::raw("node")]
-                    .iter()
-                    .map(|record| record.checksum.clone().unwrap())
-                    .collect::<Vec<_>>(),
-                vec![
-                    Checksum::minisign("abc".into()),
-                    Checksum::gpg(
-                        "-----BEGIN PGP PUBLIC KEY BLOCK-----\nComment: abc\n\ndef\n-----END PGP PUBLIC KEY BLOCK-----"
-                            .into()
-                    ),
-                ]
-            );
+            let records = &lock.tools[&Id::raw("node")];
+
+            assert_eq!(records.len(), 3);
+            assert!(records.iter().all(|record| record.checksum.is_none()));
+
+            // And are removed once written
+            lock.save().unwrap();
+
+            let content = std::fs::read_to_string(&lock.path).unwrap();
+
+            assert!(!content.contains("checksum"), "{content}");
         }
 
         #[test]

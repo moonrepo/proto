@@ -2,20 +2,22 @@ mod checksum;
 mod detect;
 mod digest;
 mod gpg;
+mod legacy;
 mod manifest;
 mod minisign;
 mod verify_error;
 
 pub use detect::*;
 pub use digest::*;
+pub use legacy::*;
 pub use manifest::*;
 pub use verify_error::*;
 
-use proto_pdk_api::{Checksum, ChecksumAlgorithm, Verifier};
+use proto_pdk_api::{Checksum, ChecksumAlgorithm, Verifier, VerifierSource};
 use starbase_utils::fs;
 use std::borrow::Cow;
 use std::io::{BufReader, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tracing::instrument;
 
 /// Contents of a file being verified.
@@ -126,12 +128,9 @@ impl ResolvedVerifier {
             return Err(unresolved("a file that the verifier requires is missing"));
         }
 
-        let declared = match &self.verifier {
-            Verifier::Checksum(options) => options.verify.as_slice(),
-            _ => &[],
-        };
-
-        if !declared
+        if !self
+            .verifier
+            .nested()
             .iter()
             .eq(self.nested.iter().map(|nested| &nested.verifier))
         {
@@ -140,6 +139,61 @@ impl ResolvedVerifier {
 
         Ok(())
     }
+}
+
+/// Validate every verifier, including nested ones, and return the sources that
+/// they require. The sources of a verifier are followed by those nested within it.
+pub fn collect_sources(
+    verifiers: &[Verifier],
+) -> Result<Vec<VerifierSource<'_>>, ProtoVerifyError> {
+    fn collect<'a>(
+        verifiers: &'a [Verifier],
+        nested: bool,
+        sources: &mut Vec<VerifierSource<'a>>,
+    ) -> Result<(), ProtoVerifyError> {
+        for verifier in verifiers {
+            verifier.validate(nested)?;
+            sources.extend(verifier.sources());
+            collect(verifier.nested(), true, sources)?;
+        }
+
+        Ok(())
+    }
+
+    let mut sources = vec![];
+    collect(verifiers, false, &mut sources)?;
+
+    Ok(sources)
+}
+
+/// Combine verifiers with their materials, which must have the same order as the
+/// sources returned from [`collect_sources`]. If there are too few, the verifiers
+/// without them will fail.
+pub fn resolve_verifiers(
+    verifiers: &[Verifier],
+    materials: &mut impl Iterator<Item = Material>,
+) -> Vec<ResolvedVerifier> {
+    verifiers
+        .iter()
+        .map(|verifier| ResolvedVerifier {
+            verifier: verifier.clone(),
+            materials: materials.by_ref().take(verifier.sources().len()).collect(),
+            nested: resolve_verifiers(verifier.nested(), materials),
+        })
+        .collect()
+}
+
+/// Return the path to save the file of a verifier as. Names are provided by plugins
+/// and URLs, so files may share one, in which case the file is saved in a directory
+/// of its own, so that it doesn't replace the download or another file.
+pub(crate) fn resolve_material_path(dir: &Path, name: &str, index: usize) -> PathBuf {
+    let path = dir.join(name);
+
+    if path.exists() {
+        return dir.join(format!("verify-{index}")).join(name);
+    }
+
+    path
 }
 
 /// Result of a verifier that has passed.
@@ -247,7 +301,9 @@ mod tests {
     use super::*;
     use gpg::tests::create_key;
     use minisign::tests::{MINISIGN_KEY, MINISIGN_SIGNATURE};
-    use proto_pdk_api::{ChecksumVerifier, GpgSignatureFormat, GpgVerifier, MinisignVerifier};
+    use proto_pdk_api::{
+        ChecksumVerifier, DownloadPrebuiltOutput, GpgSignatureFormat, GpgVerifier, MinisignVerifier,
+    };
     use starbase_sandbox::create_empty_sandbox;
 
     // The minisign signature is for a file with these contents and name
@@ -412,6 +468,166 @@ mod tests {
             verify_subject(create_subject(), &[cleartext]),
             Err(ProtoVerifyError::InvalidVerifier { .. })
         ));
+    }
+
+    fn create_material(source: &VerifierSource<'_>) -> Material {
+        Material {
+            role: source.role,
+            name: source.url.unwrap_or("inline").to_owned(),
+            bytes: vec![],
+        }
+    }
+
+    #[test]
+    fn resolves_nested_verifiers_with_their_own_materials() {
+        let cleartext = Verifier::Gpg(GpgVerifier {
+            format: GpgSignatureFormat::Cleartext,
+            public_keys: vec!["key".into()],
+            ..Default::default()
+        });
+        let inline = Verifier::Minisign(MinisignVerifier {
+            public_keys: vec!["key".into()],
+            signature: Some("signature".into()),
+            ..Default::default()
+        });
+        let verifiers = vec![
+            Verifier::Checksum(
+                ChecksumVerifier::from_url("a")
+                    .signed_by(cleartext)
+                    .signed_by(Verifier::gpg("a.sig", "key"))
+                    .signed_by(inline),
+            ),
+            Verifier::checksum(Checksum::sha256("a".repeat(64))),
+            Verifier::Checksum(
+                ChecksumVerifier::from_url("b").signed_by(Verifier::checksum_url("b.sha256")),
+            ),
+            Verifier::minisign("c.minisig", "key"),
+        ];
+        let materials = collect_sources(&verifiers)
+            .unwrap()
+            .iter()
+            .map(create_material)
+            .collect::<Vec<_>>();
+
+        let get_names = |resolved: &ResolvedVerifier| {
+            resolved
+                .materials
+                .iter()
+                .map(|material| material.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let resolved = resolve_verifiers(&verifiers, &mut materials.clone().into_iter());
+
+        assert_eq!(
+            resolved.iter().map(get_names).collect::<Vec<_>>(),
+            [vec!["a"], vec![], vec!["b"], vec!["c.minisig"]]
+        );
+        assert_eq!(
+            resolved[0].nested.iter().map(get_names).collect::<Vec<_>>(),
+            [vec![], vec!["a.sig"], vec!["inline"]]
+        );
+        assert_eq!(get_names(&resolved[2].nested[0]), ["b.sha256"]);
+
+        for verifier in &resolved {
+            verifier.ensure_complete("tool", false).unwrap();
+        }
+
+        // Without the last material
+        let resolved = resolve_verifiers(
+            &verifiers,
+            &mut materials.iter().take(materials.len() - 1).cloned(),
+        );
+
+        assert!(resolved[3].ensure_complete("tool", false).is_err());
+    }
+
+    #[test]
+    fn validates_nested_verifiers_when_collecting_sources() {
+        let nest =
+            |verifier| Verifier::Checksum(ChecksumVerifier::from_url("a").signed_by(verifier));
+        let cleartext = Verifier::Gpg(GpgVerifier {
+            format: GpgSignatureFormat::Cleartext,
+            public_keys: vec!["key".into()],
+            ..Default::default()
+        });
+
+        assert!(collect_sources(&[nest(cleartext.clone())]).is_ok());
+
+        for verifier in [
+            cleartext,
+            nest(Verifier::Gpg(GpgVerifier::default())),
+            nest(nest(Verifier::gpg("b", "key"))),
+        ] {
+            assert!(matches!(
+                collect_sources(&[Verifier::checksum_url("valid"), verifier]),
+                Err(ProtoVerifyError::InvalidVerifier { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn material_paths_dont_replace_existing_files() {
+        let sandbox = create_empty_sandbox();
+        let dir = sandbox.path();
+
+        assert_eq!(resolve_material_path(dir, "tool", 0), dir.join("tool"));
+
+        sandbox.create_file("tool", "");
+
+        assert_eq!(
+            resolve_material_path(dir, "tool", 0),
+            dir.join("verify-0/tool")
+        );
+        assert_eq!(
+            resolve_material_path(dir, "tool", 1),
+            dir.join("verify-1/tool")
+        );
+        assert_eq!(resolve_material_path(dir, "other", 1), dir.join("other"));
+
+        // Depends on the file system, and not on our own comparison
+        let is_insensitive = dir.join("TOOL").exists();
+
+        assert_eq!(
+            resolve_material_path(dir, "TOOL", 0) == dir.join("TOOL"),
+            !is_insensitive
+        );
+    }
+
+    #[test]
+    fn parses_verifiers_from_toml() {
+        let output: DownloadPrebuiltOutput = starbase_utils::toml::parse(
+            r#"
+download_url = "https://localhost/tool.tar.gz"
+
+[[verify]]
+type = "checksum"
+algorithm = "sha256"
+url = "https://localhost/SHASUMS256.txt"
+
+[[verify.verify]]
+type = "gpg"
+url = "https://localhost/SHASUMS256.txt.sig"
+public_keys = ["key"]
+
+[[verify]]
+type = "minisign"
+url = "https://localhost/tool.minisig"
+public_keys = ["key"]
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            output.verify,
+            [
+                Verifier::Checksum(ChecksumVerifier {
+                    algorithm: Some(ChecksumAlgorithm::Sha256),
+                    ..ChecksumVerifier::from_url("https://localhost/SHASUMS256.txt")
+                        .signed_by(Verifier::gpg("https://localhost/SHASUMS256.txt.sig", "key"))
+                }),
+                Verifier::minisign("https://localhost/tool.minisig", "key"),
+            ]
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Typed download verifiers for checksums, minisign and GPG
 
-**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 5 of 8 steps done
+**Status:** Based on `a18a6b6a0` · Implementing since `453c9ffcc` · 6 of 8 steps done
 
 ## Goal
 
@@ -145,6 +145,14 @@ in the record, and B5 asks for expired keys to be rejected.
 - **GPG expiry boundary**: a key or signature has expired at the exact second it expires.
 - **Duplicate GPG certificates**: copies aren't merged, so a revoked copy doesn't affect another.
   A plugin must replace the old copy of a key.
+- **Checks before downloads**: verifiers and their URLs, nested ones included, are checked before the
+  archive is downloaded, not only before the verifier files. A mistake then fails right away.
+- **`ProtoInstallError::Hash` removed**: only the old `checksum` module produced it. Removing it and
+  `Installer::verify_checksum` changes the public Rust API.
+- **Legacy file type**: comes from the name or URL that the plugin returned, not from the URL after
+  `rewrite_url`, so a mirror can't change how a file is verified.
+- **Plugin hook for signatures**: `verify_checksum` receives a sha256 of the download for signature
+  files. It used to receive the public key, which said nothing about the download.
 
 ## API shape
 
@@ -534,11 +542,11 @@ fields as deprecated in their doc comments, pointing at `verify`.
 - only `checksum` set: a checksum verifier with `hash` and `algorithm`.
 - neither: no verifiers.
 
-Rewrite `prepare_prebuilt` after the archive download:
+Rewrite `prepare_prebuilt`. Step 1 runs before the archive download, and the rest after it:
 
 1. Call `validate` on every verifier, nested ones with `nested: true`. Collect every URL from
    `sources()` across the tree, apply `config.rewrite_url`, and reject insecure URLs with the
-   existing `InsecureUrl` error. All of this happens before any verifier file is downloaded.
+   existing `InsecureUrl` error. All of this happens before anything is downloaded.
 2. Download each source with the same downloader and `http_headers` as today, into `temp_dir`
    under `resolve_file_name(name, url)`. If that path is already taken by the archive or another
    file, save it under `temp_dir/verify-<n>/` instead. Emit `InstallPhase::Verify { url, file }`
@@ -556,6 +564,7 @@ Rewrite `prepare_prebuilt` after the archive download:
 Keep the plugin function for legacy output. When `verify` was empty, a legacy verifier was mapped,
 and the plugin exports `verify_checksum`, call it in place of step 3's `verify_subject`:
 
+- For a signature file, `download_checksum` is a sha256. The plugin used to receive the public key.
 - `checksum_file` is the downloaded checksum or signature file. For an inline `checksum` it is a
   file named `CHECKSUM.<algo>` (lowercased, as today) containing the hash.
 - `download_checksum` is the archive's digest in the algorithm that step 2's detection and lookup
@@ -576,6 +585,7 @@ recording, but only after `verify_locked_record`, otherwise an immutable install
 checksum would pass without being verified.
 
 Replace `ProtoInstallError::Checksum` with a variant wrapping `ProtoVerifyError`, remove
+`ProtoInstallError::Hash`, which only the old module produced, remove
 `Installer::verify_checksum`, and delete `crates/core/src/checksum/`.
 
 Test support: add `prebuilt-checksum`, `prebuilt-checksum-public-key` and `prebuilt-verify` (a
@@ -604,15 +614,21 @@ with a nested `[[verify.verify]]` through `starbase_utils::toml`. The existing t
 `crates/pdk-api/tests/checksum_test.rs`, `crates/core/src/lockfile.rs`,
 `crates/core/src/verify/digest.rs`, `crates/core/src/verify/manifest.rs`,
 `crates/core/src/verify/legacy.rs`, `crates/core/src/verify/checksum.rs`,
-`crates/core/src/flow/lock.rs`, `crates/core/tests/locker_test.rs`,
+`crates/core/src/verify/mod.rs`, `crates/core/src/flow/lock.rs`,
+`crates/core/src/flow/install.rs`, `crates/core/tests/locker_test.rs`,
+`crates/core/tests/installer_lock_test.rs`, `plugins/mocked-tool/src/proto.rs`,
 `crates/cli/tests/install_one_lockfile_test.rs`,
 `crates/cli/tests/install_all_lockfile_test.rs`
 
 Nothing constructs a key-based checksum after step 6. Remove `Checksum.key`,
 `ChecksumAlgorithm::{Gpg, Minisign}`, `ChecksumAlgorithm::is_key` and
-`Checksum::{gpg, gpg_verified, minisign}`, and make `hash` a `String`. Parsing does not validate the hash, as tests rely on values like `sha256:invalid`.
+`Checksum::{gpg, gpg_verified, minisign}`, and make `hash` a `String`. Parsing does not validate the
+hash, as tests rely on values like `sha256:invalid`.
 `gpg:` and `minisign:` strings now fail with `UnsupportedAlgorithm`, and the deserializer from step
 6 keeps reading them from lock records as no checksum, as it goes by the prefix. `Checksum` keeps `Eq`.
+Remove the `is_key` checks in `verify/mod.rs` and for native installs in `install.rs`, along with the
+`protokey` tool of `mocked-tool` and its tests. A plugin that reports a `gpg:` or `minisign:`
+checksum now fails when its output is parsed.
 Remove the public-key handling in `compare_checksums` and its tests in `locker_test.rs`, the
 unknown-algorithm arm in `Hasher::new`, the algorithm check at the top of
 `ChecksumManifest::lookup`, and their tests, all added in step 2. Update the places that read
@@ -627,14 +643,15 @@ unknown-algorithm arm in `Hasher::new`, the algorithm check at the top of
 **Files:** `crates/codegen/src/main.rs`, `package/src/api-types.ts`, `registry/schema.json`,
 `CHANGELOG.md`
 
-Run `just gen` and commit the output. Register the new types in `crates/codegen/src/main.rs`
+Run `just gen` and commit the output, except for an unrelated change to a `homepageUrl` in
+`registry/data/third-party.json`. Register the new types in `crates/codegen/src/main.rs`
 (around `:51-55`) only if they aren't reached through `DownloadPrebuiltOutput`.
 
 Add an unreleased section to `CHANGELOG.md` in the existing style:
 
 - `💥 Breaking`
   - **WASM API**: removed `Checksum.key`, `Checksum::gpg`, `Checksum::minisign` and the
-    `gpg`/`minisign` algorithms; `Checksum.hash` is no longer optional; `verify_checksum` is only
+    `gpg`/`minisign` algorithms, so a plugin that returns one now fails; `Checksum.hash` is no longer optional; `verify_checksum` is only
     called for the deprecated `checksum*` fields.
   - **Checksums**: file names in a checksum file must match exactly; GPG rejects MD5, SHA-1 and
     RIPEMD-160 signatures, non-signing keys and revoked keys by default; minisign requires the
@@ -651,8 +668,9 @@ Add an unreleased section to `CHANGELOG.md` in the existing style:
 - `🐞 Fixes`: signature and checksum verification now runs on a blocking thread; one certificate
   with an invalid binding no longer rejects a keyring; a checksum file the host can't identify no
   longer fails before the plugin's `verify_checksum` is called.
-- `⚙️ Internal`: removed the `proto_core::checksum` module and `Installer::verify_checksum`, in
-  favour of `proto_core::verify`.
+- `⚙️ Internal`: removed the `proto_core::checksum` module, `Installer::verify_checksum`, and the
+  `Checksum` and `Hash` install errors, in favour of `proto_core::verify`. Error codes that started
+  with `proto::checksum` now start with `proto::verify`.
 
 **Verify:** `just lint`, `just lint-wasm`, `just format-check` and `just test` pass.
 `git diff package/src/api-types.ts` shows `Verifier` as a union tagged by `type`, and `Checksum`

@@ -1,4 +1,3 @@
-pub mod checksum;
 mod config;
 mod config_error;
 mod config_trust;

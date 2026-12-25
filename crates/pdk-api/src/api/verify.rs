@@ -273,6 +273,14 @@ impl Verifier {
         })
     }
 
+    /// Return the verifiers for the file that this verifier requires.
+    pub fn nested(&self) -> &[Verifier] {
+        match self {
+            Self::Checksum(options) => &options.verify,
+            Self::Gpg(_) | Self::Minisign(_) => &[],
+        }
+    }
+
     /// Return the files and inline values that this verifier requires.
     /// Does not include those of nested verifiers.
     pub fn sources(&self) -> Vec<VerifierSource<'_>> {

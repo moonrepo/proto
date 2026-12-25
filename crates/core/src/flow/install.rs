@@ -1,7 +1,7 @@
 use super::build::*;
 pub use super::build_error::ProtoBuildError;
 pub use super::install_error::ProtoInstallError;
-use crate::checksum::*;
+use crate::config::ProtoConfig;
 use crate::flow::locate::{Locator, ProtoLocateError};
 use crate::flow::lock::{LockOutcome, LockSkipReason, Locker, ProtoLockError, compare_checksums};
 use crate::helpers::{is_archive_file, is_offline};
@@ -11,7 +11,11 @@ use crate::tool::Tool;
 use crate::tool_spec::ToolSpec;
 use crate::utils::log::LogWriter;
 use crate::utils::{archive, process};
-use crate::verify::{Subject, SubjectData};
+use crate::verify::{
+    LegacyChecksum, Material, ProtoVerifyError, ResolvedVerifier, Subject, SubjectData,
+    collect_sources, create_legacy_verifier, resolve_material_path, resolve_verifiers,
+    verify_subject,
+};
 use proto_pdk_api::*;
 use starbase_archive::get_compression_extensions;
 use starbase_styles::color;
@@ -22,7 +26,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use system_env::{System, SystemPlatform};
-use tracing::{debug, instrument, warn};
+use tokio::task::spawn_blocking;
+use tracing::{Span, debug, instrument, warn};
 use warpgate::{extract_file_name_from_url, is_insecure_url};
 
 pub use starbase_utils::net::OnChunkFn;
@@ -160,6 +165,11 @@ impl<'tool> Installer<'tool> {
 
                 // Verify against lockfile
                 Locker::new(self.tool).verify_locked_record(self.spec, &record)?;
+
+                // A public key says nothing about what was installed, so don't record
+                // it. This must come after verifying, as an immutable lockfile requires
+                // a locked checksum only when the install has one
+                record.checksum = record.checksum.filter(|checksum| !checksum.algo.is_key());
 
                 return Ok(Some(record));
             }
@@ -472,9 +482,10 @@ impl<'tool> Installer<'tool> {
     }
 
     /// Download the tool (as an archive) from its distribution registry into
-    /// the provided temp directory, and verify it against a checksum, or generate
-    /// one when none is available. The download is not unpacked, so the returned
-    /// lock record can be created without installing the tool.
+    /// the provided temp directory, and verify it with every verifier that the
+    /// plugin provides. The download is not unpacked, so the returned lock record,
+    /// which contains a digest of the download, can be created without installing
+    /// the tool.
     #[instrument(skip(self, options))]
     pub async fn prepare_prebuilt(
         &self,
@@ -503,24 +514,31 @@ impl<'tool> Installer<'tool> {
         let create_downloader =
             || client.create_downloader_with_headers(output.http_headers.clone());
 
-        // Download the prebuilt, but only from secure URLs
-        let download_url = config.rewrite_url(&output.download_url);
-        let checksum_url = output
-            .checksum_url
-            .as_ref()
-            .map(|url| config.rewrite_url(url));
+        // The deprecated fields only apply when there are no verifiers
+        let is_legacy = output.verify.is_empty();
+        let verifiers = if is_legacy {
+            create_legacy_verifier(&output).into_iter().collect()
+        } else {
+            output.verify.clone()
+        };
 
-        for url in [Some(&download_url), checksum_url.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            if !config.settings.http.allow_insecure_urls && is_insecure_url(url) {
-                return Err(ProtoInstallError::InsecureUrl {
-                    tool: self.tool.get_name().to_owned(),
-                    url: url.to_owned(),
-                });
-            }
-        }
+        // Validate every verifier and URL, including nested ones, before anything is
+        // downloaded, so that an install never gets further than what we can verify
+        let download_url = self.resolve_secure_url(config, &output.download_url)?;
+        let sources = collect_sources(&verifiers)?;
+        let source_downloads = sources
+            .iter()
+            .map(|source| {
+                let Some(url) = source.url else {
+                    return Ok(None);
+                };
+
+                let url = self.resolve_secure_url(config, url)?;
+                let name = self.resolve_file_name(source.name.map(String::from).as_ref(), &url)?;
+
+                Ok(Some((url, name)))
+            })
+            .collect::<Result<Vec<_>, ProtoInstallError>>()?;
 
         let download_name = self.resolve_file_name(output.download_name.as_ref(), &download_url)?;
         let download_file = temp_dir.join(&download_name);
@@ -553,79 +571,74 @@ impl<'tool> Installer<'tool> {
             .await,
         )?;
 
-        // Verify against a URL that contains the checksum
-        if let Some(checksum_url) = checksum_url {
-            let checksum_filename =
-                self.resolve_file_name(output.checksum_name.as_ref(), &checksum_url)?;
-            let checksum_file = temp_dir.join(&checksum_filename);
+        // Resolve everything that the verifiers require, in the same order as the sources
+        let mut materials = vec![];
+        let mut checksum_file = None;
+
+        for (index, (source, source_download)) in sources.iter().zip(source_downloads).enumerate() {
+            let Some((url, name)) = source_download else {
+                materials.push(Material {
+                    role: source.role,
+                    name: source.name.unwrap_or(source.role).to_owned(),
+                    bytes: source.inline.unwrap_or_default().into(),
+                });
+
+                continue;
+            };
+
+            let file = resolve_material_path(temp_dir, &name, index);
 
             options.on_phase_change.as_ref().inspect(|func| {
                 func(InstallPhase::Verify {
-                    url: checksum_url.clone(),
-                    file: checksum_filename.clone(),
+                    url: url.clone(),
+                    file: name.clone(),
                 });
             });
 
             debug!(
                 tool = self.tool.context.as_str(),
-                "Downloading tool checksum"
+                role = source.role,
+                file = ?file,
+                "Downloading file to verify the tool with"
             );
 
             proto.create_metric().record_tool_install_step(
                 &self.tool.context,
                 "download_checksum",
                 net::download_from_url_with_options(
-                    &checksum_url,
-                    &checksum_file,
+                    &url,
+                    &file,
                     DownloadOptions::new(create_downloader()),
                 )
                 .await,
             )?;
 
-            record.checksum = Some(
-                self.verify_checksum(
-                    &checksum_file,
-                    &download_file,
-                    output.checksum_public_key.as_deref(),
-                )
-                .await?,
-            );
+            materials.push(Material {
+                role: source.role,
+                name,
+                bytes: fs::read_file_bytes(&file)?,
+            });
+            checksum_file.get_or_insert(file);
         }
-        // Verify against an explicitly provided checksum
-        else if let Some(checksum) = &output.checksum {
-            let checksum_file =
-                temp_dir.join(format!("CHECKSUM.{:?}", checksum.algo).to_lowercase());
 
-            fs::write_file(&checksum_file, checksum.hash.as_deref().unwrap_or_default())?;
+        let mut resolved_verifiers = resolve_verifiers(&verifiers, &mut materials.into_iter());
+        let subject = Subject::new(&download_name, SubjectData::File(download_file.clone()));
 
-            debug!(
-                tool = self.tool.context.as_str(),
-                checksum = checksum.to_string(),
-                "Using provided checksum"
-            );
-
-            record.checksum = Some(
-                self.verify_checksum(
-                    &checksum_file,
-                    &download_file,
-                    output
-                        .checksum_public_key
-                        .as_deref()
-                        .or(checksum.key.as_deref()),
-                )
-                .await?,
-            );
-        }
-        // No available checksum, so generate one ourselves for the lockfile
-        else {
-            record.checksum = Some(Checksum::sha256(
-                proto.create_metric().record_tool_install_step(
-                    &self.tool.context,
-                    "generate_checksum",
-                    hash_file_contents_sha256(&download_file),
-                )?,
-            ));
-        }
+        record.checksum = Some(if verifiers.is_empty() {
+            self.hash_unverified(subject).await?
+        } else if is_legacy
+            && self
+                .tool
+                .plugin
+                .has_func(PluginFunction::VerifyChecksum)
+                .await
+            && let Some(verifier) = resolved_verifiers.pop()
+        {
+            self.verify_with_plugin(temp_dir, &download_file, subject, verifier, checksum_file)
+                .await?
+        } else {
+            self.verify_download(subject, resolved_verifiers).await?
+        });
 
         Ok(PreparedPrebuilt {
             download_file,
@@ -962,80 +975,137 @@ impl<'tool> Installer<'tool> {
         Ok(true)
     }
 
-    /// Verify the downloaded file using the checksum strategy for the tool.
-    /// Common strategies are SHA256 and MD5.
-    #[instrument(skip(self))]
-    pub async fn verify_checksum(
+    /// Hash a download that has no verifiers, so that it can still be locked.
+    async fn hash_unverified(&self, mut subject: Subject) -> Result<Checksum, ProtoInstallError> {
+        debug!(
+            tool = self.tool.context.as_str(),
+            file = subject.name,
+            "Download has not been verified, as the plugin doesn't provide a way to",
+        );
+
+        self.tool.proto.create_metric().record_tool_install_step(
+            &self.tool.context,
+            "generate_checksum",
+            run_in_background(move || subject.digest(ChecksumAlgorithm::Sha256)).await,
+        )
+    }
+
+    /// Verify the download, and return the digest to lock.
+    async fn verify_download(
         &self,
-        checksum_file: &Path,
-        download_file: &Path,
-        checksum_public_key: Option<&str>,
+        subject: Subject,
+        verifiers: Vec<ResolvedVerifier>,
     ) -> Result<Checksum, ProtoInstallError> {
+        debug!(
+            tool = self.tool.context.as_str(),
+            file = subject.name,
+            "Verifying downloaded file",
+        );
+
+        let (checksum, signers) = self.tool.proto.create_metric().record_tool_install_step(
+            &self.tool.context,
+            "verify_checksum",
+            run_in_background(move || {
+                let mut verified = verify_subject(subject, &verifiers)?;
+                let checksum = verified.subject.digest(verified.lock_algorithm)?;
+
+                Ok((checksum, verified.signers))
+            })
+            .await,
+        )?;
+
+        debug!(
+            tool = self.tool.context.as_str(),
+            checksum = checksum.to_string(),
+            signers = ?signers,
+            "Successfully verified downloaded file"
+        );
+
+        Ok(checksum)
+    }
+
+    /// Verify the download with the plugin's `verify_checksum` function, and return
+    /// the digest to lock. Only supported for the deprecated `checksum*` fields.
+    async fn verify_with_plugin(
+        &self,
+        temp_dir: &Path,
+        download_file: &Path,
+        mut subject: Subject,
+        verifier: ResolvedVerifier,
+        checksum_file: Option<PathBuf>,
+    ) -> Result<Checksum, ProtoInstallError> {
+        let proto = &self.tool.proto;
+        let temp_dir = temp_dir.to_path_buf();
+
+        let LegacyChecksum {
+            checksum_file,
+            download_checksum,
+            lock_checksum,
+        } = proto.create_metric().record_tool_install_step(
+            &self.tool.context,
+            "generate_checksum",
+            run_in_background(move || {
+                LegacyChecksum::resolve(&mut subject, &verifier, checksum_file, &temp_dir)
+            })
+            .await,
+        )?;
+
         debug!(
             tool = self.tool.context.as_str(),
             download_file = ?download_file,
             checksum_file = ?checksum_file,
-            "Verifying checksum of downloaded file",
+            "Verifying downloaded file with the plugin",
         );
 
-        let proto = &self.tool.proto;
-
-        let checksum = proto.create_metric().record_tool_install_step(
+        let output: VerifyChecksumOutput = proto.create_metric().record_tool_install_step(
             &self.tool.context,
-            "generate_checksum",
-            generate_checksum(download_file, checksum_file, checksum_public_key),
+            "verify_checksum",
+            self.tool
+                .plugin
+                .call_func_with(
+                    PluginFunction::VerifyChecksum,
+                    VerifyChecksumInput {
+                        checksum_file: self.tool.to_virtual_path(&checksum_file),
+                        download_file: self.tool.to_virtual_path(download_file),
+                        download_checksum: Some(download_checksum.clone()),
+                        context: self.tool.create_plugin_context(self.spec),
+                    },
+                )
+                .await,
         )?;
 
-        // Allow plugin to provide their own checksum verification method
-
-        let verified = if self
-            .tool
-            .plugin
-            .has_func(PluginFunction::VerifyChecksum)
-            .await
-        {
-            let output: VerifyChecksumOutput = proto.create_metric().record_tool_install_step(
-                &self.tool.context,
-                "verify_checksum",
-                self.tool
-                    .plugin
-                    .call_func_with(
-                        PluginFunction::VerifyChecksum,
-                        VerifyChecksumInput {
-                            checksum_file: self.tool.to_virtual_path(checksum_file),
-                            download_file: self.tool.to_virtual_path(download_file),
-                            download_checksum: Some(checksum.clone()),
-                            context: self.tool.create_plugin_context(self.spec),
-                        },
-                    )
-                    .await,
-            )?;
-
-            output.verified
-        }
-        // Otherwise attempt to verify it ourselves
-        else {
-            proto.create_metric().record_tool_install_step(
-                &self.tool.context,
-                "verify_checksum",
-                verify_checksum(download_file, checksum_file, &checksum),
-            )?
-        };
-
-        if verified {
-            debug!(
-                tool = self.tool.context.as_str(),
-                "Successfully verified, checksum matches"
-            );
-
-            return Ok(checksum);
+        if !output.verified {
+            return Err(ProtoInstallError::InvalidChecksum {
+                hash: download_checksum.to_string(),
+                checksum: checksum_file,
+                download: download_file.to_path_buf(),
+            });
         }
 
-        Err(ProtoInstallError::InvalidChecksum {
-            hash: checksum.to_string(),
-            checksum: checksum_file.to_path_buf(),
-            download: download_file.to_path_buf(),
-        })
+        debug!(
+            tool = self.tool.context.as_str(),
+            "Successfully verified downloaded file"
+        );
+
+        Ok(lock_checksum)
+    }
+
+    /// Rewrite the URL with the configured rules, and return an error if it's insecure.
+    fn resolve_secure_url(
+        &self,
+        config: &ProtoConfig,
+        url: &str,
+    ) -> Result<String, ProtoInstallError> {
+        let url = config.rewrite_url(url);
+
+        if !config.settings.http.allow_insecure_urls && is_insecure_url(&url) {
+            return Err(ProtoInstallError::InsecureUrl {
+                tool: self.tool.get_name().to_owned(),
+                url,
+            });
+        }
+
+        Ok(url)
     }
 
     pub fn resolve_file_name(
@@ -1056,6 +1126,20 @@ impl<'tool> Installer<'tool> {
                 name,
             })
     }
+}
+
+/// Hash or verify files on a thread where blocking is acceptable, as downloads
+/// can be large, and would otherwise stall other tasks, like parallel installs.
+async fn run_in_background<T: Send + 'static>(
+    func: impl FnOnce() -> Result<T, ProtoVerifyError> + Send + 'static,
+) -> Result<T, ProtoInstallError> {
+    let span = Span::current();
+
+    Ok(spawn_blocking(move || span.in_scope(func))
+        .await
+        .map_err(|error| ProtoInstallError::FailedJoin {
+            error: Box::new(error),
+        })??)
 }
 
 /// Hash the downloaded file with the algorithm of its locked checksum.

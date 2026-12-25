@@ -176,6 +176,61 @@ mod serialization {
     }
 }
 
+mod prebuilt_output {
+    use super::*;
+
+    #[test]
+    fn omits_verifiers_when_empty() {
+        assert_eq!(
+            serde_json::to_value(DownloadPrebuiltOutput::default()).unwrap(),
+            json!({ "download_url": "" })
+        );
+    }
+
+    // From plugins that don't know about verifiers
+    #[test]
+    fn doesnt_require_verifiers() {
+        let output: DownloadPrebuiltOutput =
+            serde_json::from_value(json!({ "download_url": URL })).unwrap();
+
+        assert!(output.verify.is_empty());
+    }
+
+    // Otherwise an older proto would ignore what it can't verify
+    #[test]
+    fn errors_for_unknown_verifiers() {
+        for verifier in [
+            json!({ "type": "unknown" }),
+            json!({ "type": "checksum", "url": URL, "unknown": true }),
+            json!({ "type": "checksum", "url": URL, "verify": [{ "type": "unknown" }] }),
+        ] {
+            assert!(
+                serde_json::from_value::<DownloadPrebuiltOutput>(
+                    json!({ "download_url": URL, "verify": [verifier] })
+                )
+                .unwrap_err()
+                .to_string()
+                .contains("unknown")
+            );
+        }
+    }
+}
+
+mod nested {
+    use super::*;
+
+    #[test]
+    fn returns_verifiers_for_the_checksum_file() {
+        let signature = Verifier::gpg(URL, KEY);
+        let signed =
+            Verifier::Checksum(ChecksumVerifier::from_url(URL).signed_by(signature.clone()));
+
+        assert_eq!(signed.nested(), std::slice::from_ref(&signature));
+        assert!(signature.nested().is_empty());
+        assert!(Verifier::minisign(URL, KEY).nested().is_empty());
+    }
+}
+
 mod sources {
     use super::*;
 

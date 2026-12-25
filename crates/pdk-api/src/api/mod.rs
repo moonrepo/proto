@@ -656,20 +656,28 @@ api_struct!(
         pub archive_prefix: Option<String>,
 
         /// The checksum hash itself.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum: Option<Checksum>,
 
         /// File name of the checksum to download. If not provided,
         /// will attempt to extract it from the URL.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum_name: Option<String>,
 
         /// Public key to use for checksum verification.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum_public_key: Option<String>,
 
         /// A secure URL to download the checksum file for verification.
         /// If the tool does not support checksum verification, this setting can be omitted.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum_url: Option<String>,
 
@@ -702,6 +710,14 @@ api_struct!(
         /// against its own checksum.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub variant: Option<String>,
+
+        /// Verifiers for the downloaded archive, all of which must pass. When set,
+        /// the deprecated `checksum*` fields, and the `verify_checksum` function,
+        /// are ignored. If empty, and those fields are not set, the download is
+        /// not verified.
+        #[cfg_attr(feature = "schematic", schema(nested))]
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub verify: Vec<Verifier>,
     }
 );
 

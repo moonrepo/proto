@@ -67,11 +67,6 @@ mod tool_manifest {
                 ("md5:abc", Checksum::md5("abc".into())),
                 ("sha1:abc", Checksum::sha1("abc".into())),
                 ("sha512:abc", Checksum::sha512("abc".into())),
-                ("minisign:abc", Checksum::minisign("abc".into())),
-                (
-                    r"gpg:-----BEGIN-----\nabc\n-----END-----",
-                    Checksum::gpg("-----BEGIN-----\nabc\n-----END-----".into()),
-                ),
             ] {
                 let sandbox = create_empty_sandbox();
 
@@ -89,6 +84,31 @@ mod tool_manifest {
                 let record = manifest.versions[&version("1.0.0")].lock.as_ref().unwrap();
 
                 assert_eq!(record.checksum, Some(expected));
+            }
+        }
+
+        #[test]
+        fn loads_public_keys_without_a_checksum() {
+            for checksum in [
+                "minisign:abc",
+                r"gpg:-----BEGIN-----\nabc\n-----END-----",
+                "gpg:ABC:sha256:def",
+            ] {
+                let sandbox = create_empty_sandbox();
+
+                sandbox.create_file(MANIFEST_NAME, create_manifest(checksum));
+
+                let manifest = ToolManifest::load_from(sandbox.path()).unwrap();
+                let record = manifest.versions[&version("1.0.0")].lock.as_ref().unwrap();
+
+                assert_eq!(record.checksum, None);
+
+                // And is removed once written
+                ToolManifest::update_at(&manifest.path, |_| {}).unwrap();
+
+                let content = std::fs::read_to_string(&manifest.path).unwrap();
+
+                assert!(!content.contains("checksum"), "{content}");
             }
         }
 

@@ -23,6 +23,9 @@ const STREAMED_COMMAND_ID: &str = "protostream";
 // Mimics plugins that only have a weak checksum for native installs
 const WEAK_CHECKSUM_ID: &str = "protoweak";
 
+// Mimics plugins that report a public key for native installs
+const KEY_CHECKSUM_ID: &str = "protokey";
+
 #[plugin_fn]
 pub fn register_tool(Json(input): Json<RegisterToolInput>) -> FnResult<Json<RegisterToolOutput>> {
     initialize_tracing();
@@ -279,6 +282,8 @@ pub fn native_install(
     Ok(Json(NativeInstallOutput {
         checksum: Some(if id == WEAK_CHECKSUM_ID {
             Checksum::md5(hash[..32].to_owned())
+        } else if id == KEY_CHECKSUM_ID {
+            Checksum::minisign("key".into())
         } else {
             Checksum::sha256(hash)
         }),
