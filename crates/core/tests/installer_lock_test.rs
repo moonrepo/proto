@@ -1,12 +1,14 @@
 use proto_core::flow::install::{InstallOptions, Installer, ProtoInstallError};
-use proto_core::flow::lock::{LockOutcome, LockSkipReason};
+use proto_core::flow::lock::{LockOutcome, LockSkipReason, Locker, ProtoLockError};
+use proto_core::flow::manage::Manager;
+use proto_core::verify::{ProtoVerifyError, hash_reader};
 use proto_core::{
     Id, LockRecord, ProtoEnvironment, ProtoLock, Tool, ToolContext, ToolSpec,
     load_tool_from_locator,
 };
-use proto_pdk_api::{Checksum, InstallStrategy};
+use proto_pdk_api::{Checksum, ChecksumAlgorithm, InstallStrategy};
 use starbase_sandbox::{Sandbox, create_empty_sandbox};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -30,6 +32,15 @@ impl PrebuiltServer {
 // platform and version downloads a different file (and has a different
 // checksum). Paths for riscv64 are not found, to mimic a missing pre-built.
 fn spawn_prebuilt_server() -> PrebuiltServer {
+    spawn_prebuilt_server_with([])
+}
+
+// Serve specific paths with another response body, like a checksum file
+fn spawn_prebuilt_server_with<const N: usize>(bodies: [(&str, Vec<u8>); N]) -> PrebuiltServer {
+    let bodies = bodies
+        .into_iter()
+        .map(|(path, body)| (path.to_owned(), body))
+        .collect::<HashMap<_, _>>();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let requests = Arc::new(AtomicUsize::new(0));
@@ -62,11 +73,17 @@ fn spawn_prebuilt_server() -> PrebuiltServer {
                 "200 OK"
             };
 
+            let body = bodies
+                .get(&path)
+                .map(Vec::as_slice)
+                .unwrap_or(path.as_bytes());
+
             let _ = write!(
                 stream,
-                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{path}",
-                path.len(),
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len(),
             );
+            let _ = stream.write_all(body);
         }
     });
 
@@ -173,6 +190,45 @@ fn make_record(version: &str, platform: &str) -> LockRecord {
     };
     record.set_platform(&SystemPlatform::parse(platform).unwrap());
     record
+}
+
+// The server responds with the path that was requested
+fn hash_download(algorithm: ChecksumAlgorithm) -> Checksum {
+    hash_reader(b"/1.0.0/x64-linux-gnu.txt".as_slice(), &[algorithm])
+        .unwrap()
+        .remove(0)
+}
+
+fn make_record_with(checksum: Checksum) -> LockRecord {
+    LockRecord {
+        checksum: Some(checksum),
+        ..make_record("1.0.0", "x64-linux")
+    }
+}
+
+// Write the lockfile by hand, for checksums that we never write
+fn write_lockfile(sandbox: &Sandbox, id: &str, platform: &str, checksum: &str) {
+    sandbox.create_file(
+        ".protolock",
+        format!(
+            "[[tools.{id}]]\n{platform}\nspec = \"1\"\nversion = \"1.0.0\"\nchecksum = \"{checksum}\"\n"
+        ),
+    );
+}
+
+const LINUX: &str = "os = \"linux\"\narch = \"x64\"\nlibc = \"gnu\"";
+
+// Resolve the version with the lockfile, like an install does
+fn locked_spec(tool: &Tool, immutable: bool) -> ToolSpec {
+    let mut spec = ToolSpec::parse("1").unwrap();
+    spec.immutable = immutable;
+    spec.update_lockfile = !immutable;
+    spec.version_locked = Locker::new(tool).resolve_locked_record(&spec).unwrap();
+    spec.resolve(VersionSpec::parse("1.0.0").unwrap());
+
+    assert!(spec.version_locked.is_some());
+
+    spec
 }
 
 fn unwrap_locked(outcome: LockOutcome) -> LockRecord {
@@ -360,6 +416,131 @@ mod installer_lock {
             load_records(&sandbox),
             vec![make_record("1.0.0", "x64-linux")]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn force_keeps_the_locked_algorithm() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let existing = make_record_with(hash_download(ChecksumAlgorithm::Sha512));
+
+        save_records(&sandbox, vec![existing.clone()]);
+
+        let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+        let record = unwrap_locked(
+            lock_with_options(
+                &tool,
+                &resolved_spec("1", "1.0.0"),
+                InstallOptions {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+        );
+
+        assert_eq!(record.checksum, existing.checksum);
+        assert_eq!(load_records(&sandbox), vec![existing]);
+        assert_eq!(server.requests(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn force_replaces_a_weak_checksum() {
+        for algorithm in [ChecksumAlgorithm::Md5, ChecksumAlgorithm::Sha1] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let existing = make_record_with(hash_download(algorithm));
+
+            save_records(&sandbox, vec![existing.clone()]);
+
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let spec = resolved_spec("1", "1.0.0");
+
+            // Already locked, so nothing is downloaded unless forced
+            assert_eq!(
+                lock(&tool, &spec).await.unwrap(),
+                LockOutcome::AlreadyLocked(existing.clone())
+            );
+            assert_eq!(load_records(&sandbox), vec![existing]);
+            assert_eq!(server.requests(), 0);
+
+            unwrap_locked(
+                lock_with_options(
+                    &tool,
+                    &spec,
+                    InstallOptions {
+                        force: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap(),
+            );
+
+            assert_eq!(
+                load_records(&sandbox),
+                vec![make_record_with(hash_download(ChecksumAlgorithm::Sha256))]
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn force_errors_when_another_algorithm_doesnt_match_the_record() {
+        for checksum in [
+            Checksum::sha512("existing".into()),
+            Checksum::md5("existing".into()),
+        ] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let existing = make_record_with(checksum);
+
+            save_records(&sandbox, vec![existing.clone()]);
+
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let error = lock_with_options(
+                &tool,
+                &resolved_spec("1", "1.0.0"),
+                InstallOptions {
+                    force: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+
+            assert!(error.contains("Checksum mismatch"), "{error}");
+            assert_eq!(load_records(&sandbox), vec![existing]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_the_lockfile_has_an_unreadable_checksum() {
+        for checksum in ["blake3:abc", "sha25:abc", "abc", ""] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let path = sandbox.path().join(".protolock");
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let spec = resolved_spec("1", "1.0.0");
+
+            // Load the lockfile before it's damaged, like a long-lived process
+            assert!(Locker::new(&tool).has_lockfile().unwrap());
+
+            write_lockfile(&sandbox, "api-usage", LINUX, checksum);
+
+            let content = std::fs::read_to_string(&path).unwrap();
+
+            let error = lock(&tool, &spec).await.unwrap_err().to_string();
+
+            assert!(error.contains("Failed to parse TOML file"), "{error}");
+            assert!(error.contains(".protolock"), "{error}");
+
+            // While a new process fails before it does anything
+            assert!(create_proto(&sandbox).load_file_manager().is_err());
+
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -572,6 +753,766 @@ mod installer_verify {
         installer.install(InstallOptions::default()).await.unwrap();
 
         assert!(installer.product_dir.exists());
+    }
+}
+
+mod installer_verify_algorithm {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_and_keeps_the_locked_algorithm() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let existing = make_record_with(hash_download(ChecksumAlgorithm::Sha512));
+
+        save_records(&sandbox, vec![existing.clone()]);
+
+        let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+        let mut spec = locked_spec(&tool, false);
+
+        Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap();
+
+        assert!(tool.get_product_dir(&spec).exists());
+        assert_eq!(load_records(&sandbox), vec![existing.clone()]);
+
+        // Recorded in the manifest too
+        assert_eq!(
+            tool.inventory
+                .get_locked_record(&VersionSpec::parse("1.0.0").unwrap())
+                .unwrap()
+                .checksum,
+            existing.checksum
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_and_replaces_a_weak_checksum() {
+        for algorithm in [ChecksumAlgorithm::Md5, ChecksumAlgorithm::Sha1] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+
+            save_records(&sandbox, vec![make_record_with(hash_download(algorithm))]);
+
+            let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let mut spec = locked_spec(&tool, false);
+
+            Manager::new(&mut tool)
+                .install(&mut spec, InstallOptions::default())
+                .await
+                .unwrap();
+
+            assert!(tool.get_product_dir(&spec).exists());
+            assert_eq!(
+                load_records(&sandbox),
+                vec![make_record_with(hash_download(ChecksumAlgorithm::Sha256))]
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn installs_with_a_weak_checksum_when_immutable() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+
+        save_records(
+            &sandbox,
+            vec![make_record_with(hash_download(ChecksumAlgorithm::Md5))],
+        );
+
+        let path = sandbox.path().join(".protolock");
+        let content = std::fs::read_to_string(&path).unwrap();
+        let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+        let mut spec = locked_spec(&tool, true);
+
+        Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap();
+
+        assert!(tool.get_product_dir(&spec).exists());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_before_unpacking_when_the_locked_algorithm_doesnt_match() {
+        for checksum in [
+            Checksum::sha512("existing".into()),
+            Checksum::md5("existing".into()),
+        ] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+            let existing = make_record_with(checksum);
+
+            save_records(&sandbox, vec![existing.clone()]);
+
+            let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let mut spec = locked_spec(&tool, false);
+
+            let error = Manager::new(&mut tool)
+                .install(&mut spec, InstallOptions::default())
+                .await
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("Checksum mismatch"), "{error}");
+            assert!(!tool.get_product_dir(&spec).exists());
+            assert_eq!(load_records(&sandbox), vec![existing]);
+        }
+    }
+
+    // Written by older versions for signed downloads
+    const PUBLIC_KEYS: [&str; 2] = [
+        "minisign:key",
+        r"gpg:-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nabc\n-----END PGP PUBLIC KEY BLOCK-----",
+    ];
+
+    fn assert_missing_checksum<T: std::fmt::Debug>(result: Result<T, ProtoInstallError>) {
+        match result {
+            Err(ProtoInstallError::Lock(error)) => {
+                assert!(
+                    matches!(*error, ProtoLockError::ImmutableMissingChecksum { .. }),
+                    "{error:?}"
+                );
+            }
+            result => panic!("Expected a missing checksum, received {result:?}"),
+        };
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_immutable_and_only_a_public_key_was_locked() {
+        for checksum in PUBLIC_KEYS {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+
+            write_lockfile(&sandbox, "api-usage", LINUX, checksum);
+
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let spec = locked_spec(&tool, true);
+            let installer = Installer::new(&tool, &spec);
+
+            assert_missing_checksum(installer.install(InstallOptions::default()).await);
+            assert!(!installer.product_dir.exists());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn replaces_a_locked_public_key_when_installing() {
+        for checksum in PUBLIC_KEYS {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+
+            write_lockfile(&sandbox, "api-usage", LINUX, checksum);
+
+            let mut tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let mut spec = locked_spec(&tool, false);
+
+            Manager::new(&mut tool)
+                .install(&mut spec, InstallOptions::default())
+                .await
+                .unwrap();
+
+            assert!(tool.get_product_dir(&spec).exists());
+            assert_eq!(
+                load_records(&sandbox),
+                vec![make_record_with(hash_download(ChecksumAlgorithm::Sha256))]
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn replaces_a_locked_public_key_when_locking_without_force() {
+        for checksum in PUBLIC_KEYS {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+
+            write_lockfile(&sandbox, "api-usage", LINUX, checksum);
+
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+
+            unwrap_locked(lock(&tool, &resolved_spec("1", "1.0.0")).await.unwrap());
+
+            assert_eq!(
+                load_records(&sandbox),
+                vec![make_record_with(hash_download(ChecksumAlgorithm::Sha256))]
+            );
+
+            // And can now be installed
+            let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+            let spec = locked_spec(&tool, true);
+
+            Installer::new(&tool, &spec)
+                .install(InstallOptions::default())
+                .await
+                .unwrap();
+        }
+    }
+
+    // The plugin returns an md5 checksum for this tool
+    #[tokio::test(flavor = "multi_thread")]
+    async fn records_and_verifies_a_weak_checksum_of_a_native_install() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+        let path = sandbox.path().join(".protolock");
+        let force = || InstallOptions {
+            force: true,
+            ..Default::default()
+        };
+
+        let mut tool = load_weak_tool(&sandbox).await;
+        let mut spec = resolved_spec("1", "1.0.0");
+        spec.update_lockfile = true;
+
+        Manager::new(&mut tool)
+            .install(&mut spec, InstallOptions::default())
+            .await
+            .unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+
+        assert!(content.contains("checksum = \"md5:"), "{content}");
+
+        // Matches when installed again
+        for immutable in [false, true] {
+            let mut tool = load_weak_tool(&sandbox).await;
+            let mut spec = locked_spec(&tool, immutable);
+
+            Manager::new(&mut tool)
+                .install(&mut spec, force())
+                .await
+                .unwrap();
+
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+
+        // But not when another was locked
+        let content = content.replace("\"md5:", "\"md5:0");
+        sandbox.create_file(".protolock", &content);
+
+        for immutable in [false, true] {
+            let mut tool = load_weak_tool(&sandbox).await;
+            let mut spec = locked_spec(&tool, immutable);
+
+            let error = Manager::new(&mut tool)
+                .install(&mut spec, force())
+                .await
+                .unwrap_err()
+                .to_string();
+
+            assert!(error.contains("Checksum mismatch"), "{error}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_immutable_and_a_native_install_isnt_locked_with_a_checksum() {
+        // A public key is the same as no checksum
+        for checksum in ["", "checksum = \"minisign:key\"\n"] {
+            let server = spawn_prebuilt_server();
+            let sandbox = create_sandbox(&server, true);
+
+            sandbox.create_file(
+                ".protolock",
+                format!("[[tools.protoweak]]\nspec = \"1\"\nversion = \"1.0.0\"\n{checksum}"),
+            );
+
+            let tool = load_weak_tool(&sandbox).await;
+            let spec = locked_spec(&tool, true);
+
+            assert_missing_checksum(
+                Installer::new(&tool, &spec)
+                    .install(InstallOptions::default())
+                    .await,
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_a_weak_checksum_of_a_native_install_when_locked_with_another() {
+        let server = spawn_prebuilt_server();
+        let sandbox = create_sandbox(&server, true);
+
+        write_lockfile(&sandbox, "protoweak", "", "sha256:abc");
+
+        let tool = load_weak_tool(&sandbox).await;
+        let spec = locked_spec(&tool, false);
+
+        let error = Installer::new(&tool, &spec)
+            .install(InstallOptions::default())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("Received md5:"), "{error}");
+        assert!(error.contains("expected sha256:abc"), "{error}");
+    }
+
+    async fn load_weak_tool(sandbox: &Sandbox) -> Tool {
+        load_tool_with_plugin(&create_proto(sandbox), "protoweak", "proto_mocked_tool").await
+    }
+}
+
+mod installer_verifiers {
+    use super::*;
+    use pgp::composed::{
+        ArmorOptions, DetachedSignature, EncryptionCaps, KeyType, SecretKeyParamsBuilder,
+        SignedPublicKey, SignedSecretKey,
+    };
+    use pgp::crypto::hash::HashAlgorithm;
+    use pgp::types::Password;
+    use rand::{SeedableRng, rngs::StdRng};
+    use std::path::{Path, PathBuf};
+
+    const DOWNLOAD_NAME: &str = "x64-linux-gnu.txt";
+
+    // From the tests of the `minisign-verify` crate, signed for a file
+    // named "test", which contains "test"
+    const MINISIGN_KEY: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const MINISIGN_SIGNATURE: &str = "untrusted comment: signature from minisign secret key
+RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=
+trusted comment: timestamp:1556193335\tfile:test
+y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==";
+
+    struct GpgKey(SignedSecretKey);
+
+    impl GpgKey {
+        fn new(seed: u64) -> Self {
+            Self(
+                SecretKeyParamsBuilder::default()
+                    .key_type(KeyType::Ed25519Legacy)
+                    .can_certify(true)
+                    .can_sign(true)
+                    .can_encrypt(EncryptionCaps::None)
+                    .primary_user_id("Proto Test <test@moonrepo.dev>".into())
+                    .build()
+                    .unwrap()
+                    .generate(&mut StdRng::seed_from_u64(seed))
+                    .unwrap(),
+            )
+        }
+
+        fn public(&self) -> String {
+            SignedPublicKey::from(self.0.clone())
+                .to_armored_string(ArmorOptions::default())
+                .unwrap()
+        }
+
+        fn sign(&self, contents: &str) -> Vec<u8> {
+            DetachedSignature::sign_binary_data(
+                &mut StdRng::seed_from_u64(100),
+                &self.0.primary_key,
+                &Password::empty(),
+                HashAlgorithm::Sha256,
+                contents.as_bytes(),
+            )
+            .unwrap()
+            .to_armored_string(ArmorOptions::default())
+            .unwrap()
+            .into()
+        }
+    }
+
+    struct Installed {
+        product_dir: PathBuf,
+        temp_dir: PathBuf,
+        result: Result<Option<LockRecord>, ProtoInstallError>,
+        _sandbox: Sandbox,
+    }
+
+    impl Installed {
+        fn checksum(self) -> Checksum {
+            let record = self.result.unwrap().unwrap();
+
+            assert!(self.product_dir.exists());
+
+            record.checksum.unwrap()
+        }
+
+        // Nothing is unpacked, or moved into the install directory
+        fn error(self) -> ProtoInstallError {
+            assert!(!self.product_dir.exists());
+            assert!(!self.temp_dir.join("out").exists());
+
+            self.result.unwrap_err()
+        }
+
+        fn verify_error(self) -> ProtoVerifyError {
+            match self.error() {
+                ProtoInstallError::Verify(error) => *error,
+                error => panic!("Expected a verify error, received {error:?}"),
+            }
+        }
+    }
+
+    async fn install(server: &PrebuiltServer, extra: &str) -> Installed {
+        let sandbox = create_empty_sandbox();
+
+        write_config(&sandbox, server, true, extra);
+
+        let tool = load_tool(&create_proto(&sandbox), "x64-linux").await;
+        let spec = resolved_spec("1", "1.0.0");
+        let installer = Installer::new(&tool, &spec);
+        let result = installer.install(InstallOptions::default()).await;
+
+        Installed {
+            product_dir: installer.product_dir,
+            temp_dir: installer.temp_dir,
+            result,
+            _sandbox: sandbox,
+        }
+    }
+
+    // A line in a checksum file for the download
+    fn manifest(algorithm: ChecksumAlgorithm) -> String {
+        format!("{}  {DOWNLOAD_NAME}\n", hash_download(algorithm).hash)
+    }
+
+    fn read_installed(dir: &Path) -> String {
+        let entry = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap();
+
+        std::fs::read_to_string(entry.path()).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verifies_with_a_legacy_checksum_url() {
+        let sha256 = || manifest(ChecksumAlgorithm::Sha256).into_bytes();
+        let server = spawn_prebuilt_server_with([
+            ("/SHASUMS256.txt", sha256()),
+            ("/checksums", sha256()),
+            (
+                "/tool.sha512",
+                manifest(ChecksumAlgorithm::Sha512).into_bytes(),
+            ),
+            ("/tool.md5", manifest(ChecksumAlgorithm::Md5).into_bytes()),
+        ]);
+
+        for (path, algorithm) in [
+            ("/SHASUMS256.txt", ChecksumAlgorithm::Sha256),
+            ("/checksums", ChecksumAlgorithm::Sha256),
+            ("/tool.sha512", ChecksumAlgorithm::Sha512),
+            // Never locked for a download, as we can hash it ourselves
+            ("/tool.md5", ChecksumAlgorithm::Sha256),
+        ] {
+            let installed = install(
+                &server,
+                &format!("prebuilt-checksum-url = \"{}{path}\"", server.url),
+            )
+            .await;
+
+            assert_eq!(installed.checksum(), hash_download(algorithm), "{path}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verifies_with_a_legacy_inline_checksum() {
+        let server = spawn_prebuilt_server();
+
+        for (algorithm, locked) in [
+            (ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Sha256),
+            (ChecksumAlgorithm::Sha512, ChecksumAlgorithm::Sha512),
+            (ChecksumAlgorithm::Sha1, ChecksumAlgorithm::Sha256),
+        ] {
+            let installed = install(
+                &server,
+                &format!("prebuilt-checksum = \"{}\"", hash_download(algorithm)),
+            )
+            .await;
+
+            assert_eq!(installed.checksum(), hash_download(locked));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verifies_with_a_legacy_signature() {
+        let server = spawn_prebuilt_server_with([
+            ("/1.0.0/x64-linux-gnu.txt", b"test".to_vec()),
+            ("/test.minisig", MINISIGN_SIGNATURE.into()),
+            ("/test.sig", GpgKey::new(1).sign("test")),
+        ]);
+
+        for (path, key) in [
+            ("/test.minisig", MINISIGN_KEY.to_owned()),
+            ("/test.sig", GpgKey::new(1).public()),
+        ] {
+            let installed = install(
+                &server,
+                &format!(
+                    r#"
+prebuilt-download-name = "test"
+prebuilt-checksum-url = "{}{path}"
+prebuilt-checksum-public-key = """{key}"""
+"#,
+                    server.url
+                ),
+            )
+            .await;
+
+            // The digest of the download, and not the key
+            assert_eq!(
+                installed.checksum().to_string(),
+                "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_before_unpacking_when_a_legacy_checksum_doesnt_match() {
+        let server = spawn_prebuilt_server_with([(
+            "/tool.sha256",
+            format!("{}  {DOWNLOAD_NAME}", "a".repeat(64)).into(),
+        )]);
+
+        for extra in [
+            format!("prebuilt-checksum-url = \"{}/tool.sha256\"", server.url),
+            format!("prebuilt-checksum = \"sha256:{}\"", "a".repeat(64)),
+        ] {
+            let error = install(&server, &extra).await.verify_error();
+
+            assert!(
+                matches!(error, ProtoVerifyError::MismatchedHash { .. }),
+                "{error:?}"
+            );
+        }
+    }
+
+    // Including nested ones, as they would otherwise fail after downloading the tool
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_before_downloading_when_a_verifier_is_invalid() {
+        let server = spawn_prebuilt_server();
+
+        for extra in [
+            // Missing a public key
+            r#"prebuilt-checksum-url = "{url}/tool.sig""#,
+            r#"prebuilt-verify = [{ type = "minisign", url = "{url}/tool.minisig" }]"#,
+            r#"prebuilt-verify = [{ type = "checksum", url = "{url}/tool.sha256", verify = [{ type = "gpg", url = "{url}/tool.sig" }] }]"#,
+            // Missing a source
+            r#"prebuilt-verify = [{ type = "checksum" }]"#,
+        ] {
+            let error = install(&server, &extra.replace("{url}", &server.url))
+                .await
+                .verify_error();
+
+            assert!(
+                matches!(error, ProtoVerifyError::InvalidVerifier { .. }),
+                "{error:?}"
+            );
+        }
+
+        assert_eq!(server.requests(), 0);
+    }
+
+    fn signed_config(server: &PrebuiltServer, signature_url: &str, key: &GpgKey) -> String {
+        format!(
+            r#"
+[[tools.api-usage.prebuilt-verify]]
+type = "checksum"
+url = "{}/SHASUMS256.txt"
+
+[[tools.api-usage.prebuilt-verify.verify]]
+type = "gpg"
+url = "{signature_url}"
+public_keys = ["""{}"""]
+"#,
+            server.url,
+            key.public()
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verifies_a_signed_checksum_file() {
+        let contents = manifest(ChecksumAlgorithm::Sha256);
+        let key = GpgKey::new(1);
+        let server = spawn_prebuilt_server_with([
+            ("/SHASUMS256.txt", contents.clone().into()),
+            ("/SHASUMS256.txt.sig", key.sign(&contents)),
+        ]);
+        let extra = signed_config(&server, &format!("{}/SHASUMS256.txt.sig", server.url), &key);
+        let installed = install(&server, &extra).await;
+
+        assert_eq!(
+            installed.checksum(),
+            hash_download(ChecksumAlgorithm::Sha256)
+        );
+        assert_eq!(server.requests(), 3);
+
+        // The hash matches, but another key is expected
+        let extra = signed_config(
+            &server,
+            &format!("{}/SHASUMS256.txt.sig", server.url),
+            &GpgKey::new(2),
+        );
+        let error = install(&server, &extra).await.verify_error();
+
+        assert!(
+            matches!(error, ProtoVerifyError::NoMatchingKey { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_when_a_signature_doesnt_exist() {
+        let server = spawn_prebuilt_server_with([(
+            "/SHASUMS256.txt",
+            manifest(ChecksumAlgorithm::Sha256).into(),
+        )]);
+        let extra = signed_config(
+            &server,
+            &format!("{}/riscv64.sig", server.url),
+            &GpgKey::new(1),
+        );
+        let error = install(&server, &extra).await.error();
+
+        assert!(matches!(error, ProtoInstallError::Net(_)), "{error:?}");
+        assert!(error.to_string().contains("riscv64.sig"), "{error}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_for_an_insecure_nested_url() {
+        let server = spawn_prebuilt_server_with([(
+            "/SHASUMS256.txt",
+            manifest(ChecksumAlgorithm::Sha256).into(),
+        )]);
+
+        for (signature_url, extra) in [
+            ("http://example.invalid/tool.sig", ""),
+            (
+                "https://example.invalid/tool.sig",
+                "\n[settings.url-rewrites]\n\"^https://example\" = \"http://example\"\n",
+            ),
+        ] {
+            let extra = signed_config(&server, signature_url, &GpgKey::new(1)) + extra;
+            let error = install(&server, &extra).await.error();
+
+            assert!(
+                matches!(&error, ProtoInstallError::InsecureUrl { url, .. } if url == "http://example.invalid/tool.sig"),
+                "{error:?}"
+            );
+        }
+
+        assert_eq!(server.requests(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn requires_every_verifier() {
+        let server = spawn_prebuilt_server();
+        let good = hash_download(ChecksumAlgorithm::Sha512).hash;
+        let bad = "a".repeat(64);
+
+        let error = install(
+            &server,
+            &format!(
+                r#"prebuilt-verify = [{{ type = "checksum", hash = "{good}" }}, {{ type = "checksum", hash = "{bad}" }}]"#
+            ),
+        )
+        .await
+        .verify_error();
+
+        assert!(
+            matches!(error, ProtoVerifyError::MismatchedHash { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ignores_legacy_fields_with_verifiers() {
+        let server = spawn_prebuilt_server();
+        let good = hash_download(ChecksumAlgorithm::Sha256).hash;
+        let bad = "a".repeat(64);
+        let create_extra = |verify: &str, legacy: &str| {
+            format!(
+                r#"
+prebuilt-verify = [{{ type = "checksum", hash = "{verify}" }}]
+prebuilt-checksum = "sha256:{legacy}"
+"#
+            )
+        };
+
+        install(&server, &create_extra(&good, &bad))
+            .await
+            .checksum();
+
+        let error = install(&server, &create_extra(&bad, &good))
+            .await
+            .verify_error();
+
+        assert!(
+            matches!(error, ProtoVerifyError::MismatchedHash { .. }),
+            "{error:?}"
+        );
+    }
+
+    // Each only passes with its own contents, and when the download is kept
+    #[tokio::test(flavor = "multi_thread")]
+    async fn doesnt_overwrite_files_with_the_same_name() {
+        let server = spawn_prebuilt_server_with([
+            ("/a/sums", manifest(ChecksumAlgorithm::Sha512).into()),
+            ("/b/sums", manifest(ChecksumAlgorithm::Sha256).into()),
+            ("/c/sums", manifest(ChecksumAlgorithm::Sha1).into()),
+        ]);
+
+        let installed = install(
+            &server,
+            &format!(
+                r#"
+prebuilt-verify = [
+    {{ type = "checksum", algorithm = "sha512", url = "{url}/a/sums" }},
+    {{ type = "checksum", algorithm = "sha256", url = "{url}/b/sums" }},
+    {{ type = "checksum", algorithm = "sha1", url = "{url}/c/sums", name = "../{DOWNLOAD_NAME}" }},
+]
+"#,
+                url = server.url
+            ),
+        )
+        .await;
+
+        assert_eq!(
+            read_installed(&installed.product_dir),
+            format!("/1.0.0/{DOWNLOAD_NAME}")
+        );
+
+        for (file, algorithm) in [
+            ("sums", ChecksumAlgorithm::Sha512),
+            ("verify-1/sums", ChecksumAlgorithm::Sha256),
+            ("verify-2/x64-linux-gnu.txt", ChecksumAlgorithm::Sha1),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(installed.temp_dir.join("in").join(file)).unwrap(),
+                manifest(algorithm)
+            );
+        }
+
+        assert_eq!(
+            installed.checksum(),
+            hash_download(ChecksumAlgorithm::Sha512)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn saves_nested_names_within_the_temp_dir() {
+        let contents = manifest(ChecksumAlgorithm::Sha256);
+        let key = GpgKey::new(1);
+        let server = spawn_prebuilt_server_with([
+            ("/SHASUMS256.txt", contents.clone().into()),
+            ("/SHASUMS256.txt.sig", key.sign(&contents)),
+        ]);
+        let extra = signed_config(&server, &format!("{}/SHASUMS256.txt.sig", server.url), &key)
+            + "name = \"../../escaped.sig\"\n";
+        let installed = install(&server, &extra).await;
+
+        assert!(installed.temp_dir.join("in/escaped.sig").exists());
+        assert!(!installed.temp_dir.join("escaped.sig").exists());
+        assert!(
+            !installed
+                .temp_dir
+                .parent()
+                .unwrap()
+                .join("escaped.sig")
+                .exists()
+        );
+
+        installed.checksum();
     }
 }
 
@@ -1150,7 +2091,6 @@ primary-exe = "bin/api-usage"
 
 mod manager_install {
     use super::*;
-    use proto_core::flow::manage::Manager;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn failing_install_keeps_the_install_of_a_similar_version() {

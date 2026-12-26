@@ -3,6 +3,7 @@ use crate::ProtoEnvironment;
 use crate::lockfile::{LockRecord, ProtoLock, get_lockable_libc};
 use crate::tool::Tool;
 use crate::tool_spec::ToolSpec;
+use proto_pdk_api::{Checksum, ChecksumAlgorithm};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,48 @@ pub enum LockOutcome {
     Locked(LockRecord),
     /// The tool can't be locked without installing it, or is not recorded.
     Skipped(LockSkipReason),
+}
+
+/// Hashes the download with the provided algorithm.
+pub type RehashFn<'a> = &'a dyn Fn(ChecksumAlgorithm) -> Result<Checksum, ProtoLockError>;
+
+/// Compare the checksum of an install with the locked one, and return an error
+/// when they differ. A lockfile may have been written with another algorithm
+/// than the one the plugin uses now, so if they differ in algorithm, the
+/// download is hashed again with the locked one.
+///
+/// When that matches, the locked checksum is returned, which must be recorded
+/// instead of the install's. Nothing is returned when the locked algorithm is
+/// weak (md5 or sha1), so that the install's checksum replaces it.
+pub(super) fn compare_checksums(
+    install: &Checksum,
+    locked: &Checksum,
+    rehash: Option<RehashFn<'_>>,
+    make_error: impl FnOnce(String, String) -> ProtoLockError,
+) -> Result<Option<Checksum>, ProtoLockError> {
+    // Without a hash there's nothing to compare
+    if install == locked && !install.hash.is_empty() {
+        return Ok(None);
+    }
+
+    if install.algo != locked.algo
+        && let Some(rehash) = rehash
+    {
+        debug!(
+            algorithm = %locked.algo,
+            "Checksum algorithm differs from the locked one, hashing the download again",
+        );
+
+        let actual = rehash(locked.algo)?;
+
+        if actual != *locked {
+            return Err(make_error(actual.to_string(), locked.to_string()));
+        }
+
+        return Ok((!locked.algo.is_weak()).then_some(actual));
+    }
+
+    Err(make_error(install.to_string(), locked.to_string()))
 }
 
 /// Manages records in a lockfile.
@@ -777,22 +820,38 @@ impl<'tool> Locker<'tool> {
     }
 
     /// Verify the installation is legitimate by comparing it to the internal lockfile record.
-    #[instrument(skip(self))]
     pub fn verify_locked_record(
         &self,
         spec: &ToolSpec,
         install_record: &LockRecord,
     ) -> Result<(), ProtoLockError> {
+        self.verify_locked_record_with(spec, install_record, None)
+            .map(|_| ())
+    }
+
+    /// Verify the installation like [`Locker::verify_locked_record`], but when the
+    /// locked checksum uses another algorithm, hash the download again with that
+    /// algorithm, using the provided function. When a checksum is returned, it must
+    /// replace the one in the install record, so that the locked one is kept.
+    #[instrument(skip(self, rehash))]
+    pub fn verify_locked_record_with(
+        &self,
+        spec: &ToolSpec,
+        install_record: &LockRecord,
+        rehash: Option<RehashFn<'_>>,
+    ) -> Result<Option<Checksum>, ProtoLockError> {
+        let mut rehashed_checksum = None;
+
         // Extract the lock record from the lockfile first,
         // otherwise try the internal manifest
         let Some(resolved_record) = self.get_resolved_locked_record(spec) else {
-            return Ok(());
+            return Ok(None);
         };
 
         // If we have different backends, then the installation strategy
         // and content/files which are hashed may differ, so avoid verify
         if install_record.backend != resolved_record.backend {
-            return Ok(());
+            return Ok(None);
         }
 
         // The version may have been resolved with the record of another build
@@ -826,19 +885,11 @@ impl<'tool> Locker<'tool> {
                 "No record in lockfile for the downloaded build, skipping verification",
             );
 
-            return Ok(());
+            return Ok(None);
         };
 
-        let make_error = |actual: String, expected: String| match &install_record.source {
-            Some(source) => ProtoLockError::MismatchedChecksumWithSource {
-                checksum: actual,
-                lockfile_checksum: expected,
-                source_url: source.to_owned(),
-            },
-            None => ProtoLockError::MismatchedChecksum {
-                checksum: actual,
-                lockfile_checksum: expected,
-            },
+        let make_error = |actual: String, expected: String| {
+            ProtoLockError::mismatched_checksum(install_record.source.as_ref(), actual, expected)
         };
 
         match (&install_record.checksum, &locked_record.checksum) {
@@ -850,9 +901,7 @@ impl<'tool> Locker<'tool> {
                     "Verifying checksum against lockfile",
                 );
 
-                if ir != lr {
-                    return Err(make_error(ir.to_string(), lr.to_string()));
-                }
+                rehashed_checksum = compare_checksums(ir, lr, rehash, make_error)?;
             }
             // Only the lockfile has a checksum, so compare the sources.
             // If the sources are the same, something wrong is happening,
@@ -905,7 +954,7 @@ impl<'tool> Locker<'tool> {
             });
         }
 
-        Ok(())
+        Ok(rehashed_checksum)
     }
 
     /// Remove the lockfiles that their config doesn't enable, after reloading

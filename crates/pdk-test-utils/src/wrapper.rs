@@ -212,6 +212,7 @@ impl WasmTestWrapper {
     }
 
     pub async fn verify_checksum(&self, mut input: VerifyChecksumInput) -> VerifyChecksumOutput {
+        input.context = self.prepare_context(input.context);
         input.checksum_file = self.tool.to_virtual_path(input.checksum_file);
         input.download_file = self.tool.to_virtual_path(input.download_file);
 
