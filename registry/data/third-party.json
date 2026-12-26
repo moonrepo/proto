@@ -182,6 +182,19 @@
       ]
     },
     {
+      "id": "carbium",
+      "locator": "https://raw.githubusercontent.com/carbium-sh/carbium-js/main/proto-plugin.toml",
+      "format": "toml",
+      "name": "Carbium CLI",
+      "description": "Command line for Carbium's Solana RPC, DAS, swap quotes, DCA and token API.",
+      "author": "Carbium",
+      "homepageUrl": "https://carbium.sh/sdk/cli",
+      "repositoryUrl": "https://github.com/carbium-sh/carbium-js",
+      "bins": [
+        "carbium"
+      ]
+    },
+    {
       "id": "cilium",
       "locator": "https://github.com/BarretoTech/proto-cilium-plugin/releases/download/v0.1.0/plugin.toml",
       "format": "toml",
