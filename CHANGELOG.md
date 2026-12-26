@@ -27,7 +27,7 @@
 #### 💥 Breaking
 
 - **Checksums**
-  - A file name in a checksum file must now match the name of the download exactly, or be a path whose last part does (like `./dist/tool.tar.gz`). Previously, it only had to end with it, so the hash listed for `foo-tool.tar.gz` was also accepted for `tool.tar.gz`. If the file is listed with another name, a plugin can set `file_name` with the new `verify` field (see below). PowerShell's `Get-FileHash` output is also matched by name when it lists multiple files.
+  - A file name in a checksum file must now match the name of the download exactly, or be a path whose last part does (like `./dist/tool.tar.gz`). Previously, it only had to end with it, so the hash listed for `foo-tool.tar.gz` was also accepted for `tool.tar.gz`. If the file is listed with another name, a plugin can set `file_name` with the new `verify` field (see below). PowerShell's `Get-FileHash` output is also matched by name, unless it's for a single file and nothing else in the checksum file has a name.
   - GPG signatures are now rejected when they use a weak digest (MD5, SHA-1, or RIPEMD-160), or when the key has been revoked, or isn't for signing. A subkey must also have signed its primary key (a back-signature). Expired keys are still accepted by default. This also applies to signatures from `checksum_url`. When possible, the error names the `gpg` verifier option that allows the signature. Of the built-in tools, only Swift on Linux uses GPG.
   - Minisign signatures are now rejected when their trusted comment has a `file:` field that isn't the name of the download, as the signature is for another file. A plugin can set `file_name` or `ignore_file_name` with the new `verify` field.
 - **Lockfile**
@@ -65,7 +65,7 @@
 
 - **Checksums**
   - Fixed a GPG key being rejected when it's also signed by other people's keys, which is common for keys from a keyserver.
-  - Fixed one GPG key with an invalid self-signature failing the verification when a plugin provides multiple keys. It's now skipped, and the other keys are still tried. A key that can't be parsed is still an error, and so is an armored block without a key, like a separate revocation certificate.
+  - Fixed one GPG key with an invalid self-signature failing the verification when a plugin provides multiple keys. It's now skipped, and the other keys are still tried. A key that can't be parsed is still an error, and so is an armored block without a key, like a separate revocation certificate. A key of an unsupported version is skipped, unless there are no other keys.
   - Fixed a checksum file whose algorithm can't be detected failing the install before the plugin's `verify_checksum` function was called.
   - Fixed Minisign verification reading the entire download into memory. This is now only required for legacy signatures, which must be allowed with `allow_legacy`.
   - Fixed hashing and verifying a download blocking a thread that's shared with other installs. It now runs on a background thread.

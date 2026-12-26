@@ -1,14 +1,15 @@
 use super::verify_error::ProtoVerifyError;
 use super::{Material, Subject, SubjectData, VerifierOutcome, get_material};
+use pgp::armor::Dearmor;
 use pgp::composed::{
     CleartextSignedMessage, Deserializable, DetachedSignature, SignedPublicKey, SignedPublicSubKey,
 };
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::errors::Error;
-use pgp::packet::{PublicKey, Signature, SignatureType, SubpacketData};
+use pgp::packet::{PacketParser, PublicKey, Signature, SignatureType, SubpacketData};
 use pgp::types::{ExpirationDuration, Fingerprint, KeyDetails, KeyVersion, Tag, Timestamp};
 use proto_pdk_api::{GpgExpiry, GpgSignatureFormat, GpgVerifier};
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::debug;
 
@@ -64,6 +65,24 @@ fn split_armor_blocks<'a>(
     Ok(blocks)
 }
 
+/// Return true if an armored block has a public key, even if our parser doesn't support it.
+fn has_public_key_packet(block: &str) -> Result<bool, Error> {
+    let mut packets = PacketParser::new(BufReader::new(Dearmor::new(block.as_bytes())));
+
+    while let Some(packet) = packets.next_ref() {
+        let packet = packet?;
+
+        if packet.packet_header().tag() == Tag::PublicKey {
+            return Ok(true);
+        }
+
+        // The next packet starts after the contents of this one
+        packet.skip()?;
+    }
+
+    Ok(false)
+}
+
 fn parse_public_keys(keyring: &str) -> Result<Vec<SignedPublicKey>, ProtoVerifyError> {
     // Parser errors may contain parts of the key, so don't include them
     let handle_error = |_: Error| invalid_public_key("an armored block could not be parsed");
@@ -76,19 +95,20 @@ fn parse_public_keys(keyring: &str) -> Result<Vec<SignedPublicKey>, ProtoVerifyE
 
         let keys = keys.collect::<Result<Vec<_>, _>>().map_err(handle_error)?;
 
-        // The parser ignores what isn't part of a key, but it may be the revocation
-        // certificate of another one, which has no effect in a block of its own
         if keys.is_empty() {
-            return Err(invalid_public_key(
-                "an armored block does not contain a key",
-            ));
+            // The parser ignores what isn't part of a key, but it may be the revocation
+            // certificate of another one, which has no effect in a block of its own
+            if !has_public_key_packet(block).map_err(handle_error)? {
+                return Err(invalid_public_key(
+                    "an armored block does not contain a key",
+                ));
+            }
+
+            // It also ignores keys with a version that it doesn't support
+            debug!("Skipping armored block without a supported GPG key");
         }
 
         public_keys.extend(keys);
-    }
-
-    if public_keys.is_empty() {
-        return Err(invalid_public_key("no keys were found"));
     }
 
     Ok(public_keys)
@@ -598,6 +618,10 @@ fn verify_gpg_at(
         public_keys.extend(parse_public_keys(keyring)?);
     }
 
+    if public_keys.is_empty() {
+        return Err(invalid_public_key("no supported keys were found"));
+    }
+
     let candidates = get_candidates(&public_keys);
 
     if candidates.is_empty() {
@@ -645,7 +669,7 @@ pub(super) mod tests {
         SubkeyParamsBuilder, SubpacketConfig,
     };
     use pgp::crypto::public_key::PublicKeyAlgorithm;
-    use pgp::packet::{KeyFlags, RevocationCode, SignatureConfig, Subpacket};
+    use pgp::packet::{KeyFlags, PacketTrait, RevocationCode, SignatureConfig, Subpacket};
     use pgp::ser::Serialize;
     use pgp::types::{Password, SigningKey};
     use proto_pdk_api::Verifier;
@@ -886,6 +910,40 @@ pub(super) mod tests {
         public_key
             .to_armored_string(ArmorOptions::default())
             .unwrap()
+    }
+
+    /// Packets that may not be valid.
+    struct RawPackets(Vec<u8>);
+
+    impl Serialize for RawPackets {
+        fn to_writer<W: std::io::Write>(&self, writer: &mut W) -> Result<(), Error> {
+            writer.write_all(&self.0)?;
+
+            Ok(())
+        }
+
+        fn write_len(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    fn armor_public_key_block(packets: &impl Serialize) -> String {
+        let mut block = vec![];
+
+        armor::write(packets, BlockType::PublicKey, &mut block, None, true).unwrap();
+
+        String::from_utf8(block).unwrap()
+    }
+
+    /// Return the packets of a certificate, but with a primary key of version 5.
+    fn create_v5_packets(key: &TestKey) -> Vec<u8> {
+        let mut packets = key.public.to_bytes().unwrap();
+        let header_len = key.public.primary_key.packet_header().write_len();
+
+        assert_eq!(packets[header_len], u8::from(KeyVersion::V4));
+
+        packets[header_len] = KeyVersion::V5.into();
+        packets
     }
 
     fn to_binary(signature: &DetachedSignature) -> Vec<u8> {
@@ -1133,16 +1191,7 @@ pub(super) mod tests {
         ));
 
         // Like `gpg --gen-revoke`, which exports it as a public key
-        let mut block = vec![];
-        armor::write(
-            &DetachedSignature::new(revocation),
-            BlockType::PublicKey,
-            &mut block,
-            None,
-            true,
-        )
-        .unwrap();
-        let block = String::from_utf8(block).unwrap();
+        let block = armor_public_key_block(&DetachedSignature::new(revocation));
 
         for keyring in [
             block.clone(),
@@ -1165,6 +1214,65 @@ pub(super) mod tests {
             ),
             Err(ProtoVerifyError::InvalidMaterial { .. })
         ));
+    }
+
+    #[test]
+    fn skips_block_with_an_unsupported_key() {
+        let key = create_key(1);
+        let block = armor_public_key_block(&RawPackets(create_v5_packets(&create_key(10))));
+
+        for keyring in [
+            format!("{}\n{block}", key.armored_public()),
+            format!("{block}\n{}", key.armored_public()),
+        ] {
+            assert_eq!(
+                verify(key.sign(CONTENTS), keyring).unwrap(),
+                [key.subkey_fingerprint()]
+            );
+        }
+
+        for public_keys in [
+            vec![key.armored_public(), block.clone()],
+            vec![block.clone(), key.armored_public()],
+        ] {
+            assert_eq!(
+                verify_data(
+                    SubjectData::Bytes(CONTENTS.into()),
+                    key.sign(CONTENTS),
+                    public_keys
+                )
+                .unwrap(),
+                [key.subkey_fingerprint()]
+            );
+        }
+
+        assert_eq!(
+            verify(key.sign(CONTENTS), block).unwrap_err().to_string(),
+            "Invalid gpg public key: no supported keys were found."
+        );
+    }
+
+    #[test]
+    fn errors_for_truncated_unsupported_key() {
+        let key = create_key(1);
+        let signature = key.sign(CONTENTS);
+        let other_key = create_key(10);
+        let packets = create_v5_packets(&other_key);
+        let key_packet_len = other_key.public.primary_key.write_len_with_header();
+
+        for len in 0..packets.len() {
+            let block = armor_public_key_block(&RawPackets(packets[..len].to_vec()));
+
+            assert!(verify(&signature, &block).is_err(), "{len}");
+
+            // The key itself is incomplete
+            if len < key_packet_len {
+                assert!(
+                    verify(&signature, format!("{}\n{block}", key.armored_public())).is_err(),
+                    "{len}"
+                );
+            }
+        }
     }
 
     #[test]

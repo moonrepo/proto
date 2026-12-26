@@ -220,18 +220,14 @@ impl ChecksumManifest {
         blocks.push(block);
 
         // A file is often hashed under another name than it's published as,
-        // so only use the paths when they tell multiple files apart
+        // so ignore the path when nothing else in the checksum file has a name
         let mut paths = blocks.iter().filter_map(PowershellBlock::path);
         let first_path = paths.next();
-        let has_multiple_files = paths.any(|path| Some(path) != first_path);
+        let use_paths = entries.iter().any(|entry| entry.name.is_some())
+            || paths.any(|path| Some(path) != first_path);
 
         entries.extend(blocks.iter().filter_map(|block| {
-            block.to_entry(
-                block
-                    .path()
-                    .filter(|_| has_multiple_files)
-                    .map(ToOwned::to_owned),
-            )
+            block.to_entry(block.path().filter(|_| use_paths).map(ToOwned::to_owned))
         }));
 
         Self {
@@ -477,6 +473,47 @@ mod tests {
                     assert_eq!(verify(&contents), outcome, "{contents}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn uses_windows_path_when_other_formats_list_a_name() {
+        let bad_hash = "a".repeat(64);
+        let block =
+            format!("Algorithm : SHA256\nHash      : {SHA256}\nPath      : C:\\dist\\tool.zip");
+
+        for line in [
+            format!("{bad_hash}  tool.tar.gz"),
+            format!("SHA256 (tool.tar.gz) = {bad_hash}"),
+        ] {
+            for separator in ["\n\n", "\n"] {
+                for contents in [
+                    format!("{line}{separator}{block}"),
+                    format!("{block}{separator}{line}"),
+                ] {
+                    for (file_name, outcome) in [
+                        ("tool.zip", VERIFIED),
+                        ("tool.tar.gz", Outcome::Mismatch),
+                        ("unlisted.tar.gz", Outcome::NoEntry),
+                    ] {
+                        assert_eq!(
+                            verify_with("checksums.txt", &contents, file_name, None),
+                            outcome,
+                            "{file_name}\n{contents}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ignores_windows_path_when_other_formats_have_no_name() {
+        let block = format!("Hash : {SHA256}\nPath : C:\\dist\\other.tar.gz");
+        let line = "a".repeat(64);
+
+        for contents in [format!("{line}\n\n{block}"), format!("{block}\n\n{line}")] {
+            assert_eq!(verify(&contents), VERIFIED, "{contents}");
         }
     }
 

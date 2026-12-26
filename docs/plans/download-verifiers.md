@@ -158,7 +158,9 @@ in the record, and B5 asks for expired keys to be rejected.
 - **Empty hashes are an error**: a checksum like `sha256:` used to parse, and two of them were equal,
   so a native install could match a lock record without either having a hash.
 - **Key blocks**: an armored block in `public_keys` that has no key is an error, as it may be a
-  revocation certificate, which has no effect there.
+  revocation certificate, which has no effect there. A key with a version that the `pgp` crate
+  doesn't support is skipped instead, whether it's in its own block or entry or not, and it's an
+  error when no other key is left.
 - **Mismatch error code**: a wrong hash is now `proto::verify::mismatched_hash`. The previous
   `proto::install::invalid_checksum` remains for a plugin's `verify_checksum` function.
 
@@ -255,9 +257,12 @@ For a new hash algorithm, such as BLAKE3:
 1. A `ChecksumAlgorithm` variant in `crates/pdk-api/src/api/checksum.rs`, with its name, hash length,
    and whether it's weak or used for lock records.
 2. A `Hasher` arm in `verify/digest.rs`.
-3. File extensions in `verify/detect.rs`. When its hashes are as long as another algorithm's, it's
-   only used when a plugin, label or file name asks for it.
-4. `just gen`, and a changelog entry.
+3. File extensions in `verify/detect.rs`. When no other algorithm has hashes of the same length, also
+   add it to the list in `detect_algorithm_from_hash`, or lines with its hashes are ignored. When
+   one does, leave it out, so that it's only used when a plugin, label or file name asks for it.
+   The compiler asks for neither.
+4. Its name in the help text of `ProtoVerifyError::UnknownAlgorithm`.
+5. `just gen`, and a changelog entry.
 
 Don't use it for lock records at first. An older proto fails to load a lockfile with an algorithm it
 doesn't know, so the version that adds support must ship well before one that records it.
@@ -328,7 +333,9 @@ unknown-algorithm error wherever this module matches on the enum.
   - BSD `ALG (name) = hash`: name and algorithm
   - PowerShell `Get-FileHash` output: the `Hash` line gives the hash and the `Algorithm` line the
     algorithm. The `Path` line is ignored, as today, so the entry has no name, unless the file
-    lists more than one path. Each entry is then named after its own.
+    lists more than one path, or has another entry with a name. Each entry is then named after its
+    own path. A path that PowerShell wrapped keeps its line breaks, so when the file name itself
+    was wrapped it matches nothing, and the lookup fails with no entry.
 - Lookup, given the wanted file name and an optional algorithm:
   - A named entry is a candidate when its name, after removing a leading `*` and `./`, equals the
     wanted name, after removing a leading `./`, or its last path component does (split on `/` and
@@ -392,8 +399,10 @@ pub fn verify_subject(subject: Subject, verifiers: &[ResolvedVerifier])
     -> Result<Verified, ProtoVerifyError>;
 ```
 
-Each verifier module exposes one function taking the subject, its options and its materials, and
-returning `{ trusted: Option<Vec<u8>>, signer: Option<String>, algorithm: Option<ChecksumAlgorithm> }`.
+Each verifier module exposes one function taking the subject, its options and its materials (and for
+`checksum`, its nested verifiers), and returning
+`{ trusted: Option<Vec<u8>>, signers: Vec<String>, algorithm: Option<ChecksumAlgorithm> }`. The
+signers include those of nested verifiers.
 `verify_subject` runs every verifier in order, fails on the first error, and sets `lock_algorithm`
 from the first checksum result whose `algorithm` is sha256 or sha512, else sha256.
 
@@ -811,3 +820,19 @@ Per-step checks cover unit and offline integration tests. Beyond those:
 - **Declined**: with `expiry` set to `now` or `when-signed`, the expiration of a key's self-signature
   is ignored; only the key's own expiration counts. The user accepted this as a known limit: it's
   rare, and both settings are opt-in.
+
+### Round 2
+
+- **Fixed**: a checksum file with entries that have names and a single `Get-FileHash` block accepted
+  the hash of that block for every file. Round 1 only covered files with multiple blocks. A block is
+  now also named after its path when any other entry has a name.
+- **Fixed**: the error for a block without a key, from round 1, also failed the keyring for a separate
+  block with a key of an unsupported version, which was skipped before. It's skipped again, and now
+  also when it's a separate entry in `public_keys`.
+- **Fixed**: the steps for adding a hash algorithm left out the list that detects one by its length,
+  and a help text that names each algorithm.
+- **Fixed**: step 3 described a verifier's result with one signer, while it has a list.
+- **Declined**: lines of an algorithm that proto doesn't support, like `SHA384 (tool.tar.gz) = <hash>`,
+  don't count as entries with a name. A file with only such lines and a single `Get-FileHash` block
+  still accepts the hash of that block for every file. The user accepted this as a known limit: the
+  mix is unlikely, and only the file that the block lists would be accepted.
