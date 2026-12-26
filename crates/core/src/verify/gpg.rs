@@ -2,14 +2,15 @@ use super::verify_error::ProtoVerifyError;
 use super::{Material, Subject, SubjectData, VerifierOutcome, get_material};
 use pgp::armor::Dearmor;
 use pgp::composed::{
-    CleartextSignedMessage, Deserializable, DetachedSignature, SignedPublicKey, SignedPublicSubKey,
+    CleartextSignedMessage, Deserializable, DetachedSignature, PacketBodyReader, SignedPublicKey,
+    SignedPublicSubKey,
 };
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::errors::Error;
-use pgp::packet::{PacketParser, PublicKey, Signature, SignatureType, SubpacketData};
+use pgp::packet::{Packet, PacketHeader, PublicKey, Signature, SignatureType, SubpacketData};
 use pgp::types::{ExpirationDuration, Fingerprint, KeyDetails, KeyVersion, Tag, Timestamp};
 use proto_pdk_api::{GpgExpiry, GpgSignatureFormat, GpgVerifier};
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::debug;
 
@@ -65,24 +66,97 @@ fn split_armor_blocks<'a>(
     Ok(blocks)
 }
 
-/// Return true if an armored block has a public key, even if our parser doesn't support it.
-fn has_public_key_packet(block: &str) -> Result<bool, Error> {
-    let mut packets = PacketParser::new(BufReader::new(Dearmor::new(block.as_bytes())));
-
-    while let Some(packet) = packets.next_ref() {
-        let packet = packet?;
-
-        if packet.packet_header().tag() == Tag::PublicKey {
-            return Ok(true);
-        }
-
-        // The next packet starts after the contents of this one
-        packet.skip()?;
-    }
-
-    Ok(false)
+/// A packet that may not be valid, or supported by our parser.
+struct RawPacket {
+    header: PacketHeader,
+    body: Vec<u8>,
 }
 
+impl RawPacket {
+    fn is_public_key(&self) -> bool {
+        self.header.tag() == Tag::PublicKey
+    }
+
+    /// Whether our parser doesn't support the version, when it's a key.
+    fn has_unsupported_key_version(&self) -> bool {
+        self.body.first().is_some_and(|version| {
+            matches!(
+                KeyVersion::from(*version),
+                KeyVersion::V5 | KeyVersion::Other(_)
+            )
+        })
+    }
+}
+
+/// Split an armored block into its packets, without parsing their contents.
+fn split_packets(block: &str) -> Result<Vec<RawPacket>, Error> {
+    let mut contents = vec![];
+    Dearmor::new(block.as_bytes()).read_to_end(&mut contents)?;
+
+    let mut remaining = contents.as_slice();
+    let mut packets = vec![];
+
+    while !remaining.is_empty() {
+        let header = PacketHeader::try_from_reader(&mut remaining)?;
+        let mut reader = PacketBodyReader::new(header, remaining)?;
+        let mut body = vec![];
+
+        // Errors when the packet is cut short
+        reader.read_to_end(&mut body)?;
+        remaining = reader.into_inner()?;
+
+        // These must be ignored, wherever they are
+        if !matches!(header.tag(), Tag::Marker | Tag::Padding) {
+            packets.push(RawPacket { header, body });
+        }
+    }
+
+    Ok(packets)
+}
+
+/// Return true if a subkey is damaged, instead of only not being supported by our parser.
+fn is_damaged_subkey(error: &Error) -> bool {
+    match error {
+        Error::InvalidPacketContent { source } => is_damaged_subkey(source),
+        // Incomplete, has trailing data, or its point isn't on the curve (the last is Ed25519)
+        Error::PacketIncomplete { .. }
+        | Error::PacketTooLarge { .. }
+        | Error::EllipticCurve { .. }
+        | Error::SignatureError { .. } => true,
+        _ => false,
+    }
+}
+
+/// Parse a primary key, and everything that follows it.
+fn parse_certificate(raw_packets: &[RawPacket]) -> Result<SignedPublicKey, Error> {
+    let mut packets = vec![];
+
+    for raw_packet in raw_packets {
+        match Packet::from_reader(raw_packet.header, raw_packet.body.as_slice()) {
+            // The other keys can still be used. With this error, our parser also skips
+            // the signatures of the subkey.
+            Err(Error::InvalidPublicSubkey { source }) if !is_damaged_subkey(&source) => {
+                debug!("Skipping GPG subkey that is not supported");
+
+                packets.push(Err(Error::InvalidPublicSubkey { source }));
+            }
+            // Ignored, as anyone can add packets, like signatures, to a key on a keyserver.
+            // When it's the primary key instead, there's no key left below, which is an error.
+            Err(Error::PacketIncomplete { .. }) => {}
+            Err(Error::InvalidPacketContent { source })
+                if matches!(*source, Error::Unsupported { .. }) => {}
+            packet => packets.push(Ok(packet?)),
+        }
+    }
+
+    // There's never more than one key
+    SignedPublicKey::from_packets(packets.into_iter().peekable())
+        .next()
+        .unwrap_or(Err(Error::NoMatchingPacket { backtrace: None }))
+}
+
+/// Parse every key that has a supported version. Our parser silently drops what it can't read,
+/// including damaged keys, so split the blocks into keys and check their versions ourselves.
 fn parse_public_keys(keyring: &str) -> Result<Vec<SignedPublicKey>, ProtoVerifyError> {
     // Parser errors may contain parts of the key, so don't include them
     let handle_error = |_: Error| invalid_public_key("an armored block could not be parsed");
@@ -91,24 +165,33 @@ fn parse_public_keys(keyring: &str) -> Result<Vec<SignedPublicKey>, ProtoVerifyE
     for block in split_armor_blocks(keyring, PUBLIC_KEY_ARMOR_BEGIN, PUBLIC_KEY_ARMOR_END)
         .map_err(invalid_public_key)?
     {
-        let (keys, _) = SignedPublicKey::from_armor_many(block.as_bytes()).map_err(handle_error)?;
+        let packets = split_packets(block).map_err(handle_error)?;
 
-        let keys = keys.collect::<Result<Vec<_>, _>>().map_err(handle_error)?;
-
-        if keys.is_empty() {
-            // The parser ignores what isn't part of a key, but it may be the revocation
-            // certificate of another one, which has no effect in a block of its own
-            if !has_public_key_packet(block).map_err(handle_error)? {
+        // Other packets may be the revocation certificate of a key, which has no effect there
+        match packets.iter().position(|packet| packet.is_public_key()) {
+            Some(0) => {}
+            Some(_) => {
+                return Err(invalid_public_key(
+                    "an armored block does not start with a key",
+                ));
+            }
+            None => {
                 return Err(invalid_public_key(
                     "an armored block does not contain a key",
                 ));
             }
+        };
 
-            // It also ignores keys with a version that it doesn't support
-            debug!("Skipping armored block without a supported GPG key");
+        for certificate in packets.chunk_by(|_, next| !next.is_public_key()) {
+            if certificate[0].has_unsupported_key_version() {
+                debug!(
+                    version = certificate[0].body[0],
+                    "Skipping GPG key with an unsupported version"
+                );
+            } else {
+                public_keys.push(parse_certificate(certificate).map_err(handle_error)?);
+            }
         }
-
-        public_keys.extend(keys);
     }
 
     Ok(public_keys)
@@ -668,10 +751,11 @@ pub(super) mod tests {
         ArmorOptions, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedSecretKey,
         SubkeyParamsBuilder, SubpacketConfig,
     };
+    use pgp::crypto::ecc_curve::ECCCurve;
     use pgp::crypto::public_key::PublicKeyAlgorithm;
     use pgp::packet::{KeyFlags, PacketTrait, RevocationCode, SignatureConfig, Subpacket};
     use pgp::ser::Serialize;
-    use pgp::types::{Password, SigningKey};
+    use pgp::types::{Mpi, Password, SigningKey};
     use proto_pdk_api::Verifier;
     use rand::{SeedableRng, rngs::StdRng};
     use starbase_sandbox::create_empty_sandbox;
@@ -946,6 +1030,61 @@ pub(super) mod tests {
         packets
     }
 
+    fn create_packet(tag: Tag, body: &[u8]) -> Vec<u8> {
+        let mut packet = PacketHeader::new_fixed(tag, body.len() as u32)
+            .to_bytes()
+            .unwrap();
+
+        packet.extend(body);
+        packet
+    }
+
+    /// Return the packets of the primary key, its details, and the subkey.
+    fn split_certificate(key: &TestKey) -> [Vec<u8>; 3] {
+        [
+            create_packet(Tag::PublicKey, &key.public.primary_key.to_bytes().unwrap()),
+            key.public.details.to_bytes().unwrap(),
+            key.public.public_subkeys[0].to_bytes().unwrap(),
+        ]
+    }
+
+    /// Return the packets of a certificate, after changing the contents of its
+    /// primary key and subkey. Lengths in the packet headers are always correct.
+    fn create_changed_packets(
+        key: &TestKey,
+        change_primary_key: impl Fn(&mut Vec<u8>),
+        change_subkey: impl Fn(&mut Vec<u8>),
+    ) -> Vec<u8> {
+        let subkey = &key.public.public_subkeys[0];
+        let mut primary_body = key.public.primary_key.to_bytes().unwrap();
+        let mut subkey_body = subkey.key.to_bytes().unwrap();
+
+        change_primary_key(&mut primary_body);
+        change_subkey(&mut subkey_body);
+
+        [
+            create_packet(Tag::PublicKey, &primary_body),
+            key.public.details.to_bytes().unwrap(),
+            create_packet(Tag::PublicSubkey, &subkey_body),
+            create_packet(Tag::Signature, &subkey.signatures[0].to_bytes().unwrap()),
+        ]
+        .concat()
+    }
+
+    /// Return keyrings with both certificates, in the same block, and in their own.
+    fn create_keyrings(first: &[u8], second: &[u8]) -> Vec<Vec<String>> {
+        let [first_block, second_block] =
+            [first, second].map(|packets| armor_public_key_block(&RawPackets(packets.into())));
+
+        vec![
+            vec![armor_public_key_block(&RawPackets(
+                [first, second].concat(),
+            ))],
+            vec![format!("{first_block}\n{second_block}")],
+            vec![first_block, second_block],
+        ]
+    }
+
     fn to_binary(signature: &DetachedSignature) -> Vec<u8> {
         let mut bytes = vec![];
         signature.to_writer(&mut bytes).unwrap();
@@ -1216,40 +1355,408 @@ pub(super) mod tests {
         ));
     }
 
-    #[test]
-    fn skips_block_with_an_unsupported_key() {
-        let key = create_key(1);
-        let block = armor_public_key_block(&RawPackets(create_v5_packets(&create_key(10))));
+    fn set_v5(body: &mut [u8]) {
+        body[0] = KeyVersion::V5.into();
+    }
 
-        for keyring in [
-            format!("{}\n{block}", key.armored_public()),
-            format!("{block}\n{}", key.armored_public()),
+    #[track_caller]
+    fn assert_invalid_public_key(public_keys: Vec<String>, expected_reason: &str) {
+        let key = create_key(1);
+        let error = verify_data(
+            SubjectData::Bytes(CONTENTS.into()),
+            key.sign(CONTENTS),
+            public_keys,
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!("Invalid gpg public key: {expected_reason}.")
+        );
+    }
+
+    #[test]
+    fn skips_unsupported_key_in_any_position() {
+        let key = create_key(1);
+        let primary_only_key = create_key_with(1, |key, _| {
+            key.can_sign(true);
+        });
+        let mut primary_only = primary_only_key.public.clone();
+        primary_only.public_subkeys.clear();
+
+        let supported = [
+            (
+                key.public.to_bytes().unwrap(),
+                key.sign(CONTENTS),
+                key.subkey_fingerprint(),
+            ),
+            (
+                primary_only.to_bytes().unwrap(),
+                to_binary(&DetachedSignature::new(
+                    create_config(SignatureType::Binary, KEY_CREATED, vec![])
+                        .sign(
+                            &primary_only_key.secret.primary_key,
+                            &Password::empty(),
+                            CONTENTS,
+                        )
+                        .unwrap(),
+                )),
+                primary_only_key.fingerprint(),
+            ),
+        ];
+
+        let other_key = create_key(10);
+        let mut without_subkeys = create_key(10);
+        without_subkeys.public.public_subkeys.clear();
+
+        for unsupported in [
+            create_v5_packets(&other_key),
+            create_v5_packets(&without_subkeys),
+            create_changed_packets(&other_key, |body| set_v5(body), |body| set_v5(body)),
         ] {
+            for (packets, signature, fingerprint) in &supported {
+                for public_keys in create_keyrings(packets, &unsupported)
+                    .into_iter()
+                    .chain(create_keyrings(&unsupported, packets))
+                {
+                    assert_eq!(
+                        verify_data(SubjectData::Bytes(CONTENTS.into()), signature, public_keys)
+                            .unwrap(),
+                        [fingerprint.as_str()]
+                    );
+                }
+            }
+
+            for public_keys in create_keyrings(&unsupported, &unsupported)
+                .into_iter()
+                .chain([vec![armor_public_key_block(&RawPackets(unsupported))]])
+            {
+                assert_invalid_public_key(public_keys, "no supported keys were found");
+            }
+        }
+    }
+
+    #[test]
+    fn skips_unsupported_subkey() {
+        let key = create_key(1);
+        let other_key = create_key(10);
+        let [primary_key, details, subkey] = split_certificate(&key);
+        let unsupported_packets = create_changed_packets(&other_key, |_| {}, |body| set_v5(body));
+        let unsupported = &unsupported_packets[unsupported_packets.len() - subkey.len()..];
+        let user = key.public.details.users[0].to_bytes().unwrap();
+
+        for packets in [
+            [&primary_key[..], &details, &subkey, unsupported].concat(),
+            [&primary_key[..], &details, unsupported, &subkey].concat(),
+            // Our parser stops at a user ID that's after a subkey
+            [&primary_key[..], &details, &subkey, &user, unsupported].concat(),
+        ] {
+            // Its signatures are not attached to what comes before it
+            let public_keys =
+                parse_public_keys(&armor_public_key_block(&RawPackets(packets.clone()))).unwrap();
+
+            assert_eq!(public_keys[0].details, key.public.details);
+            assert_eq!(public_keys[0].public_subkeys, key.public.public_subkeys);
+
             assert_eq!(
-                verify(key.sign(CONTENTS), keyring).unwrap(),
+                verify(
+                    key.sign(CONTENTS),
+                    armor_public_key_block(&RawPackets(packets))
+                )
+                .unwrap(),
                 [key.subkey_fingerprint()]
             );
         }
+    }
 
-        for public_keys in [
-            vec![key.armored_public(), block.clone()],
-            vec![block.clone(), key.armored_public()],
+    #[test]
+    fn skips_subkey_that_cannot_be_parsed() {
+        let key = create_key_with(1, |key, _| {
+            key.key_type(KeyType::ECDSA(ECCCurve::Secp256k1))
+                .can_sign(true);
+        });
+        let signature = DetachedSignature::sign_binary_data(
+            &mut StdRng::seed_from_u64(100),
+            &key.secret.primary_key,
+            &Password::empty(),
+            HashAlgorithm::Sha256,
+            CONTENTS,
+        )
+        .unwrap();
+
+        let create_body = |version: KeyVersion, algorithm: PublicKeyAlgorithm, params: &[&[u8]]| {
+            let mut body = vec![version.into(), 0, 0, 0, 1];
+
+            // Days until it expires
+            if version == KeyVersion::V3 {
+                body.extend([0, 0]);
+            }
+
+            body.push(algorithm.into());
+            body.extend(params.concat());
+            body
+        };
+        let create_ec_body = |algorithm, curve: ECCCurve, point: &[u8], kdf: &[u8]| {
+            let oid = curve.oid();
+
+            create_body(
+                KeyVersion::V4,
+                algorithm,
+                &[
+                    &[oid.len() as u8],
+                    &oid,
+                    &Mpi::from_slice(point).to_bytes().unwrap(),
+                    kdf,
+                ],
+            )
+        };
+        let [large, small] = [vec![0xFF; 2048], vec![1, 0, 1]]
+            .map(|value| Mpi::from_slice(&value).to_bytes().unwrap());
+        let point = [vec![4], vec![1; 64]].concat();
+        let compressed_point = [vec![2], vec![1; 32]].concat();
+        let kdf = [3, 1, 8, 7];
+
+        for body in [
+            // For encryption, next to a primary key with the same curve
+            create_ec_body(PublicKeyAlgorithm::ECDH, ECCCurve::Secp256k1, &point, &kdf),
+            // For forwarding emails
+            create_ec_body(
+                PublicKeyAlgorithm::ECDH,
+                ECCCurve::Curve25519Legacy,
+                &[vec![0x40], vec![1; 32]].concat(),
+                &[&[23, 0xFF, 8, 7][..], &[1; 20]].concat(),
+            ),
+            create_ec_body(
+                PublicKeyAlgorithm::ECDH,
+                ECCCurve::P256,
+                &compressed_point,
+                &kdf,
+            ),
+            create_ec_body(
+                PublicKeyAlgorithm::ECDSA,
+                ECCCurve::P256,
+                &compressed_point,
+                &[],
+            ),
+            // Larger than what is supported
+            create_body(KeyVersion::V4, PublicKeyAlgorithm::RSA, &[&large, &small]),
+            // Only RSA is supported for this version
+            create_body(
+                KeyVersion::V3,
+                PublicKeyAlgorithm::ElgamalEncrypt,
+                &[&large, &small, &small],
+            ),
+            create_body(KeyVersion::V5, PublicKeyAlgorithm::RSA, &[&large, &small]),
+        ] {
+            let change_subkey = |subkey: &mut Vec<u8>| *subkey = body.clone();
+
+            let block = armor_public_key_block(&RawPackets(create_changed_packets(
+                &key,
+                |_| {},
+                change_subkey,
+            )));
+
+            assert!(
+                parse_public_keys(&block).unwrap()[0]
+                    .public_subkeys
+                    .is_empty()
+            );
+            assert_eq!(
+                verify(to_binary(&signature), block).unwrap(),
+                [key.fingerprint()]
+            );
+        }
+    }
+
+    #[test]
+    fn errors_for_damaged_key() {
+        let good = create_key(1).public.to_bytes().unwrap();
+        let key = create_key_with(10, |key, subkey| {
+            key.key_type(KeyType::ECDSA(ECCCurve::P256));
+            subkey.key_type(KeyType::ECDSA(ECCCurve::P256));
+        });
+        let ed25519_key = create_key(20);
+        let keep = |_: &mut Vec<u8>| {};
+        let truncate = |body: &mut Vec<u8>| {
+            body.pop();
+        };
+        let clear = |body: &mut Vec<u8>| body.clear();
+        let extend = |body: &mut Vec<u8>| body.push(0);
+        let move_off_curve = |body: &mut Vec<u8>| *body.last_mut().unwrap() ^= 1;
+        // Our parser reports this as unsupported, but the version is supported
+        let compress_point = |body: &mut Vec<u8>| {
+            let index = body.len() - 65;
+
+            assert_eq!(body[index], 4);
+            body[index] = 2;
+        };
+        let replace_ed25519_point = |body: &mut Vec<u8>| {
+            let index = body.len() - 32;
+
+            body[index..].fill(0);
+            body[index] = 2;
+        };
+
+        for damaged in [
+            create_changed_packets(&key, truncate, keep),
+            create_changed_packets(&key, clear, keep),
+            create_changed_packets(&key, extend, keep),
+            create_changed_packets(&key, move_off_curve, keep),
+            create_changed_packets(&key, compress_point, keep),
+            create_changed_packets(&key, keep, truncate),
+            create_changed_packets(&key, keep, clear),
+            create_changed_packets(&key, keep, extend),
+            create_changed_packets(&key, keep, move_off_curve),
+            create_changed_packets(&ed25519_key, replace_ed25519_point, keep),
+            create_changed_packets(&ed25519_key, keep, replace_ed25519_point),
+        ] {
+            for public_keys in create_keyrings(&good, &damaged)
+                .into_iter()
+                .chain(create_keyrings(&damaged, &good))
+                .chain([vec![armor_public_key_block(&RawPackets(damaged))]])
+            {
+                assert_invalid_public_key(public_keys, "an armored block could not be parsed");
+            }
+        }
+    }
+
+    #[test]
+    fn errors_for_packets_before_a_key() {
+        let key = create_key(1);
+        let packets = key.public.to_bytes().unwrap();
+        let revocation = key.sign_primary_key(create_config(
+            SignatureType::KeyRevocation,
+            KEY_CREATED,
+            vec![],
+        ));
+
+        for other in [
+            DetachedSignature::new(revocation).to_bytes().unwrap(),
+            key.public.details.users[0].to_bytes().unwrap(),
+            create_packet(Tag::Trust, b"test"),
+        ] {
+            assert_invalid_public_key(
+                vec![armor_public_key_block(&RawPackets(
+                    [&other[..], &packets].concat(),
+                ))],
+                "an armored block does not start with a key",
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_other_packets_of_a_key() {
+        let key = create_key(1);
+        let marker = create_packet(Tag::Marker, b"PGP");
+        let padding = create_packet(Tag::Padding, b"test");
+        let [primary_key, details, subkey] = split_certificate(&key);
+
+        let mut signature = key.public.details.users[0].signatures[0]
+            .to_bytes()
+            .unwrap();
+        signature.truncate(10);
+
+        let with_packet = |tag, body: &[u8]| {
+            [
+                &primary_key[..],
+                &details,
+                &create_packet(tag, body),
+                &subkey,
+            ]
+            .concat()
+        };
+
+        for packets in [
+            // Anywhere, even before the key
+            [&marker[..], &padding, &primary_key, &details, &subkey].concat(),
+            [
+                &primary_key[..],
+                &marker,
+                &details,
+                &padding,
+                &subkey,
+                &marker,
+            ]
+            .concat(),
+            // Unknown version or type
+            with_packet(Tag::Signature, &[100, 1, 2, 3]),
+            with_packet(Tag::UserAttribute, &[2, 100, 1]),
+            // Incomplete
+            with_packet(Tag::Signature, &signature),
+            with_packet(Tag::UserAttribute, &[100, 1, 16, 0, 1, 1]),
+            // Not critical
+            with_packet(Tag::from(40), b"test"),
+            with_packet(Tag::from(60), b"test"),
         ] {
             assert_eq!(
-                verify_data(
-                    SubjectData::Bytes(CONTENTS.into()),
+                verify(
                     key.sign(CONTENTS),
-                    public_keys
+                    armor_public_key_block(&RawPackets(packets))
                 )
                 .unwrap(),
                 [key.subkey_fingerprint()]
             );
         }
 
-        assert_eq!(
-            verify(key.sign(CONTENTS), block).unwrap_err().to_string(),
-            "Invalid gpg public key: no supported keys were found."
+        assert_invalid_public_key(
+            vec![armor_public_key_block(&RawPackets(
+                [&marker[..], &padding].concat(),
+            ))],
+            "an armored block does not contain a key",
         );
+
+        // Must be an error when it's unknown
+        assert_invalid_public_key(
+            vec![armor_public_key_block(&RawPackets(with_packet(
+                Tag::from(22),
+                b"test",
+            )))],
+            "an armored block could not be parsed",
+        );
+    }
+
+    #[test]
+    fn errors_for_truncated_key() {
+        let key = create_key(1);
+        let good = create_key(10).public.to_bytes().unwrap();
+        let packets = key.public.to_bytes().unwrap();
+
+        // It's not possible to tell that whole packets are missing
+        let mut packet_ends = vec![];
+
+        for len in [
+            key.public.primary_key.write_len_with_header(),
+            key.public.details.users[0].id.write_len_with_header(),
+            key.public.details.users[0].signatures[0].write_len_with_header(),
+            key.public.public_subkeys[0].key.write_len_with_header(),
+        ] {
+            packet_ends.push(packet_ends.last().unwrap_or(&0) + len);
+        }
+
+        for len in 0..packets.len() {
+            for start in [&[][..], &good] {
+                let block = armor_public_key_block(&RawPackets([start, &packets[..len]].concat()));
+
+                assert_eq!(
+                    parse_public_keys(&block).is_ok(),
+                    packet_ends.contains(&len) || (len == 0 && !start.is_empty()),
+                    "{len}"
+                );
+            }
+        }
+
+        // And of the armor, with or without its footer
+        let block = key.armored_public();
+        let block = block.trim_end();
+
+        for len in 0..block.len() {
+            assert!(
+                len == 0 || parse_public_keys(&block[..len]).is_err(),
+                "{len}"
+            );
+
+            let _ = parse_public_keys(&format!("{}\n{PUBLIC_KEY_ARMOR_END}", &block[..len]));
+        }
     }
 
     #[test]

@@ -157,10 +157,16 @@ in the record, and B5 asks for expired keys to be rejected.
   files. It used to receive the public key, which said nothing about the download.
 - **Empty hashes are an error**: a checksum like `sha256:` used to parse, and two of them were equal,
   so a native install could match a lock record without either having a hash.
-- **Key blocks**: an armored block in `public_keys` that has no key is an error, as it may be a
-  revocation certificate, which has no effect there. A key with a version that the `pgp` crate
-  doesn't support is skipped instead, whether it's in its own block or entry or not, and it's an
-  error when no other key is left.
+- **Key blocks**: the `pgp` crate silently drops packets that it can't read, so proto splits each
+  armored block in `public_keys` into certificates itself, and looks at the version of each primary
+  key first. A key with an unsupported version is skipped, and it's an error when no other key is
+  left. Any other primary key that can't be read is an error, and so is a damaged subkey. Anything
+  before the first key of a block is also an error, as it may be a revocation certificate, which has
+  no effect there. After the primary key, what the crate doesn't support or is incomplete is skipped,
+  so that the key stays usable: a kind of subkey, like the secp256k1 encryption subkeys that GnuPG
+  creates, or a signature that someone added on a keyserver. Other packets that can't be read, like
+  a malformed signature or an unknown critical packet, are errors. Marker and padding packets are
+  ignored anywhere.
 - **Mismatch error code**: a wrong hash is now `proto::verify::mismatched_hash`. The previous
   `proto::install::invalid_checksum` remains for a plugin's `verify_checksum` function.
 
@@ -418,12 +424,13 @@ from the first checksum result whose `algorithm` is sha256 or sha512, else sha25
   After the signature verifies, read the trusted comment: unless `ignore_file_name`, a `file:`
   field must equal `file_name`, or the subject's name. A comment without that field passes.
 - **gpg (detached).** Port key and signature parsing from
-  `crates/core/src/checksum/gpg.rs:14-128`. A block that fails to parse is still an error. A
+  `crates/core/src/checksum/gpg.rs:14-128`, except for how blocks are split into keys, which the
+  "Key blocks" decision covers. A block that fails to parse is still an error. A
   certificate that fails `verify_bindings` is skipped with a `debug` log of the reason, instead of
   failing the keyring. For each signature, the candidates are the keys and subkeys matching its
   `issuer_fingerprint()` or `issuer_key_id()`, or every key when it has neither. Call
   `Signature::verify` with a reader over the subject. It passes when one signature verifies under
-  one candidate, and `signer` is that key's fingerprint. Policy options come in step 4.
+  one candidate, and `signers` is that key's fingerprint. Policy options come in step 4.
 
 The cleartext format returns a "not supported" error until step 4.
 
@@ -432,7 +439,7 @@ legacy and a prehashed signature over `test`, with `file:test` in the trusted co
 as constants. Add a Minisign 2 pair the same way if that crate's tests have one.
 
 **Verify:** `cargo nextest run -p proto_core verify`. Port the GPG tests from
-`crates/core/src/checksum/gpg.rs:171-499`, asserting `signer` where they asserted a fingerprint.
+`crates/core/src/checksum/gpg.rs:171-499`, asserting `signers` where they asserted a fingerprint.
 Drop `records_signer_fingerprint_and_artifact_sha256`, which tests the removed record form. Keep
 `rejects_keyring_with_a_malformed_block` as an error. Add: minisign success, tampered file, wrong
 key, second of two keys, a key of the other algorithm listed first, legacy signature with and
@@ -836,3 +843,20 @@ Per-step checks cover unit and offline integration tests. Beyond those:
   don't count as entries with a name. A file with only such lines and a single `Get-FileHash` block
   still accepts the hash of that block for every file. The user accepted this as a known limit: the
   mix is unlikely, and only the file that the block lists would be accepted.
+
+### Round 3
+
+- **Fixed**: a key with an unsupported version still failed the keyring when its subkeys were also
+  unsupported, and a damaged key next to a good one was skipped as if it were unsupported. Both came
+  from guessing what the `pgp` crate had dropped. As every round found a problem here, the user
+  approved reading key blocks differently, instead of another patch. See the "Key blocks" decision.
+- **Fixed**: step 3 still mentioned a single `signer` in two places.
+- **Fixed**: a review of that change found that a subkey that should be skipped was an error after a
+  misplaced user ID, and that no test checked that the signatures of a skipped subkey are skipped too.
+- **Declined**: a subkey on a curve that the `pgp` crate doesn't support can look damaged, which is an
+  error, although it's intact. Seen with version 6 ECDSA subkeys, and with version 4 subkeys whose key
+  isn't in the usual format. The user left it as a known limit, because such keys are very rare and the
+  failure is a clear error.
+
+The review ended here. The third code review found nothing else, and the review of the new key block
+reading left nothing open.

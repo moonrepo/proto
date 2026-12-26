@@ -65,7 +65,7 @@
 
 - **Checksums**
   - Fixed a GPG key being rejected when it's also signed by other people's keys, which is common for keys from a keyserver.
-  - Fixed one GPG key with an invalid self-signature failing the verification when a plugin provides multiple keys. It's now skipped, and the other keys are still tried. A key that can't be parsed is still an error, and so is an armored block without a key, like a separate revocation certificate. A key of an unsupported version is skipped, unless there are no other keys.
+  - Fixed one GPG key with an invalid self-signature failing the verification when a plugin provides multiple keys. It's now skipped, and the other keys are still tried. A damaged key or subkey is an error, and so is an armored block that doesn't start with a key, like a separate revocation certificate. A key with an unsupported version is skipped, unless there are no other keys.
   - Fixed a checksum file whose algorithm can't be detected failing the install before the plugin's `verify_checksum` function was called.
   - Fixed Minisign verification reading the entire download into memory. This is now only required for legacy signatures, which must be allowed with `allow_legacy`.
   - Fixed hashing and verifying a download blocking a thread that's shared with other installs. It now runs on a background thread.
