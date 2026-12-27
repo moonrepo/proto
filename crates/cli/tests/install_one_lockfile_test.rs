@@ -504,7 +504,7 @@ checksum = "sha256:invalid"
             let checksum = records[0].checksum.as_ref().unwrap();
 
             assert_eq!(checksum.algo, ChecksumAlgorithm::Sha256);
-            assert_ne!(checksum.hash.as_ref().unwrap(), "invalid");
+            assert_ne!(checksum.hash, "invalid");
         }
 
         #[test]
@@ -837,20 +837,14 @@ checksum = "sha256:invalid"
 
             assert_eq!(records.len(), 1);
             assert_record!(records[0], "5.10.0");
-            assert_ne!(
-                records[0].checksum.as_ref().unwrap().hash.as_ref().unwrap(),
-                "invalid"
-            );
+            assert_ne!(records[0].checksum.as_ref().unwrap().hash, "invalid");
 
             // While the base lockfile is untouched
             let lockfile = ProtoLock::load(sandbox.path().join(".protolock")).unwrap();
             let records = lockfile.tools.get("protostar").unwrap();
 
             assert_eq!(records.len(), 1);
-            assert_eq!(
-                records[0].checksum.as_ref().unwrap().hash.as_ref().unwrap(),
-                "invalid"
-            );
+            assert_eq!(records[0].checksum.as_ref().unwrap().hash, "invalid");
         }
 
         #[test]

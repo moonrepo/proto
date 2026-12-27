@@ -18,7 +18,7 @@ macro_rules! assert_record {
         let checksum = $var.checksum.as_ref().unwrap();
 
         assert_eq!(checksum.algo, ChecksumAlgorithm::Sha256);
-        assert_eq!(checksum.hash.as_ref().unwrap(), $checksum);
+        assert_eq!(checksum.hash, $checksum);
     };
 }
 

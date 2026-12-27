@@ -1,6 +1,7 @@
 mod build;
 mod checksum;
 mod source;
+mod verify;
 
 use crate::shapes::*;
 use derive_setters::Setters;
@@ -13,6 +14,7 @@ use warpgate_api::*;
 pub use build::*;
 pub use checksum::*;
 pub use source::*;
+pub use verify::*;
 
 /// Enumeration of all available plugin functions that can be implemented by plugins.
 ///
@@ -116,7 +118,8 @@ pub enum PluginFunction {
     /// Verify download checksums.
     ///
     /// Provides custom checksum verification logic for downloaded tool archives
-    /// to ensure integrity.
+    /// to ensure integrity. Only called for the deprecated `checksum*` fields of
+    /// [`DownloadPrebuiltOutput`], and never when its `verify` field is set.
     ///
     /// **Input:** [`VerifyChecksumInput`] | **Output:** [`VerifyChecksumOutput`]
     VerifyChecksum,
@@ -654,20 +657,28 @@ api_struct!(
         pub archive_prefix: Option<String>,
 
         /// The checksum hash itself.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum: Option<Checksum>,
 
         /// File name of the checksum to download. If not provided,
         /// will attempt to extract it from the URL.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum_name: Option<String>,
 
         /// Public key to use for checksum verification.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum_public_key: Option<String>,
 
         /// A secure URL to download the checksum file for verification.
         /// If the tool does not support checksum verification, this setting can be omitted.
+        ///
+        /// Deprecated, use `verify` instead.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub checksum_url: Option<String>,
 
@@ -700,6 +711,14 @@ api_struct!(
         /// against its own checksum.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub variant: Option<String>,
+
+        /// Verifiers for the downloaded archive, all of which must pass. When set,
+        /// the deprecated `checksum*` fields, and the `verify_checksum` function,
+        /// are ignored. If empty, and those fields are not set, the download is
+        /// not verified.
+        #[cfg_attr(feature = "schematic", schema(nested))]
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub verify: Vec<Verifier>,
     }
 );
 
@@ -718,7 +737,7 @@ api_struct!(
 );
 
 api_struct!(
-    /// Output returned by the `verify_checksum` function.
+    /// Input passed to the `verify_checksum` function.
     pub struct VerifyChecksumInput {
         /// Current tool context.
         pub context: PluginContext,
@@ -726,9 +745,10 @@ api_struct!(
         /// Virtual path to the checksum file.
         pub checksum_file: VirtualPath,
 
-        /// A checksum of the downloaded file. The type of hash
-        /// is derived from the checksum file's extension, otherwise
-        /// it defaults to SHA256.
+        /// A checksum of the downloaded file. Uses the algorithm of the inline
+        /// checksum, otherwise it's detected from the name of the checksum file,
+        /// or the hashes within it. Defaults to SHA256 if it can't be detected,
+        /// and for signature files.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub download_checksum: Option<Checksum>,
 

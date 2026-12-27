@@ -29,6 +29,7 @@ extism = { workspace = true }
 dotenv-ng = { version = "1.0.0", default-features = false }
 indexmap = { workspace = true }
 iocraft = { workspace = true }
+md-5 = "0.11.0"
 miette = { workspace = true }
 minisign-verify = "0.3.2"
 oci-client = { workspace = true }
@@ -50,6 +51,7 @@ schematic = { workspace = true, features = [
 ] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha1 = "0.11.0"
 shell-words = { workspace = true }
 starbase_archive = { workspace = true }
 starbase_console = { workspace = true, features = ["serde", "ui"] }

@@ -3,7 +3,7 @@ use crate::id::Id;
 use crate::tool_context::ToolContext;
 use proto_pdk_api::{Checksum, ToolLockOptions};
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use starbase_utils::fs;
 use starbase_utils::toml::{self, TomlError};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,26 @@ use tracing::{debug, instrument};
 use version_spec::{UnresolvedVersionSpec, VersionSpec};
 
 pub const PROTO_LOCK_NAME: &str = ".protolock";
+
+/// Older versions of proto recorded the public key of signed downloads, which says
+/// nothing about the download, so load those as if there's no checksum. Every other
+/// value that can't be parsed is an error, so that a check is never silently skipped.
+fn deserialize_checksum<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Checksum>, D::Error> {
+    let Some(value) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+
+    // By prefix, as `Checksum` doesn't support these
+    if value.starts_with("gpg:") || value.starts_with("minisign:") {
+        debug!("Ignoring a lock record checksum that is a public key");
+
+        return Ok(None);
+    }
+
+    Checksum::try_from(value).map(Some).map_err(Error::custom)
+}
 
 /// Return the libc to record in the lockfile for the provided platform. A libc
 /// is only recorded for Linux, as it's the only operating system where artifacts
@@ -51,7 +71,10 @@ pub struct LockRecord {
     pub version: Option<VersionSpec>,
 
     // Build from source and native installs may not have a checksum
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        deserialize_with = "deserialize_checksum",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub checksum: Option<Checksum>,
 
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,3 +1,4 @@
+use serde::de::{IntoDeserializer, value};
 use serde::{Deserialize, Serialize};
 use std::fmt::{self, Debug};
 use std::str::FromStr;
@@ -9,18 +10,74 @@ pub enum ChecksumError {
     #[error("Checksum algorithm is not defined.")]
     MissingAlgorithm,
 
+    #[error("Checksum hash for algorithm {kind} is empty.")]
+    MissingHash { kind: ChecksumAlgorithm },
+
     #[error("Unknown or unsupported checksum algorithm {kind}.")]
     UnsupportedAlgorithm { kind: String },
 }
 
 /// Supported checksum algorithms.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+// Keep in order from the weakest to the strongest, as this is what `Ord` compares
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[cfg_attr(feature = "schematic", derive(schematic::Schematic))]
 #[serde(rename_all = "lowercase")]
 pub enum ChecksumAlgorithm {
-    Gpg,
-    Minisign,
+    Md5,
+    Sha1,
     Sha256,
     Sha512,
+}
+
+impl ChecksumAlgorithm {
+    /// Length of a hash, as a hexadecimal string.
+    pub fn hash_len(&self) -> usize {
+        match self {
+            Self::Md5 => 32,
+            Self::Sha1 => 40,
+            Self::Sha256 => 64,
+            Self::Sha512 => 128,
+        }
+    }
+
+    /// Whether the value is a hexadecimal string with the length of a hash.
+    /// Algorithms may share a length, so it can be valid for multiple.
+    pub fn is_valid_hash(&self, value: &str) -> bool {
+        value.len() == self.hash_len() && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+
+    /// Whether the algorithm is a hash that is not collision resistant.
+    pub fn is_weak(&self) -> bool {
+        matches!(self, Self::Md5 | Self::Sha1)
+    }
+
+    /// Whether downloads are locked with the algorithm when it's what verified them.
+    /// Otherwise they're locked with SHA-256. An older proto fails to load a lockfile with
+    /// an algorithm that it doesn't know, so only list one that has been supported for long.
+    pub fn locks_downloads(&self) -> bool {
+        matches!(self, Self::Sha256 | Self::Sha512)
+    }
+}
+
+impl fmt::Display for ChecksumAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Writes the name of the variant
+        self.serialize(f)
+    }
+}
+
+impl FromStr for ChecksumAlgorithm {
+    type Err = ChecksumError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        // Uses the same names as when formatting, so that a checksum that
+        // was written to a lockfile can always be read again
+        Self::deserialize(value.into_deserializer()).map_err(|_: value::Error| {
+            ChecksumError::UnsupportedAlgorithm {
+                kind: value.to_owned(),
+            }
+        })
+    }
 }
 
 /// Represents a checksum for a specific algorithm.
@@ -30,54 +87,36 @@ pub struct Checksum {
     /// Algorithm.
     pub algo: ChecksumAlgorithm,
 
-    /// Public key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-
     /// File hash.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hash: Option<String>,
+    pub hash: String,
 }
 
 impl Checksum {
-    pub fn gpg(key: String) -> Self {
+    pub fn md5(hash: String) -> Self {
         Self {
-            algo: ChecksumAlgorithm::Gpg,
-            key: Some(key),
-            hash: None,
+            algo: ChecksumAlgorithm::Md5,
+            hash,
         }
     }
 
-    /// Create a compact record of a successfully verified GPG signature.
-    pub fn gpg_verified(fingerprint: String, sha256: String) -> Self {
+    pub fn sha1(hash: String) -> Self {
         Self {
-            algo: ChecksumAlgorithm::Gpg,
-            key: Some(fingerprint),
-            hash: Some(sha256),
-        }
-    }
-
-    pub fn minisign(key: String) -> Self {
-        Self {
-            algo: ChecksumAlgorithm::Minisign,
-            key: Some(key),
-            hash: None,
+            algo: ChecksumAlgorithm::Sha1,
+            hash,
         }
     }
 
     pub fn sha256(hash: String) -> Self {
         Self {
             algo: ChecksumAlgorithm::Sha256,
-            key: None,
-            hash: Some(hash),
+            hash,
         }
     }
 
     pub fn sha512(hash: String) -> Self {
         Self {
             algo: ChecksumAlgorithm::Sha512,
-            key: None,
-            hash: Some(hash),
+            hash,
         }
     }
 }
@@ -87,39 +126,28 @@ impl FromStr for Checksum {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         if !value.contains(':') {
-            if value.len() == 64 {
+            if value.len() == ChecksumAlgorithm::Sha256.hash_len() {
                 return Ok(Self::sha256(value.to_owned()));
-            } else if value.len() == 128 {
+            } else if value.len() == ChecksumAlgorithm::Sha512.hash_len() {
                 return Ok(Self::sha512(value.to_owned()));
             }
         }
 
-        match value.split_once(':') {
-            Some((tag, hash)) => match tag {
-                "gpg" => {
-                    if let Some((fingerprint, sha256)) = hash.split_once(":sha256:")
-                        && matches!(fingerprint.len(), 32 | 40 | 64)
-                        && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
-                        && sha256.len() == 64
-                        && sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    {
-                        Ok(Self::gpg_verified(
-                            fingerprint.to_owned(),
-                            sha256.to_owned(),
-                        ))
-                    } else {
-                        Ok(Self::gpg(hash.to_owned()))
-                    }
-                }
-                "minisign" => Ok(Self::minisign(hash.to_owned())),
-                "sha256" => Ok(Self::sha256(hash.to_owned())),
-                "sha512" => Ok(Self::sha512(hash.to_owned())),
-                _ => Err(ChecksumError::UnsupportedAlgorithm {
-                    kind: tag.to_owned(),
-                }),
-            },
-            None => Err(ChecksumError::MissingAlgorithm),
+        let Some((tag, hash)) = value.split_once(':') else {
+            return Err(ChecksumError::MissingAlgorithm);
+        };
+
+        let algo = tag.parse()?;
+
+        // Otherwise 2 checksums without a hash would be equal
+        if hash.trim().is_empty() {
+            return Err(ChecksumError::MissingHash { kind: algo });
         }
+
+        Ok(Self {
+            algo,
+            hash: hash.to_owned(),
+        })
     }
 }
 
@@ -133,26 +161,7 @@ impl TryFrom<String> for Checksum {
 
 impl fmt::Display for Checksum {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.algo {
-            ChecksumAlgorithm::Gpg => {
-                write!(f, "gpg:{}", self.key.as_deref().unwrap_or_default())?;
-
-                if let Some(hash) = &self.hash {
-                    write!(f, ":sha256:{hash}")?;
-                }
-
-                Ok(())
-            }
-            ChecksumAlgorithm::Minisign => {
-                write!(f, "minisign:{}", self.key.as_deref().unwrap_or_default())
-            }
-            ChecksumAlgorithm::Sha256 => {
-                write!(f, "sha256:{}", self.hash.as_deref().unwrap_or_default())
-            }
-            ChecksumAlgorithm::Sha512 => {
-                write!(f, "sha512:{}", self.hash.as_deref().unwrap_or_default())
-            }
-        }
+        write!(f, "{}:{}", self.algo, self.hash)
     }
 }
 
@@ -171,27 +180,5 @@ impl schematic::Schematic for Checksum {
 
     fn build_schema(mut schema: schematic::SchemaBuilder) -> schematic::Schema {
         schema.string_default()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_verified_gpg_checksum() {
-        let fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567";
-        let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        let checksum = Checksum::gpg_verified(fingerprint.into(), hash.into());
-
-        assert_eq!(checksum.to_string().parse::<Checksum>().unwrap(), checksum);
-    }
-
-    #[test]
-    fn preserves_armored_gpg_public_key() {
-        let key = "-----BEGIN PGP PUBLIC KEY BLOCK-----\ncomment:sha256:not-a-hash\n-----END PGP PUBLIC KEY BLOCK-----";
-        let checksum = Checksum::gpg(key.into());
-
-        assert_eq!(checksum.to_string().parse::<Checksum>().unwrap(), checksum);
     }
 }
