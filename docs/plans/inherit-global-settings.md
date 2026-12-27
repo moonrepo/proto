@@ -1,6 +1,6 @@
 # Inherit global settings in `upwards` config mode
 
-**Status:** Based on `91642fe29` · Implementing since `91642fe29` · 3 of 4 steps done
+**Status:** Based on `91642fe29` · Implementing since `91642fe29` · 4 of 4 steps done
 
 ## Goal
 
@@ -159,7 +159,7 @@ globally installs `moonbase` and not `moonstone`, and so does a requirement that
 **Verify:** `cargo nextest run -p proto_cli --features proto_cli/test-plugins --test install_all_test`,
 and `proto diagnose --config-mode upwards` doesn't warn about the second case.
 
-### 4. Command tests and changelog
+### 4. Command tests and changelog (Done)
 
 **Files:** `crates/cli/tests/activate_test.rs`, `crates/cli/tests/status_test.rs`, `CHANGELOG.md`
 
