@@ -1,6 +1,6 @@
 # Inherit global settings in `upwards` config mode
 
-**Status:** Based on `91642fe29` · Implementing since `91642fe29` · 1 of 4 steps done
+**Status:** Based on `91642fe29` · Implementing since `91642fe29` · 2 of 4 steps done
 
 ## Goal
 
@@ -108,7 +108,7 @@ global entry, so they have to go through `ProtoEnvironment`, with the existing `
 "Testing" in `docs/todo/AUDIT.md` for `WARPGATE_PLUGINS_DIR`, which these tests need when
 `CARGO_TARGET_DIR` is outside of the repository.
 
-### 2. Files that apply are listed separately from files that provide versions
+### 2. Files that apply are listed separately from files that provide versions (Done)
 
 **Files:** `crates/core/src/env.rs`, `crates/core/src/flow/detect.rs`,
 `crates/core/tests/env_test.rs`
@@ -146,8 +146,11 @@ not the tools that are installed. `InstallGraph` already ignores requirements th
 installed (`crates/cli/src/utils/install_graph.rs:84`), so nothing waits on them.
 
 `proto diagnose` warns that an install will fail when a requirement has no version. In `upwards`, that
-would now be wrong for a requirement that's pinned globally. Pass the `upwards-global` config to
-`gather_requirement_warnings` (`diagnose.rs:300`), instead of the one of the current mode.
+would now be wrong for a requirement that's pinned globally. Pass the versions of the
+`upwards-global` config to `gather_requirement_warnings` (`diagnose.rs:300`) as a second argument,
+and only use them to check whether a requirement has a version. The tools and requirements to report
+still come from the config of the current mode, as an install doesn't use the others. The unit tests
+at the end of the file call this function too.
 
 Add tests to the `requirements` module: `moonbase` pinned in the project with `moonstone` pinned
 globally installs `moonbase` and not `moonstone`, and so does a requirement that's configured with
@@ -167,6 +170,8 @@ Add a test for each effect that users notice:
   in `[tools.protostar.env]`, and check that it's exported in `upwards-global` but not in `upwards`.
 - `status` uses a global `detect-strategy = "only-prototools"`, so a tool in `.protostarrc` isn't
   listed (compare `can_include_ecosystem_config`).
+- `status` in `upwards` doesn't list a tool that's only in a `.protostarrc` in the store directory, but
+  does in `upwards-global`.
 
 Add to "Unreleased" in the changelog, under "Breaking", a **Config** entry: the `upwards` mode now
 inherits everything but versions from `~/.proto/.prototools`. Name the commands that default to it,

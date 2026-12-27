@@ -370,23 +370,35 @@ impl ProtoEnvironment {
         ProtoConfig::update_document(dir, op)
     }
 
+    /// Return the config files whose settings apply in the current config mode,
+    /// ordered by precedence. In `upwards`, this includes the global config, even
+    /// though its versions don't apply, so to read or detect versions, use
+    /// [`ProtoEnvironment::load_version_config_files`] instead.
     pub fn load_config_files(&self) -> Result<Vec<&ProtoConfigFile>, ProtoConfigError> {
         Ok(self
-            .load_file_manager()?
-            .entries
-            .iter()
-            .filter_map(|dir| {
-                if !self.config_mode.includes_global() && dir.location == PinLocation::Global
-                    || self.config_mode.only_local() && dir.path != self.working_dir
-                    || self.config_mode.only_global() && dir.path != self.store.dir
-                {
-                    None
-                } else {
-                    Some(&dir.configs)
-                }
-            })
-            .flatten()
+            .load_dir_entries()?
+            .flat_map(|dir| &dir.configs)
             .collect())
+    }
+
+    /// Return the config files whose versions apply in the current config mode,
+    /// ordered by precedence. These are also the files whose directories are
+    /// scanned for ecosystem files. For anything but versions, use
+    /// [`ProtoEnvironment::load_config_files`] instead.
+    pub fn load_version_config_files(&self) -> Result<Vec<&ProtoConfigFile>, ProtoConfigError> {
+        Ok(self
+            .load_dir_entries()?
+            .filter(|dir| self.config_mode.includes_global() || dir.location != PinLocation::Global)
+            .flat_map(|dir| &dir.configs)
+            .collect())
+    }
+
+    /// Return the directories that the current config mode is limited to.
+    fn load_dir_entries(&self) -> Result<impl Iterator<Item = &ProtoDirEntry>, ProtoConfigError> {
+        Ok(self.load_file_manager()?.entries.iter().filter(|dir| {
+            (!self.config_mode.only_local() || dir.path == self.working_dir)
+                && (!self.config_mode.only_global() || dir.path == self.store.dir)
+        }))
     }
 
     /// Return the plugin that would have been loaded for the provided tool, if

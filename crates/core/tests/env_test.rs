@@ -190,7 +190,7 @@ mod get_config_dir {
 
 mod config_mode {
     use super::*;
-    use proto_core::{Id, ToolContext};
+    use proto_core::{Id, PluginType, ProtoConfigFile, ToolContext};
     use starbase_sandbox::Sandbox;
 
     const GLOBAL: &str = r#"
@@ -251,6 +251,15 @@ telemetry = true
             .versions
             .keys()
             .map(|context| context.id.as_str())
+            .collect()
+    }
+
+    // Directories without a config have a file that doesn't exist
+    fn get_paths<'a>(sandbox: &Sandbox, files: Vec<&'a ProtoConfigFile>) -> Vec<&'a Path> {
+        files
+            .into_iter()
+            .filter(|file| file.exists)
+            .map(|file| file.path.strip_prefix(sandbox.path()).unwrap())
             .collect()
     }
 
@@ -331,6 +340,76 @@ telemetry = true
         assert!(!config.env.contains_key("USER_VAR"));
         assert!(!config.env.contains_key("LOCAL_VAR"));
         assert_eq!(get_pinned_tools(&env), ["protostar"]);
+    }
+
+    #[test]
+    fn upwards_excludes_global_file_from_version_files() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let project = Path::new(".home/project/.prototools");
+        let user = Path::new(".home/.prototools");
+        let global = Path::new(".proto/.prototools");
+
+        assert_eq!(
+            get_paths(&sandbox, env.load_config_files().unwrap()),
+            [project, user, global]
+        );
+        assert_eq!(
+            get_paths(&sandbox, env.load_version_config_files().unwrap()),
+            [project, user]
+        );
+    }
+
+    #[test]
+    fn upwards_keeps_version_file_when_working_dir_is_store() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".proto", ConfigMode::Upwards);
+
+        assert_eq!(
+            get_paths(&sandbox, env.load_version_config_files().unwrap()),
+            [Path::new(".proto/.prototools")]
+        );
+    }
+
+    #[test]
+    fn other_modes_use_same_files_for_versions() {
+        let sandbox = create_mode_sandbox();
+        let project = Path::new(".home/project/.prototools");
+        let user = Path::new(".home/.prototools");
+        let global = Path::new(".proto/.prototools");
+
+        for (mode, paths) in [
+            (ConfigMode::Local, vec![project]),
+            (ConfigMode::Global, vec![global]),
+            (ConfigMode::UpwardsGlobal, vec![project, user, global]),
+        ] {
+            let env = create_mode_env(&sandbox, ".home/project", mode);
+
+            assert_eq!(get_paths(&sandbox, env.load_config_files().unwrap()), paths);
+            assert_eq!(
+                get_paths(&sandbox, env.load_version_config_files().unwrap()),
+                paths
+            );
+        }
+    }
+
+    #[test]
+    fn upwards_returns_global_config_as_plugin_source() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let locator = &env.load_config().unwrap().plugins.tools["global-tool"];
+        let plugin = env
+            .get_trusted_plugin(
+                &ToolContext::new(Id::raw("global-tool")),
+                PluginType::Tool,
+                locator,
+            )
+            .unwrap();
+
+        assert_eq!(
+            plugin.config,
+            Some(sandbox.path().join(".proto/.prototools"))
+        );
     }
 }
 
