@@ -1,6 +1,6 @@
 # Inherit global settings in `upwards` config mode
 
-**Status:** Based on `91642fe29` · Implementing since `91642fe29` · 2 of 4 steps done
+**Status:** Based on `91642fe29` · Implementing since `91642fe29` · 3 of 4 steps done
 
 ## Goal
 
@@ -134,7 +134,7 @@ plugin that's configured there.
 `cargo nextest run -p proto_core --test env_test --test version_detector_test` and
 `cargo nextest run -p proto_cli --features proto_cli/test-plugins --test status_test --test outdated_test --test activate_test --test trust_test`
 
-### 3. `proto install` accepts global pins as requirements
+### 3. `proto install` accepts global pins as requirements (Done)
 
 **Files:** `crates/cli/src/commands/install.rs`, `crates/cli/src/commands/diagnose.rs`,
 `crates/cli/tests/install_all_test.rs`

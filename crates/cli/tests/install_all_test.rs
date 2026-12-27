@@ -217,6 +217,52 @@ requires = ["protoform"]
         }
 
         #[test]
+        fn passes_if_reqs_met_globally() {
+            let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+            let moonbase_path = sandbox.path().join(".proto/tools/moonbase/1.0.0");
+            let moonstone_path = sandbox.path().join(".proto/tools/moonstone/2.0.0");
+
+            sandbox.create_file(".prototools", r#"moonbase = "1.0.0""#);
+            sandbox.create_file(".proto/.prototools", r#"moonstone = "2.0.0""#);
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install");
+                })
+                .success();
+
+            assert!(moonbase_path.exists());
+            assert!(!moonstone_path.exists());
+        }
+
+        #[test]
+        fn passes_if_globally_configured_reqs_met_globally() {
+            let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+            let protostar_path = sandbox.path().join(".proto/tools/protostar/1.0.0");
+            let protoform_path = sandbox.path().join(".proto/tools/protoform/1.0.0");
+
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            sandbox.create_file(
+                ".proto/.prototools",
+                r#"
+protoform = "1.0.0"
+
+[tools.protostar]
+requires = ["protoform"]
+"#,
+            );
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install");
+                })
+                .success();
+
+            assert!(protostar_path.exists());
+            assert!(!protoform_path.exists());
+        }
+
+        #[test]
         fn errors_if_reqs_form_a_cycle() {
             let sandbox = create_empty_proto_sandbox_with_shared_plugins();
             sandbox.create_file(
