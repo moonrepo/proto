@@ -1441,8 +1441,9 @@ pub(super) mod tests {
         let key = create_key(1);
         let other_key = create_key(10);
         let [primary_key, details, subkey] = split_certificate(&key);
+        let [other_primary_key, other_details, _] = split_certificate(&other_key);
         let unsupported_packets = create_changed_packets(&other_key, |_| {}, |body| set_v5(body));
-        let unsupported = &unsupported_packets[unsupported_packets.len() - subkey.len()..];
+        let unsupported = &unsupported_packets[other_primary_key.len() + other_details.len()..];
         let user = key.public.details.users[0].to_bytes().unwrap();
 
         for packets in [
