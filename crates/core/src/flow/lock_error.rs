@@ -1,6 +1,7 @@
 #![allow(unused_assignments)]
 
 use crate::config_error::ProtoConfigError;
+use crate::verify::ProtoVerifyError;
 use starbase_styles::{Style, Stylize};
 use starbase_utils::fs::FsError;
 use starbase_utils::toml::TomlError;
@@ -20,6 +21,17 @@ pub enum ProtoLockError {
     #[diagnostic(transparent)]
     #[error(transparent)]
     Toml(#[from] Box<TomlError>),
+
+    #[diagnostic(code(proto::install::failed_rehash))]
+    #[error(
+        "Failed to hash {} with the algorithm of its locked checksum, so the download cannot be verified.",
+        .path.style(Style::Path),
+    )]
+    FailedRehash {
+        path: PathBuf,
+        #[source]
+        error: Box<ProtoVerifyError>,
+    },
 
     #[diagnostic(
         code(proto::lock::symlink),
@@ -145,6 +157,28 @@ pub enum ProtoLockError {
         .lockfile_libc.style(Style::Hash),
     )]
     MismatchedLibc { libc: String, lockfile_libc: String },
+}
+
+impl ProtoLockError {
+    /// Create a mismatched checksum error, which includes the URL that was
+    /// downloaded, if there is one.
+    pub(super) fn mismatched_checksum(
+        source: Option<&String>,
+        checksum: String,
+        lockfile_checksum: String,
+    ) -> Self {
+        match source {
+            Some(source) => Self::MismatchedChecksumWithSource {
+                checksum,
+                lockfile_checksum,
+                source_url: source.to_owned(),
+            },
+            None => Self::MismatchedChecksum {
+                checksum,
+                lockfile_checksum,
+            },
+        }
+    }
 }
 
 impl From<ProtoConfigError> for ProtoLockError {

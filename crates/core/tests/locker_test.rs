@@ -1,10 +1,12 @@
+use proto_core::verify::{ProtoVerifyError, hash_reader};
 use proto_core::{
     Id, LockRecord, ProtoConfig, ProtoEnvironment, ProtoLock, Tool, ToolContext, ToolSpec,
     flow::lock::{Locker, ProtoLockError},
     load_tool_from_locator,
 };
-use proto_pdk_api::Checksum;
+use proto_pdk_api::{Checksum, ChecksumAlgorithm};
 use starbase_sandbox::create_empty_sandbox;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 use system_env::{SystemArch, SystemOS, SystemPlatform};
@@ -1710,6 +1712,199 @@ mod locker {
                 .unwrap();
 
             assert!(!sandbox.path().join(".protolock").exists());
+        }
+    }
+
+    mod verify_locked_record_with {
+        use super::*;
+
+        const DOWNLOAD: &[u8] = b"download";
+
+        fn hash(content: &[u8], algorithm: ChecksumAlgorithm) -> Checksum {
+            hash_reader(content, &[algorithm]).unwrap().remove(0)
+        }
+
+        fn record(checksum: Checksum) -> LockRecord {
+            LockRecord {
+                checksum: Some(checksum),
+                ..Default::default()
+            }
+        }
+
+        // Returns the result, and the algorithms that were hashed with
+        async fn verify(
+            install: Checksum,
+            locked: Checksum,
+        ) -> (
+            Result<Option<Checksum>, ProtoLockError>,
+            Vec<ChecksumAlgorithm>,
+        ) {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "");
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+            let hashed = RefCell::new(vec![]);
+
+            let mut spec = ToolSpec::parse("20.0.0").unwrap();
+            spec.version_locked = Some(record(locked));
+
+            let result = Locker::new(&tool).verify_locked_record_with(
+                &spec,
+                &record(install),
+                Some(&|algorithm| {
+                    hashed.borrow_mut().push(algorithm);
+
+                    Ok(hash(DOWNLOAD, algorithm))
+                }),
+            );
+
+            (result, hashed.into_inner())
+        }
+
+        fn assert_mismatch(
+            result: Result<Option<Checksum>, ProtoLockError>,
+            actual: &Checksum,
+            expected: &Checksum,
+        ) {
+            match result {
+                Err(ProtoLockError::MismatchedChecksum {
+                    checksum,
+                    lockfile_checksum,
+                }) => {
+                    assert_eq!(checksum, actual.to_string());
+                    assert_eq!(lockfile_checksum, expected.to_string());
+                }
+                result => panic!("Expected a mismatch, received {result:?}"),
+            };
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn doesnt_hash_again_for_the_same_algorithm() {
+            let checksum = hash(DOWNLOAD, ChecksumAlgorithm::Sha256);
+            let other = Checksum::sha256("other".into());
+
+            let (result, hashed) = verify(checksum.clone(), checksum.clone()).await;
+
+            assert_eq!(result.unwrap(), None);
+            assert!(hashed.is_empty());
+
+            let (result, hashed) = verify(other.clone(), checksum.clone()).await;
+
+            assert_mismatch(result, &other, &checksum);
+            assert!(hashed.is_empty());
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn never_matches_an_empty_hash() {
+            let empty = Checksum::sha256("".into());
+            let (result, _) = verify(empty.clone(), empty.clone()).await;
+
+            assert_mismatch(result, &empty, &empty);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn hashes_again_with_the_locked_algorithm() {
+            for (install, locked) in [
+                (ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Sha512),
+                (ChecksumAlgorithm::Sha512, ChecksumAlgorithm::Sha256),
+            ] {
+                let install = hash(DOWNLOAD, install);
+                let expected = hash(DOWNLOAD, locked);
+                let (result, hashed) = verify(install.clone(), expected.clone()).await;
+
+                assert_eq!(result.unwrap(), Some(expected));
+                assert_eq!(hashed, vec![locked]);
+
+                // Locked for another download
+                let expected = hash(b"other", locked);
+                let (result, _) = verify(install, expected.clone()).await;
+
+                assert_mismatch(result, &hash(DOWNLOAD, locked), &expected);
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn replaces_a_weak_checksum_that_matches() {
+            for (install, locked) in [
+                (ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Md5),
+                (ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Sha1),
+                (ChecksumAlgorithm::Sha512, ChecksumAlgorithm::Md5),
+                (ChecksumAlgorithm::Sha1, ChecksumAlgorithm::Md5),
+                (ChecksumAlgorithm::Md5, ChecksumAlgorithm::Sha1),
+            ] {
+                let install = hash(DOWNLOAD, install);
+                let (result, hashed) = verify(install.clone(), hash(DOWNLOAD, locked)).await;
+
+                // The install's checksum is recorded
+                assert_eq!(result.unwrap(), None);
+                assert_eq!(hashed, vec![locked]);
+
+                // Locked for another download
+                let expected = hash(b"other", locked);
+                let (result, _) = verify(install, expected.clone()).await;
+
+                assert_mismatch(result, &hash(DOWNLOAD, locked), &expected);
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn never_replaces_a_checksum_with_a_weaker_one() {
+            for install in [
+                hash(DOWNLOAD, ChecksumAlgorithm::Md5),
+                hash(DOWNLOAD, ChecksumAlgorithm::Sha1),
+            ] {
+                for locked in [ChecksumAlgorithm::Sha256, ChecksumAlgorithm::Sha512] {
+                    let locked = hash(DOWNLOAD, locked);
+                    let (result, _) = verify(install.clone(), locked.clone()).await;
+
+                    assert_eq!(result.unwrap(), Some(locked));
+                }
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn errors_when_hashing_again_fails() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "");
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+            let mut spec = ToolSpec::parse("20.0.0").unwrap();
+            spec.version_locked = Some(record(hash(DOWNLOAD, ChecksumAlgorithm::Sha512)));
+
+            let result = Locker::new(&tool).verify_locked_record_with(
+                &spec,
+                &record(hash(DOWNLOAD, ChecksumAlgorithm::Sha256)),
+                Some(&|_| {
+                    Err(ProtoLockError::FailedRehash {
+                        path: "download".into(),
+                        error: Box::new(ProtoVerifyError::from(std::io::Error::other("failed"))),
+                    })
+                }),
+            );
+
+            assert!(matches!(result, Err(ProtoLockError::FailedRehash { .. })));
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn mismatches_different_algorithms_without_a_download() {
+            let sandbox = create_empty_sandbox();
+            sandbox.create_file(".prototools", "");
+
+            let tool = create_tool_in_sandbox(sandbox.path()).await;
+            let install = hash(DOWNLOAD, ChecksumAlgorithm::Sha256);
+
+            for locked in [ChecksumAlgorithm::Sha512, ChecksumAlgorithm::Md5] {
+                let locked = hash(DOWNLOAD, locked);
+
+                let mut spec = ToolSpec::parse("20.0.0").unwrap();
+                spec.version_locked = Some(record(locked.clone()));
+
+                let error = Locker::new(&tool)
+                    .verify_locked_record(&spec, &record(install.clone()))
+                    .unwrap_err();
+
+                assert_mismatch(Err(error), &install, &locked);
+            }
         }
     }
 

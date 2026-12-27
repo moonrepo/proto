@@ -32,6 +32,10 @@ struct WasmTestConfig {
     prebuilt_download_name: Option<String>,
     prebuilt_checksum_name: Option<String>,
     prebuilt_checksum_url: Option<String>,
+    prebuilt_checksum: Option<Checksum>,
+    prebuilt_checksum_public_key: Option<String>,
+    // Verifiers for the download, which take precedence over the checksum settings
+    prebuilt_verify: Vec<Verifier>,
     // Relative path of the primary executable within the install directory
     primary_exe: Option<String>,
     // Instructions and source returned when building from source
@@ -228,8 +232,11 @@ pub fn download_prebuilt(
         archive_prefix: config.prebuilt_archive_prefix,
         post_script: config.prebuilt_post_script.map(Into::into),
         download_name: config.prebuilt_download_name,
+        checksum: config.prebuilt_checksum,
         checksum_name: config.prebuilt_checksum_name,
+        checksum_public_key: config.prebuilt_checksum_public_key,
         checksum_url: config.prebuilt_checksum_url,
+        verify: config.prebuilt_verify,
         ..Default::default()
     }))
 }

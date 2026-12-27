@@ -20,6 +20,9 @@ const SCANNED_EXES_ID: &str = "protoscan";
 // the commands they execute while installing
 const STREAMED_COMMAND_ID: &str = "protostream";
 
+// Mimics plugins that only have a weak checksum for native installs
+const WEAK_CHECKSUM_ID: &str = "protoweak";
+
 #[plugin_fn]
 pub fn register_tool(Json(input): Json<RegisterToolInput>) -> FnResult<Json<RegisterToolOutput>> {
     initialize_tracing();
@@ -274,7 +277,11 @@ pub fn native_install(
     let hash = format!("{sha:x}");
 
     Ok(Json(NativeInstallOutput {
-        checksum: Some(Checksum::sha256(hash)),
+        checksum: Some(if id == WEAK_CHECKSUM_ID {
+            Checksum::md5(hash[..32].to_owned())
+        } else {
+            Checksum::sha256(hash)
+        }),
         installed: true,
         ..Default::default()
     }))

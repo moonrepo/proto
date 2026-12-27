@@ -1,13 +1,12 @@
 use super::build_error::ProtoBuildError;
 use super::locate_error::ProtoLocateError;
 use super::lock_error::ProtoLockError;
-use crate::checksum::ProtoChecksumError;
 use crate::config_error::ProtoConfigError;
 use crate::utils::archive::ProtoArchiveError;
 use crate::utils::process::ProtoProcessError;
+use crate::verify::ProtoVerifyError;
 use starbase_styles::{Style, Stylize, apply_style_tags};
 use starbase_utils::fs::FsError;
-use starbase_utils::hash::HashError;
 use starbase_utils::net::NetError;
 use std::path::PathBuf;
 use thiserror::Error;
@@ -26,19 +25,11 @@ pub enum ProtoInstallError {
 
     #[diagnostic(transparent)]
     #[error(transparent)]
-    Checksum(#[from] Box<ProtoChecksumError>),
-
-    #[diagnostic(transparent)]
-    #[error(transparent)]
     Config(#[from] Box<ProtoConfigError>),
 
     #[diagnostic(transparent)]
     #[error(transparent)]
     Fs(#[from] Box<FsError>),
-
-    #[diagnostic(transparent)]
-    #[error(transparent)]
-    Hash(#[from] Box<HashError>),
 
     #[diagnostic(transparent)]
     #[error(transparent)]
@@ -63,6 +54,10 @@ pub enum ProtoInstallError {
     #[diagnostic(transparent)]
     #[error(transparent)]
     Process(#[from] Box<ProtoProcessError>),
+
+    #[diagnostic(transparent)]
+    #[error(transparent)]
+    Verify(#[from] Box<ProtoVerifyError>),
 
     #[diagnostic(code(proto::install::failed))]
     #[error("Failed to install {tool}. {}", apply_style_tags(.error))]
@@ -158,12 +153,6 @@ impl From<ProtoBuildError> for ProtoInstallError {
     }
 }
 
-impl From<ProtoChecksumError> for ProtoInstallError {
-    fn from(e: ProtoChecksumError) -> ProtoInstallError {
-        ProtoInstallError::Checksum(Box::new(e))
-    }
-}
-
 impl From<WarpgateHttpClientError> for ProtoInstallError {
     fn from(e: WarpgateHttpClientError) -> ProtoInstallError {
         ProtoInstallError::HttpClient(Box::new(e))
@@ -179,12 +168,6 @@ impl From<ProtoConfigError> for ProtoInstallError {
 impl From<FsError> for ProtoInstallError {
     fn from(e: FsError) -> ProtoInstallError {
         ProtoInstallError::Fs(Box::new(e))
-    }
-}
-
-impl From<HashError> for ProtoInstallError {
-    fn from(e: HashError) -> ProtoInstallError {
-        ProtoInstallError::Hash(Box::new(e))
     }
 }
 
@@ -215,5 +198,11 @@ impl From<WarpgatePluginError> for ProtoInstallError {
 impl From<ProtoProcessError> for ProtoInstallError {
     fn from(e: ProtoProcessError) -> ProtoInstallError {
         ProtoInstallError::Process(Box::new(e))
+    }
+}
+
+impl From<ProtoVerifyError> for ProtoInstallError {
+    fn from(e: ProtoVerifyError) -> ProtoInstallError {
+        ProtoInstallError::Verify(Box::new(e))
     }
 }
