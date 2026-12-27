@@ -190,7 +190,7 @@ mod get_config_dir {
 
 mod config_mode {
     use super::*;
-    use proto_core::{Id, PluginType, ProtoConfigFile, ToolContext};
+    use proto_core::{Id, PluginType, ProtoConfigEnvOptions, ProtoConfigFile, ToolContext};
     use starbase_sandbox::Sandbox;
 
     const GLOBAL: &str = r#"
@@ -410,6 +410,91 @@ telemetry = true
             plugin.config,
             Some(sandbox.path().join(".proto/.prototools"))
         );
+    }
+
+    // The name of the environment config is longer than the name of the directory
+    #[test]
+    fn closer_env_files_override_environment_ones_of_parents() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("a/.env.production", "");
+        sandbox.create_file(
+            "a/.prototools.production",
+            "[env]\nfile = \".env.production\"\n",
+        );
+        sandbox.create_file("a/b/.env", "");
+        sandbox.create_file("a/b/.prototools", "[env]\nfile = \".env\"\n");
+
+        let mut env = create_mode_env(&sandbox, "a/b", ConfigMode::Upwards);
+        env.env_mode = Some("production".into());
+
+        assert_eq!(
+            env.load_config()
+                .unwrap()
+                .get_env_files(&ProtoConfigEnvOptions {
+                    include_shared: true,
+                    ..Default::default()
+                }),
+            [
+                &sandbox.path().join("a/.env.production"),
+                &sandbox.path().join("a/b/.env"),
+            ]
+        );
+    }
+
+    // The path of the project is shorter than the path of the store
+    #[test]
+    fn closer_env_files_override_global_ones() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(".proto/.env", "SCOPE=global");
+        sandbox.create_file(".proto/.env.tool", "SCOPE=global-tool");
+        sandbox.create_file(
+            ".proto/.prototools",
+            r#"
+[env]
+file = ".env"
+
+[tools.protostar.env]
+file = ".env.tool"
+"#,
+        );
+        sandbox.create_file("a/.env", "SCOPE=project");
+        sandbox.create_file("a/.prototools", "[env]\nfile = \".env\"\n");
+        sandbox.create_file("a/.env.dev", "SCOPE=project-dev");
+        sandbox.create_file("a/.prototools.dev", "[env]\nfile = \".env.dev\"\n");
+
+        let context = ToolContext::new(Id::raw("protostar"));
+        let options = ProtoConfigEnvOptions {
+            context: Some(&context),
+            check_process: false,
+            include_shared: true,
+        };
+
+        for mode in [ConfigMode::Upwards, ConfigMode::UpwardsGlobal] {
+            for (env_mode, scope) in [(None, "project"), (Some("dev"), "project-dev")] {
+                let mut env = create_mode_env(&sandbox, "a", mode);
+                env.env_mode = env_mode.map(String::from);
+
+                let config = env.load_config().unwrap();
+                let mut files = vec![".proto/.env", ".proto/.env.tool", "a/.env"];
+
+                if env_mode.is_some() {
+                    files.push("a/.env.dev");
+                }
+
+                assert_eq!(
+                    config
+                        .get_env_files(&options)
+                        .into_iter()
+                        .map(|file| file.strip_prefix(sandbox.path()).unwrap())
+                        .collect::<Vec<_>>(),
+                    files.iter().map(Path::new).collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    config.get_env_vars(&options).unwrap()["SCOPE"].as_deref(),
+                    Some(scope)
+                );
+            }
+        }
     }
 }
 

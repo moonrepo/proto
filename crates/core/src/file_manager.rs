@@ -269,6 +269,9 @@ pub struct ProtoFileManager {
     /// so read it with [`ProtoEnvironment::load_trust_store`](crate::ProtoEnvironment::load_trust_store).
     pub(crate) trust: TrustStore,
 
+    /// Whether the environment variables of the active config mode were set.
+    pub(crate) env_vars_setup: OnceCell<()>,
+
     all_config: Arc<OnceCell<ProtoConfig>>,
     all_config_no_global_versions: Arc<OnceCell<ProtoConfig>>,
     global_config: Arc<OnceCell<ProtoConfig>>,
@@ -430,6 +433,7 @@ impl ProtoFileManager {
         Ok(Self {
             entries,
             trust: TrustStore::default(),
+            env_vars_setup: OnceCell::new(),
             all_config: Arc::new(OnceCell::new()),
             all_config_no_global_versions: Arc::new(OnceCell::new()),
             global_config: Arc::new(OnceCell::new()),
@@ -715,6 +719,8 @@ impl ProtoFileManager {
                         config.unknown = None;
                     }
 
+                    config.rank_env_files(count);
+
                     partial.merge(context, config)?;
                     count += 1;
                 }
@@ -723,7 +729,6 @@ impl ProtoFileManager {
 
         let mut config = ProtoConfig::from_merged_partial(partial)?;
         config.inherit_builtin_plugins();
-        config.setup_env_vars();
 
         debug!("Merged {} configs", count);
 

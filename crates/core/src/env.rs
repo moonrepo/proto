@@ -269,12 +269,22 @@ impl ProtoEnvironment {
     ) -> Result<&ProtoConfig, ProtoConfigError> {
         let manager = self.load_file_manager()?;
 
-        match mode {
+        let config = match mode {
             ConfigMode::Global => manager.get_global_config(),
             ConfigMode::Local => manager.get_local_config(&self.working_dir),
             ConfigMode::Upwards => manager.get_merged_config_without_global_versions(),
             ConfigMode::UpwardsGlobal => manager.get_merged_config(),
+        }?;
+
+        // Other modes are also loaded, like to read their versions, but the
+        // variables apply to the entire process, so only set them for our own
+        if mode == self.config_mode {
+            manager
+                .env_vars_setup
+                .get_or_init(|| config.setup_env_vars());
         }
+
+        Ok(config)
     }
 
     /// Return the home directory, followed by the home directory with its
@@ -388,7 +398,9 @@ impl ProtoEnvironment {
     pub fn load_version_config_files(&self) -> Result<Vec<&ProtoConfigFile>, ProtoConfigError> {
         Ok(self
             .load_dir_entries()?
-            .filter(|dir| self.config_mode.includes_global() || dir.location != PinLocation::Global)
+            .filter(|dir| {
+                self.config_mode.includes_global_versions() || dir.location != PinLocation::Global
+            })
             .flat_map(|dir| &dir.configs)
             .collect())
     }

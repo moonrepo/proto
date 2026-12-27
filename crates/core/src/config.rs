@@ -116,6 +116,26 @@ pub struct ProtoConfig {
     pub(crate) _env_files: Vec<EnvFile>,
 }
 
+impl PartialProtoConfig {
+    /// Order the `.env` files of this config after those of every config with
+    /// a lower rank, without changing their order within this config.
+    pub(crate) fn rank_env_files(&mut self, rank: usize) {
+        let tools = self.tools.iter_mut().flatten();
+        let backends = self.backends.iter_mut().flatten();
+
+        for file in tools
+            .map(|(_, tool)| &mut tool._env_files)
+            .chain(backends.map(|(_, backend)| &mut backend._env_files))
+            .chain([&mut self._env_files])
+            .flatten()
+            .flatten()
+        {
+            // Higher than the weight of every level within a config
+            file.weight += rank * 10;
+        }
+    }
+}
+
 impl ProtoConfig {
     /// Convert a partial config, that every config file has been merged into,
     /// into a full config, by layering setting defaults under it and environment
@@ -576,7 +596,7 @@ impl ProtoConfig {
 
         let push_env_file = |env_map: Option<&mut IndexMap<String, PartialEnvVar>>,
                              file_list: &mut Option<Vec<EnvFile>>,
-                             extra_weight: usize|
+                             weight: usize|
          -> Result<(), ProtoConfigError> {
             if let Some(map) = env_map {
                 if let Some(PartialEnvVar::Value(env_file)) = map.get(ENV_FILE_KEY) {
@@ -585,7 +605,7 @@ impl ProtoConfig {
                     // could be a network share, is never accessed
                     file_list.get_or_insert(vec![]).push(EnvFile {
                         path: make_absolute(env_file, path),
-                        weight: (path.to_str().map_or(0, |p| p.len()) * 10) + extra_weight,
+                        weight,
                     });
                 }
 

@@ -237,3 +237,24 @@ Its `config` should only differ from the output of `--config-mode upwards-global
   `NODE_OPTIONS = "--foo ${NODE_OPTIONS}"`, as `${NODE_OPTIONS}` is read from the shell, where the last
   activation set it. `proto run` applies it once per process.
 - To back out, revert steps 1 and 2 together. Step 3 works without them.
+
+## Review log
+
+### Round 1
+
+- **Fixed**: A `.env` file of the global config overrode the project's when the path of the store was
+  longer than the project's, like `~/.proto` and `~/app`, as `EnvFile.weight` went by the length of
+  the config's path. `merge_configs` now ranks the files by the precedence of their configs
+  (`rank_env_files`). This also applies to `upwards-global`, and to a parent's
+  `.prototools.<env>`, which could override a child's `.prototools`.
+- **Fixed**: Merging a config exported its `[settings.offline]` for the whole process. As
+  `install_all` now also merges the `upwards-global` config, `proto install` in `local` and `global`
+  mode used offline settings from files outside the mode. `load_config_with_mode` now only exports
+  those of the environment's own mode, once, which also fixes `proto install <tool>`.
+  - `moon` calls `get_local_config` on the file manager at startup
+    (`crates/app/src/systems/startup.rs`), which no longer exports them. When it updates `proto_core`,
+    it has to call `load_config` before its first `is_offline`, or it ignores those settings.
+- **Fixed**: `ConfigMode::includes_global` was false for `upwards`, which now does include the global
+  config, so it's renamed to `includes_global_versions`.
+- **Dropped**: A global `[env]` variable overrides the same variable in a project's `.env` file. This
+  is documented: variables in the table take precedence over those from files, in every config.

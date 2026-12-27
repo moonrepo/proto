@@ -77,6 +77,10 @@
   - Fixed a checksum file whose algorithm can't be detected failing the install before the plugin's `verify_checksum` function was called.
   - Fixed Minisign verification reading the entire download into memory. This is now only required for legacy signatures, which must be allowed with `allow_legacy`.
   - Fixed hashing and verifying a download blocking a thread that's shared with other installs. It now runs on a background thread.
+- **Config**
+  - Fixed the `.env` file of a config (`file` in `[env]`) overriding the one of a closer config when the path of the closer config is shorter. For example, the global config's `.env` file won over the project's in `~/app`, as `~/.proto` is longer. The files are now ordered by the precedence of their configs.
+- **Installer**
+  - Fixed `proto install <tool>` in the `local` or `global` config mode using the `[settings.offline]` of configs outside of that mode, so it could fail with "Internet connection required".
 - **Lockfile**
   - Fixed a download being reported as a checksum mismatch when it's locked with another algorithm than the plugin uses, like after a plugin switches from sha256 to sha512. The download is now also hashed with the locked algorithm, and when it matches, the locked checksum is kept, also with `proto lock --force`. A locked md5 or sha1 checksum that matches is replaced with the stronger one, unless the lockfile is immutable. Native installs still report a mismatch, as there's no download to hash.
 
@@ -84,6 +88,9 @@
 
 - Replaced the `proto_core::checksum` module with `proto_core::verify`, and removed `Installer::verify_checksum`.
 - Replaced `ProtoInstallError::Checksum` with `ProtoInstallError::Verify`, and removed `ProtoInstallError::Hash`. Error codes that started with `proto::checksum` now start with `proto::verify`, and a checksum mismatch is now `proto::verify::mismatched_hash` instead of `proto::install::invalid_checksum`, except when reported by a plugin's `verify_checksum` function.
+- Renamed `ConfigMode::includes_global` to `includes_global_versions`, and `ProtoFileManager::get_merged_config_without_global` to `get_merged_config_without_global_versions`.
+- Updated `ProtoEnvironment::load_config_files` to include the global config in the `upwards` config mode. Use the new `load_version_config_files` to read versions.
+- The config getters of `ProtoFileManager` no longer apply `[settings.offline]` to the process. Call `ProtoEnvironment::load_config` before `is_offline`.
 
 ## 0.65.2
 
