@@ -74,11 +74,14 @@ fn spawn_echo_server() -> String {
 }
 
 fn find_api_usage_wasm() -> PathBuf {
-    let plugins_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    test_utils::find_wasm_file_with_name("proto_api_usage")
+        .or_else(|| {
+            let plugins_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
 
-    test_utils::find_target_dir(plugins_dir)
-        .map(|dir| dir.join("proto_api_usage.wasm"))
-        .filter(|file| file.exists())
+            test_utils::find_target_dir(plugins_dir)
+                .map(|dir| dir.join("proto_api_usage.wasm"))
+                .filter(|file| file.exists())
+        })
         .expect("proto_api_usage.wasm does not exist. Please build it with `just build-wasm` before running tests!")
 }
 
