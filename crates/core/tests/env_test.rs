@@ -1,4 +1,4 @@
-use proto_core::{PinLocation, ProtoEnvironment};
+use proto_core::{ConfigMode, PinLocation, ProtoEnvironment};
 use starbase_sandbox::create_empty_sandbox;
 use std::path::Path;
 
@@ -185,6 +185,152 @@ mod get_config_dir {
             env.get_config_dir(PinLocation::User).unwrap(),
             sandbox.path().join(".home")
         );
+    }
+}
+
+mod config_mode {
+    use super::*;
+    use proto_core::{Id, ToolContext};
+    use starbase_sandbox::Sandbox;
+
+    const GLOBAL: &str = r#"
+protostar = "1.0.0"
+
+[env]
+SCOPE = "global"
+GLOBAL_VAR = "global"
+
+[plugins.tools]
+global-tool = "file://./global.toml"
+
+[settings]
+auto-clean = true
+telemetry = false
+
+[shell.aliases]
+global-alias = "echo global"
+
+[tools.moonbase.aliases]
+global-alias = "2.0.0"
+"#;
+
+    // The working directory is within the home directory,
+    // so that the user config is also found
+    fn create_mode_sandbox() -> Sandbox {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(".proto/.prototools", GLOBAL);
+        sandbox.create_file(
+            ".home/.prototools",
+            "moonstone = \"3.0.0\"\n\n[env]\nUSER_VAR = \"user\"\n",
+        );
+        sandbox.create_file(
+            ".home/project/.prototools",
+            r#"
+moonbase = "2.0.0"
+
+[env]
+SCOPE = "local"
+LOCAL_VAR = "local"
+
+[settings]
+telemetry = true
+"#,
+        );
+        sandbox
+    }
+
+    fn create_mode_env(sandbox: &Sandbox, working_dir: &str, mode: ConfigMode) -> ProtoEnvironment {
+        let mut env = create_env(sandbox.path(), &sandbox.path().join(working_dir));
+        env.config_mode = mode;
+        env
+    }
+
+    fn get_pinned_tools(env: &ProtoEnvironment) -> Vec<&str> {
+        env.load_config()
+            .unwrap()
+            .versions
+            .keys()
+            .map(|context| context.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn upwards_inherits_global_config_without_versions() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let config = env.load_config().unwrap();
+
+        assert!(config.settings.auto_clean);
+        assert!(config.env.contains_key("GLOBAL_VAR"));
+        assert!(config.shell.aliases.contains_key("global-alias"));
+        assert!(config.plugins.tools.contains_key("global-tool"));
+        assert!(
+            config
+                .get_tool_config(&ToolContext::new(Id::raw("moonbase")))
+                .unwrap()
+                .aliases
+                .contains_key("global-alias")
+        );
+
+        assert_eq!(get_pinned_tools(&env), ["moonbase", "moonstone"]);
+        assert!(!config.unknown.contains_key("protostar"));
+    }
+
+    #[test]
+    fn upwards_overrides_global_config() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let config = env.load_config().unwrap();
+
+        assert!(config.settings.telemetry);
+        assert_eq!(config.env["SCOPE"].to_value().unwrap(), "local");
+    }
+
+    #[test]
+    fn upwards_keeps_versions_when_working_dir_is_store() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".proto", ConfigMode::Upwards);
+
+        assert_eq!(get_pinned_tools(&env), ["protostar"]);
+    }
+
+    #[test]
+    fn upwards_global_inherits_versions() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::UpwardsGlobal);
+        let config = env.load_config().unwrap();
+
+        assert!(config.settings.auto_clean);
+        assert_eq!(
+            get_pinned_tools(&env),
+            ["moonbase", "moonstone", "protostar"]
+        );
+    }
+
+    #[test]
+    fn local_only_uses_working_dir() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Local);
+        let config = env.load_config().unwrap();
+
+        assert!(!config.settings.auto_clean);
+        assert!(config.env.contains_key("LOCAL_VAR"));
+        assert!(!config.env.contains_key("USER_VAR"));
+        assert!(!config.env.contains_key("GLOBAL_VAR"));
+        assert_eq!(get_pinned_tools(&env), ["moonbase"]);
+    }
+
+    #[test]
+    fn global_only_uses_store_dir() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Global);
+        let config = env.load_config().unwrap();
+
+        assert!(!config.settings.telemetry);
+        assert!(config.env.contains_key("GLOBAL_VAR"));
+        assert!(!config.env.contains_key("USER_VAR"));
+        assert!(!config.env.contains_key("LOCAL_VAR"));
+        assert_eq!(get_pinned_tools(&env), ["protostar"]);
     }
 }
 

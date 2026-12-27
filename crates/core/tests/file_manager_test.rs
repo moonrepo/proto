@@ -98,7 +98,7 @@ deno = "7.8.9"
     }
 
     #[test]
-    fn merges_traversing_upwards_without_global() {
+    fn merges_traversing_upwards_without_global_versions() {
         let sandbox = create_empty_sandbox();
 
         sandbox.create_file(
@@ -129,7 +129,7 @@ bun = "1.2.3"
             None,
         )
         .unwrap();
-        let config = manager.get_merged_config_without_global().unwrap();
+        let config = manager.get_merged_config_without_global_versions().unwrap();
 
         assert_eq!(
             config.versions,

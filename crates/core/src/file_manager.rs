@@ -270,7 +270,7 @@ pub struct ProtoFileManager {
     pub(crate) trust: TrustStore,
 
     all_config: Arc<OnceCell<ProtoConfig>>,
-    all_config_no_global: Arc<OnceCell<ProtoConfig>>,
+    all_config_no_global_versions: Arc<OnceCell<ProtoConfig>>,
     global_config: Arc<OnceCell<ProtoConfig>>,
     local_config: Arc<OnceCell<ProtoConfig>>,
 
@@ -431,7 +431,7 @@ impl ProtoFileManager {
             entries,
             trust: TrustStore::default(),
             all_config: Arc::new(OnceCell::new()),
-            all_config_no_global: Arc::new(OnceCell::new()),
+            all_config_no_global_versions: Arc::new(OnceCell::new()),
             global_config: Arc::new(OnceCell::new()),
             local_config: Arc::new(OnceCell::new()),
             locks,
@@ -558,15 +558,8 @@ impl ProtoFileManager {
             self.merge_configs(
                 self.entries
                     .iter()
-                    .filter_map(|dir| {
-                        if dir.location == PinLocation::Global {
-                            Some(dir.configs.iter())
-                        } else {
-                            None
-                        }
-                    })
-                    .flatten()
-                    .collect(),
+                    .filter(|dir| dir.location == PinLocation::Global),
+                true,
             )
         })
     }
@@ -575,19 +568,7 @@ impl ProtoFileManager {
         self.local_config.get_or_try_init(|| {
             debug!("Loading local config only");
 
-            self.merge_configs(
-                self.entries
-                    .iter()
-                    .filter_map(|dir| {
-                        if dir.path == cwd {
-                            Some(dir.configs.iter())
-                        } else {
-                            None
-                        }
-                    })
-                    .flatten()
-                    .collect(),
-            )
+            self.merge_configs(self.entries.iter().filter(|dir| dir.path == cwd), true)
         })
     }
 
@@ -595,32 +576,19 @@ impl ProtoFileManager {
         self.all_config.get_or_try_init(|| {
             debug!("Merging loaded configs with global");
 
-            self.merge_configs(
-                self.entries
-                    .iter()
-                    .flat_map(|dir| dir.configs.iter())
-                    .collect(),
-            )
+            self.merge_configs(self.entries.iter(), true)
         })
     }
 
-    pub fn get_merged_config_without_global(&self) -> Result<&ProtoConfig, ProtoConfigError> {
-        self.all_config_no_global.get_or_try_init(|| {
-            debug!("Merging loaded configs without global");
+    /// Like [`ProtoFileManager::get_merged_config`], but without the versions
+    /// pinned in the global config. Everything else in it is inherited.
+    pub fn get_merged_config_without_global_versions(
+        &self,
+    ) -> Result<&ProtoConfig, ProtoConfigError> {
+        self.all_config_no_global_versions.get_or_try_init(|| {
+            debug!("Merging loaded configs without global versions");
 
-            self.merge_configs(
-                self.entries
-                    .iter()
-                    .filter_map(|dir| {
-                        if dir.location != PinLocation::Global {
-                            Some(dir.configs.iter())
-                        } else {
-                            None
-                        }
-                    })
-                    .flatten()
-                    .collect(),
-            )
+            self.merge_configs(self.entries.iter(), false)
         })
     }
 
@@ -651,8 +619,8 @@ impl ProtoFileManager {
     /// are applied to the provided store first, and are removed from every
     /// other config, trusted or not, as a config would otherwise trust itself,
     /// or a trusted config would trust everything else. They apply regardless
-    /// of the config mode, as they're a policy of the machine, and most
-    /// commands (like activation) don't use the global config otherwise.
+    /// of the config mode, as they're a policy of the machine, and some modes
+    /// don't use the user or global configs otherwise.
     pub(crate) fn apply_trust(
         &mut self,
         store: &TrustStore,
@@ -724,15 +692,32 @@ impl ProtoFileManager {
         }
     }
 
-    fn merge_configs(&self, files: Vec<&ProtoConfigFile>) -> Result<ProtoConfig, ProtoConfigError> {
+    fn merge_configs<'a>(
+        &self,
+        entries: impl DoubleEndedIterator<Item = &'a ProtoDirEntry>,
+        include_global_versions: bool,
+    ) -> Result<ProtoConfig, ProtoConfigError> {
         let mut partial = PartialProtoConfig::default();
         let mut count = 0;
         let context = &();
 
-        for file in files.iter().rev() {
-            if file.exists {
-                partial.merge(context, file.config.to_owned())?;
-                count += 1;
+        for dir in entries.rev() {
+            // Check the location instead of the path, as the store can also be
+            // the working directory, and is then a local entry whose versions apply
+            let include_versions = include_global_versions || dir.location != PinLocation::Global;
+
+            for file in dir.configs.iter().rev() {
+                if file.exists {
+                    let mut config = file.config.to_owned();
+
+                    if !include_versions {
+                        config.versions = None;
+                        config.unknown = None;
+                    }
+
+                    partial.merge(context, config)?;
+                    count += 1;
+                }
             }
         }
 

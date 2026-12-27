@@ -272,7 +272,7 @@ impl ProtoEnvironment {
         match mode {
             ConfigMode::Global => manager.get_global_config(),
             ConfigMode::Local => manager.get_local_config(&self.working_dir),
-            ConfigMode::Upwards => manager.get_merged_config_without_global(),
+            ConfigMode::Upwards => manager.get_merged_config_without_global_versions(),
             ConfigMode::UpwardsGlobal => manager.get_merged_config(),
         }
     }
