@@ -4,12 +4,11 @@
 
 proto is a pluggable next-generation version manager for multiple programming languages. A unified toolchain.
 
-- [Learn more](https://moonrepo.dev/proto)
-- [Documentation](https://moonrepo.dev/docs/proto)
-- [Get started](https://moonrepo.dev/docs/proto/install)
-- [Supported tools](https://moonrepo.dev/docs/proto/tools)
+- [Learn more](https://titon.dev/proto)
+- [Documentation](https://titon.dev/proto/docs)
+- [Supported tools](https://titon.dev/proto/docs/tool#built-in-tools)
 
-> proto powers [moon's](https://github.com/moonrepo/moon) toolchain!
+> proto powers [moon's](https://github.com/titon/moon) toolchain!
 
 ## Why use proto?
 
@@ -31,10 +30,10 @@ proto is a pluggable next-generation version manager for multiple programming la
 - Python (and poetry, uv)
 - Ruby
 - Rust
-- ... [and more via plugins!](https://moonrepo.dev/docs/proto/tools)
+- ... [and more via plugins!](https://titon.dev/proto/docs/plugin)
 
 ## Contributors
 
 Special thanks to the wonderful people who have contributed to this project:
 
-[![Contributors](https://contrib.rocks/image?repo=moonrepo/proto)](https://github.com/moonrepo/proto/graphs/contributors)
+[![Contributors](https://contrib.rocks/image?repo=titon/proto)](https://github.com/titon/proto/graphs/contributors)

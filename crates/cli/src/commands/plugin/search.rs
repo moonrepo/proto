@@ -63,7 +63,7 @@ pub async fn search(session: ProtoSession, args: PluginSearchArgs) -> SessionRes
                     content: format!("Search results for: <label>{query}</label>"),
                 )
                 StyledText(
-                    content: "Learn more about plugins: <url>https://moonrepo.dev/docs/proto/plugins</url>"
+                    content: "Learn more about plugins: <url>https://titon.dev/proto/docs/plugin</url>"
                 )
             }
             Table(

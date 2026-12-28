@@ -40,12 +40,12 @@ mod tool_context {
     #[test]
     fn supports_npm_packages() {
         assert_eq!(
-            ToolContext::parse("@moonrepo/cli").unwrap(),
-            ToolContext::new(Id::raw("@moonrepo/cli")),
+            ToolContext::parse("@titon/cli").unwrap(),
+            ToolContext::new(Id::raw("@titon/cli")),
         );
         assert_eq!(
-            ToolContext::parse("npm:@moonrepo/cli").unwrap(),
-            ToolContext::with_backend(Id::raw("@moonrepo/cli"), Id::raw("npm")),
+            ToolContext::parse("npm:@titon/cli").unwrap(),
+            ToolContext::with_backend(Id::raw("@titon/cli"), Id::raw("npm")),
         );
     }
 }

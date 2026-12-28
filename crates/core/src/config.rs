@@ -459,7 +459,7 @@ impl ProtoConfig {
             ConfigError::Validator { error, .. } => ConfigError::Validator {
                 location: path.to_string_lossy().to_string(),
                 error,
-                help: Some(color::muted_light("https://moonrepo.dev/docs/proto/config")),
+                help: Some(color::muted_light("https://titon.dev/proto/docs/config")),
             },
             _ => error,
         })?;
@@ -500,7 +500,7 @@ impl ProtoConfig {
                 return Err(ConfigError::Validator {
                     location: path.to_string_lossy().to_string(),
                     error: Box::new(error),
-                    help: Some(color::muted_light("https://moonrepo.dev/docs/proto/config")),
+                    help: Some(color::muted_light("https://titon.dev/proto/docs/config")),
                 }
                 .into());
             }

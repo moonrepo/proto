@@ -103,7 +103,7 @@ impl ShimRegistry {
         // exclusive lock and merge our updates into a fresh read of the file,
         // so that a stale in-memory snapshot can't erase entries written by
         // another install since we loaded.
-        // https://github.com/moonrepo/proto/issues/1057
+        // https://github.com/titon/proto/issues/1057
         let _lock = fs::lock_file(self.path.with_extension("lock"))?;
 
         let mut shims = read_shims_map(&self.path)?;

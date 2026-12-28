@@ -8,7 +8,7 @@ source "$(dirname "$0")/../lib/assert.sh"
 # not the npm bundled with node. The bundled npm wins when node's bin
 # directory comes before npm's directories within the `PATH` created by
 # `proto run`, which surfaces as scripts running with the wrong npm version.
-# https://github.com/moonrepo/proto/issues/946
+# https://github.com/titon/proto/issues/946
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf 'node = "24"\nnpm = "11.13"\n' > "$work/.prototools"

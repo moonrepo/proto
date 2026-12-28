@@ -245,7 +245,7 @@ pub enum ProtoCliError {
 
     #[diagnostic(
         code(proto::commands::upgrade::unmanaged),
-        help = "Upgrade it with the package manager that installed it, or reinstall proto with an install script from https://moonrepo.dev/docs/proto/install"
+        help = "Upgrade it with the package manager that installed it, or reinstall proto with an install script from https://titon.dev/proto/docs"
     )]
     #[error(
         "Unable to upgrade proto, as the running executable {} is outside of {}, where proto upgrades itself.",

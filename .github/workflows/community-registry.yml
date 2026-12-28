@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   update:
-    if: ${{ github.repository == 'moonrepo/proto' }}
+    if: ${{ github.repository == 'moonrepo/proto' || github.repository == 'titon/proto' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout proto

@@ -61,7 +61,7 @@ pub enum ProtoLoaderError {
         .context.to_string().style(Style::Id),
         "[plugins]".style(Style::Property),
         PROTO_CONFIG_NAME.style(Style::File),
-        "https://moonrepo.dev/docs/proto/plugins".style(Style::Url),
+        "https://titon.dev/proto/docs/plugin".style(Style::Url),
         format!("proto plugin search {}", .context).style(Style::Shell),
     )]
     UnknownTool { context: ToolContext },
@@ -72,7 +72,7 @@ pub enum ProtoLoaderError {
         .context.to_string().style(Style::Id),
         .config.style(Style::Path),
         format!("proto trust {}", .config.display()).style(Style::Shell),
-        "https://moonrepo.dev/docs/proto/config#trust".style(Style::Url),
+        "https://titon.dev/proto/docs/trust".style(Style::Url),
     )]
     UntrustedPlugin {
         context: ToolContext,

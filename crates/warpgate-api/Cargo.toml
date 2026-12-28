@@ -4,8 +4,8 @@ version = "0.21.4"
 edition = "2024"
 license = "MIT"
 description = "APIs for working with Warpgate plugins."
-homepage = "https://moonrepo.dev/proto"
-repository = "https://github.com/moonrepo/proto"
+homepage = "https://titon.dev/proto"
+repository = "https://github.com/titon/proto"
 rust-version = "1.91.0"
 
 [package.metadata.docs.rs]

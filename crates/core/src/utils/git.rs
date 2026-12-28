@@ -96,12 +96,7 @@ mod tests {
 
     fn run_git(args: &[&str], cwd: &Path) -> String {
         let output = StdCommand::new("git")
-            .args([
-                "-c",
-                "user.name=proto",
-                "-c",
-                "user.email=proto@moonrepo.dev",
-            ])
+            .args(["-c", "user.name=proto", "-c", "user.email=proto@titon.dev"])
             .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .current_dir(cwd)

@@ -101,7 +101,7 @@ mod syntax {
 
         #[test]
         fn parses_pre_with_leading_hyphen() {
-            // https://github.com/moonrepo/proto/issues/1093
+            // https://github.com/titon/proto/issues/1093
             // "1.0.6--canary.9.0c3f3b7.0" is published on npm as
             // @storybook/react-docgen-typescript-plugin, and reaches
             // ordinary yarn.lock files transitively.

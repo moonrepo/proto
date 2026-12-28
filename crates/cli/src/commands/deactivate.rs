@@ -87,7 +87,7 @@ pub async fn deactivate(session: ProtoSession, args: DeactivateArgs) -> SessionR
                 } else {
                     session.console.notice(
                         Variant::Caution,
-                        format!("No activation workflow detected for shell <id>{}</id>. Learn more: <url>https://moonrepo.dev/docs/proto/workflows#shell-activation</url>", shell_type),
+                        format!("No activation workflow detected for shell <id>{}</id>. Learn more: <url>https://titon.dev/proto/docs/workflows#shell-activation</url>", shell_type),
                     )?;
                 }
             }

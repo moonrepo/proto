@@ -10,8 +10,6 @@ We expect all contributors to adhere to the highest standards of behavior. Respe
 
 If you encounter a bug or have a feature request, please first check if the issue has already been reported. If not, create a new issue in the repository. Please provide as much detail as possible so we can understand and reproduce the issue. You can use the bug report template provided in the repository.
 
-> If you're reporting an issue for a WASM plugin, please report it in the [appropriate plugin repository](https://github.com/orgs/moonrepo/repositories?q=plugin&type=all&language=&sort=).
-
 ## Pull requests
 
 We welcome pull requests! If you're fixing a bug or implementing a feature, please first open an issue describing the problem or feature. Then you can submit a pull request linked to that issue.

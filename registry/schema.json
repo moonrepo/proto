@@ -3,11 +3,7 @@
   "title": "PluginRegistryDocument",
   "description": "A collection of plugins that can be utilized by consumers.",
   "type": "object",
-  "required": [
-    "$schema",
-    "plugins",
-    "version"
-  ],
+  "required": ["$schema", "plugins", "version"],
   "properties": {
     "$schema": {
       "description": "Path to a JSON schema.",
@@ -48,9 +44,7 @@
       "title": "PluginDetectionSource",
       "description": "A file source where the plugin attempts to detect a version from.",
       "type": "object",
-      "required": [
-        "file"
-      ],
+      "required": ["file"],
       "properties": {
         "file": {
           "type": "string"
@@ -165,7 +159,7 @@
           ]
         },
         "locator": {
-          "description": "The location in which to acquire the plugin. More information: https://moonrepo.dev/docs/guides/wasm-plugins#configuring-plugin-locations",
+          "description": "The location in which to acquire the plugin. More information: https://titon.dev/wasm/docs/plugin-locators",
           "allOf": [
             {
               "$ref": "#/definitions/PluginLocator"
@@ -194,12 +188,7 @@
       "title": "PluginFormat",
       "description": "Format of the plugin.",
       "type": "string",
-      "enum": [
-        "json",
-        "toml",
-        "wasm",
-        "yaml"
-      ]
+      "enum": ["json", "toml", "wasm", "yaml"]
     },
     "PluginLocator": {
       "title": "PluginLocator",
@@ -210,9 +199,7 @@
       "title": "PluginPerson",
       "description": "Information about a person.",
       "type": "object",
-      "required": [
-        "name"
-      ],
+      "required": ["name"],
       "properties": {
         "email": {
           "anyOf": [

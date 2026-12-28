@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# This script loosely resembles https://github.com/moonrepo/moon/blob/master/website/static/install/proto.sh
+# This script loosely resembles https://github.com/titon/moon/blob/master/website/static/install/proto.sh
 # so that we can test stdin and other things correctly
 
 set -eo pipefail
