@@ -1998,7 +1998,7 @@ vfox = "github://titon/vfox"
 
             assert_eq!(
                 config.rewrite_url("https://github.com/titon/moon/releases/download/v1.37.1/moon-x86_64-apple-darwin"),
-                "https://replaced.com/lunarrepo/lunar/releases/download/v1.37.1/lunar-x86_64-apple-darwin",
+                "https://replaced.com/titon/lunar/releases/download/v1.37.1/lunar-x86_64-apple-darwin",
             );
         }
 
