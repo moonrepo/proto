@@ -47,7 +47,7 @@ pub fn get_builtin_registry() -> &'static RegistryConfig {
         let namespace = env::var("PROTO_BUILTIN_REGISTRY_NAMESPACE")
             .ok()
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "moonrepo".to_string());
+            .unwrap_or_else(|| "titon".to_string());
 
         let auth = bool_var("PROTO_BUILTIN_REGISTRY_AUTH");
 

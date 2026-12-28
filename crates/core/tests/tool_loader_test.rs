@@ -313,11 +313,11 @@ mod locate_plugin {
             r#"[
   {
     "id": "act",
-    "locator": "https://raw.githubusercontent.com/moonrepo/community-plugins/master/tools/act.toml",
+    "locator": "https://raw.githubusercontent.com/titon/community-plugins/master/tools/act.toml",
     "format": "toml",
     "name": "act",
     "description": "Run your GitHub Actions locally.",
-    "author": "moonrepo",
+    "author": "titon",
     "bins": ["act"]
   }
 ]"#,
@@ -335,11 +335,11 @@ mod locate_plugin {
         let (_sandbox, proto) = setup(
             r#"
 [plugins.tools]
-foo = "github://moonrepo/foo"
+foo = "github://titon/foo"
 
 [[settings.registries]]
 registry = "ghcr.io"
-namespace = "moonrepo"
+namespace = "titon"
 default = true
 "#,
         );
@@ -352,12 +352,12 @@ default = true
             panic!("expected GitHub locator, got {result:?}");
         };
 
-        assert_eq!(github.repo_slug, "moonrepo/foo");
+        assert_eq!(github.repo_slug, "titon/foo");
     }
 
     // Built-in plugins resolve through `builtin_plugins()` before reaching
     // the registry fallback. With no debug WASM available, the synthesized
-    // locator is a Registry pointing at the moonrepo namespace.
+    // locator is a Registry pointing at the titon namespace.
     #[tokio::test]
     async fn builtin_plugin_resolves_via_builtins() {
         let (_sandbox, proto) = setup("");
@@ -397,7 +397,7 @@ default = true
 
         assert_eq!(
             result.to_string(),
-            "https://raw.githubusercontent.com/moonrepo/community-plugins/master/tools/act.toml"
+            "https://raw.githubusercontent.com/titon/community-plugins/master/tools/act.toml"
         );
     }
 
@@ -498,7 +498,7 @@ act = "github://example/act-plugin"
             r#"
 [[settings.registries]]
 registry = "ghcr.io"
-namespace = "moonrepo"
+namespace = "titon"
 default = true
 "#,
         );
@@ -512,7 +512,7 @@ default = true
         };
 
         assert_eq!(registry.registry, Some("ghcr.io".into()));
-        assert_eq!(registry.namespace, Some("moonrepo".into()));
+        assert_eq!(registry.namespace, Some("titon".into()));
         assert_eq!(registry.image, "foo");
         assert!(registry.tag.is_none());
     }
@@ -579,7 +579,7 @@ default = false
         let (_sandbox, proto) = setup(
             r#"
 [plugins.backends]
-asdf = "github://moonrepo/asdf-backend"
+asdf = "github://titon/asdf-backend"
 
 [plugins.tools]
 asdf = "github://wrong/wrong"
@@ -594,7 +594,7 @@ asdf = "github://wrong/wrong"
             panic!("expected GitHub locator, got {result:?}");
         };
 
-        assert_eq!(github.repo_slug, "moonrepo/asdf-backend");
+        assert_eq!(github.repo_slug, "titon/asdf-backend");
     }
 
     // A default registry with no namespace produces a locator with
@@ -1024,7 +1024,7 @@ mod load_tool_from_locator {
             assert!(requests.lock().unwrap()[0].contains("authorization: bearer secret"));
         }
 
-        // https://github.com/moonrepo/proto/issues/1204
+        // https://github.com/titon/proto/issues/1204
         #[tokio::test(flavor = "multi_thread")]
         async fn expands_env_vars_in_headers() {
             // Unique to this test, so doesn't conflict with other threads

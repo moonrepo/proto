@@ -269,13 +269,13 @@ pub fn find_debug_locator(_name: &str) -> Option<PluginLocator> {
 }
 
 /// Find a locator for a locally built debug WASM plugin with the provided name,
-/// and fall back to a `moonrepo/plugins` GitHub release URL when not found.
+/// and fall back to a `titon/plugins` GitHub release URL when not found.
 #[doc(hidden)]
 pub fn find_debug_locator_with_url_fallback(name: &str, version: &str) -> PluginLocator {
     find_debug_locator(name).unwrap_or_else(|| {
         PluginLocator::Url(Box::new(UrlLocator {
             url: format!(
-                "https://github.com/moonrepo/plugins/releases/download/{name}-v{version}/{name}.wasm"
+                "https://github.com/titon/plugins/releases/download/{name}-v{version}/{name}.wasm"
             ),
         }))
     })

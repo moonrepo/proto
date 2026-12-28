@@ -903,7 +903,7 @@ pub fn find_debug_locator_with_fallback(name: &str, version: &str) -> PluginLoca
         if use_urls {
             PluginLocator::Url(Box::new(UrlLocator {
                 url: format!(
-                    "https://github.com/moonrepo/plugins/releases/download/{name}-v{version}/{name}.wasm"
+                    "https://github.com/titon/plugins/releases/download/{name}-v{version}/{name}.wasm"
                 ),
             }))
         } else {

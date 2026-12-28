@@ -18,7 +18,7 @@ Items are grouped by theme and numbered within the group (`A1`, `B3`, ...). Each
   - _Read_: the full code path was read, callers and guards included, but nothing was run.
   - _Untested_: the logic was read, but the outcome depends on an OS, network or timing that was not
     exercised.
-- **Repo**: where the fix lands. `proto` is this repo, `plugins` is `moonrepo/plugins`, `starbase` is
+- **Repo**: where the fix lands. `proto` is this repo, `plugins` is `titon/plugins`, `starbase` is
   the starbase crates.
 
 Nothing was executed on Windows or Linux, so every Windows- and Linux-specific item is _Read_ or
@@ -58,22 +58,22 @@ Commit one item per commit on a single branch, with the item ID in the message.
 
 ## Decisions needed
 
-| Decision                                                                         | Recommendation                                                       |
-| -------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| D1: are `npm:` and `cargo:` pins allowed from untrusted configs? (A2)            | No. Treat every backend-prefixed pin as sensitive                    |
-| D2: does `ConfigMode::Upwards` drop global `[settings]`, or only pins? (F1)      | Only pins. Always merge non-version settings                         |
-| D3: what does `proto uninstall <tool>` remove under an `override_dir`? (C3)      | Only versions proto tracked, plus the original inventory dir         |
-| D4: may config loading delete `.protolock`? (C4)                                 | No. Remove it only from explicit write flows                         |
-| D5: does `--immutable-lockfile` accept a record with no checksum? (B4)           | No, when the install produced a checksum                             |
-| D6: release-build plugin timeout, and consent for non-built-in plugins? (D1)     | Add a generous timeout now. Document plugins as trusted code         |
-| D7: when does `proto exec` use a shell? (A3)                                     | Only for standalone operator tokens. Quote every other argument      |
-| D8: which variables may switch on CI auto-trust? (A6)                            | None that a previous activation exported                             |
-| D9: does `proto upgrade` replace a binary outside the store? (G1)                | No. Refuse and say how that install is upgraded                      |
-| D10: what may MCP `install_tool` install and pin? (A5)                           | Not `proto`. Backends only when already configured. Never auto-trust |
-| D11: keep auto-trust when proto writes a sensitive setting? (A5)                 | Yes, with a visible notice, and never via `pin-latest`               |
-| D12: are configs owned by another user honoured during the walk? (A11)           | No on Unix. Skip them with a debug log                               |
-| D13: may a project config turn telemetry on over a user-level opt-out? (H2)      | No. Non-user configs may only disable it                             |
-| D14: do config aliases from an untrusted file override `latest`/`stable`? (A12)  | No. Ignore those keys unless trusted                                 |
+| Decision                                                                        | Recommendation                                                       |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| D1: are `npm:` and `cargo:` pins allowed from untrusted configs? (A2)           | No. Treat every backend-prefixed pin as sensitive                    |
+| D2: does `ConfigMode::Upwards` drop global `[settings]`, or only pins? (F1)     | Only pins. Always merge non-version settings                         |
+| D3: what does `proto uninstall <tool>` remove under an `override_dir`? (C3)     | Only versions proto tracked, plus the original inventory dir         |
+| D4: may config loading delete `.protolock`? (C4)                                | No. Remove it only from explicit write flows                         |
+| D5: does `--immutable-lockfile` accept a record with no checksum? (B4)          | No, when the install produced a checksum                             |
+| D6: release-build plugin timeout, and consent for non-built-in plugins? (D1)    | Add a generous timeout now. Document plugins as trusted code         |
+| D7: when does `proto exec` use a shell? (A3)                                    | Only for standalone operator tokens. Quote every other argument      |
+| D8: which variables may switch on CI auto-trust? (A6)                           | None that a previous activation exported                             |
+| D9: does `proto upgrade` replace a binary outside the store? (G1)               | No. Refuse and say how that install is upgraded                      |
+| D10: what may MCP `install_tool` install and pin? (A5)                          | Not `proto`. Backends only when already configured. Never auto-trust |
+| D11: keep auto-trust when proto writes a sensitive setting? (A5)                | Yes, with a visible notice, and never via `pin-latest`               |
+| D12: are configs owned by another user honoured during the walk? (A11)          | No on Unix. Skip them with a debug log                               |
+| D13: may a project config turn telemetry on over a user-level opt-out? (H2)     | No. Non-user configs may only disable it                             |
+| D14: do config aliases from an untrusted file override `latest`/`stable`? (A12) | No. Ignore those keys unless trusted                                 |
 
 ## Order of work
 
@@ -87,78 +87,78 @@ Commit one item per commit on a single branch, with the item ID in the message.
 
 ## Summary
 
-| ID  | Severity | Evidence   | Repo             | Item                                                                |
-| --- | -------- | ---------- | ---------------- | ------------------------------------------------------------------- |
-| A1  | high     | Reproduced | proto, plugins   | Relative globals dirs put a repo directory on `PATH`                |
-| A2  | high     | Read       | proto            | `npm:` and `cargo:` pins honoured from untrusted configs            |
-| A3  | medium   | Reproduced | proto            | `proto exec` passes arguments to a shell unquoted                   |
-| A4  | medium   | Reproduced | proto, starbase  | Activation emits env values as shell code                           |
-| A5  | high     | Read       | proto            | MCP `install_tool` and `pin-latest` can auto-trust a config         |
-| A6  | medium   | Read       | proto            | CI auto-trust switches on from ordinary env vars                    |
-| A7  | medium   | Reproduced | proto            | Alias cycles overflow the stack                                     |
-| A8  | medium   | Read       | proto, plugins   | Resolver subprocesses run in the untrusted directory                |
-| A9  | medium   | Untested   | proto            | `env.file` path is probed before the trust decision                 |
-| A10 | low      | Reproduced | proto            | Terminal escapes from a config are printed raw                      |
-| A11 | medium   | Read       | proto            | Outside `$HOME` the config walk honours other users' files          |
-| A12 | low      | Read       | proto            | Untrusted aliases plus `pin-latest` persist a downgrade             |
-| A13 | low      | Untested   | starbase         | Nushell hook stages activation code in a shared temp file           |
-| A14 | low      | Read       | proto            | Plugin-supplied executable names and paths are not validated        |
-| B1  | high     | Read       | proto            | Lockfile checksum is checked after unpack and post-install script   |
-| B2  | medium   | Read       | proto            | A failed install can delete a different, real install               |
-| B3  | medium   | Read       | proto            | GPG and minisign lock records do not bind the artifact              |
-| B4  | medium   | Read       | proto            | Immutable mode accepts a record without a checksum                  |
-| B5  | low      | Read       | proto            | Checksum file matching and verification order gaps                  |
-| B6  | low      | Read       | proto            | Unpack accepts incomplete or stale trees                            |
-| B7  | low      | Read       | starbase         | Extracted permissions are applied verbatim                          |
-| B8  | low      | Read       | proto            | Build from source has no integrity or isolation                     |
-| B9  | low      | Read       | proto            | Plugin download and checksum file names are joined unsanitised      |
-| C1  | medium   | Read       | proto            | Tool manifest saves are last-writer-wins and non-atomic             |
-| C2  | medium   | Read       | proto            | `clean` and uninstall-all ignore the install lock                   |
-| C3  | medium   | Read       | proto            | `proto uninstall <tool>` deletes a plugin's `override_dir`          |
-| C4  | medium   | Read       | proto            | Loading config deletes `.protolock`                                 |
-| C5  | medium   | Read       | proto            | `.protolock` writes are unserialised and non-atomic                 |
-| C6  | low      | Read       | proto            | Lockfile bookkeeping gaps                                           |
-| C7  | low      | Read       | proto            | Remote versions cache: corrupt file, non-atomic write, no fallback  |
-| C8  | low      | Read       | proto, starbase  | Plain `rename` across filesystems                                   |
-| C9  | low      | Read       | proto            | `clean` staleness: wrapping subtraction and access times            |
-| C10 | low      | Untested   | proto            | Link-time manifest clone, debug-only locks, unlink-then-link        |
-| D1  | high     | Read       | proto            | Plugins: no timeout in release, unconfined `download_file`          |
-| D2  | medium   | Read       | proto            | Plugins are never integrity-pinned or validated before caching      |
-| D3  | medium   | Read       | proto            | Stale plugin deleted before its replacement; TTL on pinned versions |
-| D4  | medium   | Read       | proto            | HTTP cache buffers every GET in memory and on disk                  |
-| D5  | low      | Read       | proto            | Community registry index has no stale fallback                      |
-| D6  | low      | Read       | proto            | OCI: proxies ignored, namespace dropped, auth sticks per host       |
-| D7  | low      | Untested   | proto            | HTTP cache persists request headers                                 |
-| D8  | low      | Read       | proto            | GitHub loader: no status check, 100-tag window, loose matching      |
-| D9  | low      | Read       | proto            | `plugin add` validation gaps; `cache-duration = 0` never refreshes  |
-| D10 | low      | Read       | proto            | Host boundary minor items                                           |
-| E1  | medium   | Read       | proto            | Shim and bin ownership ignores the backend                          |
-| E2  | low      | Reproduced | proto            | Shim lowercases its own name on every OS                            |
-| E3  | low      | Reproduced | proto            | Non-UTF-8 arguments cannot pass through a shim                      |
-| E4  | low      | Read       | proto            | `~` globals dirs resolve against the filesystem root                |
-| E5  | low      | Untested   | proto            | Uninstall removes the install dir before locating its executables   |
-| E6  | low      | Read       | proto            | Windows shim chain has no job object; fixed backup name             |
-| E7  | low      | Read       | proto            | Windows global fallback only matches `.exe`                         |
-| E8  | low      | Read       | proto            | Windows aliases may contain `\`                                     |
-| E9  | low      | Read       | proto            | `pre_run` args dropped with dependencies; corrupt registry fails    |
-| F1  | medium   | Reproduced | proto            | Global `[settings]` dropped for five commands                       |
-| F2  | medium   | Read       | proto            | `PROTO_ENV` flips `.prototools` and ecosystem file precedence       |
-| F3  | low      | Read       | proto            | Home containment is a lexical prefix test                           |
-| F4  | low      | Read       | proto            | Alias name validation does not match spec parsing                   |
-| F5  | low      | Read       | proto            | Activation hook edge cases                                          |
-| F6  | low      | Read       | proto            | Resolve, detect and trust minor items                               |
-| G1  | medium   | Read       | proto            | `proto upgrade` replaces external installs; swap is not atomic      |
-| G2  | medium   | Read       | proto, plugins   | Upgrade integrity is a same-origin checksum; mutable action refs    |
-| G3  | low      | Reproduced | proto            | `proto setup` reports success when nothing changed                  |
-| G4  | low      | Read       | proto            | Windows `PATH` edit is never broadcast; substring duplicate check   |
-| G5  | low      | Read       | proto            | Linux package-manager detection uses a fixed `ID` list              |
-| G6  | low      | Read       | proto            | Installed-package parser misses common names; elevation default     |
-| G7  | low      | Reproduced | proto            | Version check can fail or panic an unrelated command                |
-| H1  | medium   | Read       | proto            | MCP stdio stream corrupted by streamed plugin commands              |
-| H2  | medium   | Reproduced | proto            | Telemetry: unreliable opt-out, no timeout, full locator sent        |
-| H3  | medium   | Reproduced | proto            | MCP and debug commands return secrets                               |
-| H4  | low      | Reproduced | proto            | MCP server serves one config snapshot for its lifetime              |
-| H5  | low      | Reproduced | proto            | MCP protocol hygiene                                                |
+| ID  | Severity | Evidence   | Repo            | Item                                                                |
+| --- | -------- | ---------- | --------------- | ------------------------------------------------------------------- |
+| A1  | high     | Reproduced | proto, plugins  | Relative globals dirs put a repo directory on `PATH`                |
+| A2  | high     | Read       | proto           | `npm:` and `cargo:` pins honoured from untrusted configs            |
+| A3  | medium   | Reproduced | proto           | `proto exec` passes arguments to a shell unquoted                   |
+| A4  | medium   | Reproduced | proto, starbase | Activation emits env values as shell code                           |
+| A5  | high     | Read       | proto           | MCP `install_tool` and `pin-latest` can auto-trust a config         |
+| A6  | medium   | Read       | proto           | CI auto-trust switches on from ordinary env vars                    |
+| A7  | medium   | Reproduced | proto           | Alias cycles overflow the stack                                     |
+| A8  | medium   | Read       | proto, plugins  | Resolver subprocesses run in the untrusted directory                |
+| A9  | medium   | Untested   | proto           | `env.file` path is probed before the trust decision                 |
+| A10 | low      | Reproduced | proto           | Terminal escapes from a config are printed raw                      |
+| A11 | medium   | Read       | proto           | Outside `$HOME` the config walk honours other users' files          |
+| A12 | low      | Read       | proto           | Untrusted aliases plus `pin-latest` persist a downgrade             |
+| A13 | low      | Untested   | starbase        | Nushell hook stages activation code in a shared temp file           |
+| A14 | low      | Read       | proto           | Plugin-supplied executable names and paths are not validated        |
+| B1  | high     | Read       | proto           | Lockfile checksum is checked after unpack and post-install script   |
+| B2  | medium   | Read       | proto           | A failed install can delete a different, real install               |
+| B3  | medium   | Read       | proto           | GPG and minisign lock records do not bind the artifact              |
+| B4  | medium   | Read       | proto           | Immutable mode accepts a record without a checksum                  |
+| B5  | low      | Read       | proto           | Checksum file matching and verification order gaps                  |
+| B6  | low      | Read       | proto           | Unpack accepts incomplete or stale trees                            |
+| B7  | low      | Read       | starbase        | Extracted permissions are applied verbatim                          |
+| B8  | low      | Read       | proto           | Build from source has no integrity or isolation                     |
+| B9  | low      | Read       | proto           | Plugin download and checksum file names are joined unsanitised      |
+| C1  | medium   | Read       | proto           | Tool manifest saves are last-writer-wins and non-atomic             |
+| C2  | medium   | Read       | proto           | `clean` and uninstall-all ignore the install lock                   |
+| C3  | medium   | Read       | proto           | `proto uninstall <tool>` deletes a plugin's `override_dir`          |
+| C4  | medium   | Read       | proto           | Loading config deletes `.protolock`                                 |
+| C5  | medium   | Read       | proto           | `.protolock` writes are unserialised and non-atomic                 |
+| C6  | low      | Read       | proto           | Lockfile bookkeeping gaps                                           |
+| C7  | low      | Read       | proto           | Remote versions cache: corrupt file, non-atomic write, no fallback  |
+| C8  | low      | Read       | proto, starbase | Plain `rename` across filesystems                                   |
+| C9  | low      | Read       | proto           | `clean` staleness: wrapping subtraction and access times            |
+| C10 | low      | Untested   | proto           | Link-time manifest clone, debug-only locks, unlink-then-link        |
+| D1  | high     | Read       | proto           | Plugins: no timeout in release, unconfined `download_file`          |
+| D2  | medium   | Read       | proto           | Plugins are never integrity-pinned or validated before caching      |
+| D3  | medium   | Read       | proto           | Stale plugin deleted before its replacement; TTL on pinned versions |
+| D4  | medium   | Read       | proto           | HTTP cache buffers every GET in memory and on disk                  |
+| D5  | low      | Read       | proto           | Community registry index has no stale fallback                      |
+| D6  | low      | Read       | proto           | OCI: proxies ignored, namespace dropped, auth sticks per host       |
+| D7  | low      | Untested   | proto           | HTTP cache persists request headers                                 |
+| D8  | low      | Read       | proto           | GitHub loader: no status check, 100-tag window, loose matching      |
+| D9  | low      | Read       | proto           | `plugin add` validation gaps; `cache-duration = 0` never refreshes  |
+| D10 | low      | Read       | proto           | Host boundary minor items                                           |
+| E1  | medium   | Read       | proto           | Shim and bin ownership ignores the backend                          |
+| E2  | low      | Reproduced | proto           | Shim lowercases its own name on every OS                            |
+| E3  | low      | Reproduced | proto           | Non-UTF-8 arguments cannot pass through a shim                      |
+| E4  | low      | Read       | proto           | `~` globals dirs resolve against the filesystem root                |
+| E5  | low      | Untested   | proto           | Uninstall removes the install dir before locating its executables   |
+| E6  | low      | Read       | proto           | Windows shim chain has no job object; fixed backup name             |
+| E7  | low      | Read       | proto           | Windows global fallback only matches `.exe`                         |
+| E8  | low      | Read       | proto           | Windows aliases may contain `\`                                     |
+| E9  | low      | Read       | proto           | `pre_run` args dropped with dependencies; corrupt registry fails    |
+| F1  | medium   | Reproduced | proto           | Global `[settings]` dropped for five commands                       |
+| F2  | medium   | Read       | proto           | `PROTO_ENV` flips `.prototools` and ecosystem file precedence       |
+| F3  | low      | Read       | proto           | Home containment is a lexical prefix test                           |
+| F4  | low      | Read       | proto           | Alias name validation does not match spec parsing                   |
+| F5  | low      | Read       | proto           | Activation hook edge cases                                          |
+| F6  | low      | Read       | proto           | Resolve, detect and trust minor items                               |
+| G1  | medium   | Read       | proto           | `proto upgrade` replaces external installs; swap is not atomic      |
+| G2  | medium   | Read       | proto, plugins  | Upgrade integrity is a same-origin checksum; mutable action refs    |
+| G3  | low      | Reproduced | proto           | `proto setup` reports success when nothing changed                  |
+| G4  | low      | Read       | proto           | Windows `PATH` edit is never broadcast; substring duplicate check   |
+| G5  | low      | Read       | proto           | Linux package-manager detection uses a fixed `ID` list              |
+| G6  | low      | Read       | proto           | Installed-package parser misses common names; elevation default     |
+| G7  | low      | Reproduced | proto           | Version check can fail or panic an unrelated command                |
+| H1  | medium   | Read       | proto           | MCP stdio stream corrupted by streamed plugin commands              |
+| H2  | medium   | Reproduced | proto           | Telemetry: unreliable opt-out, no timeout, full locator sent        |
+| H3  | medium   | Reproduced | proto           | MCP and debug commands return secrets                               |
+| H4  | low      | Reproduced | proto           | MCP server serves one config snapshot for its lifetime              |
+| H5  | low      | Reproduced | proto           | MCP protocol hygiene                                                |
 
 ## A. Trust boundary and code execution
 

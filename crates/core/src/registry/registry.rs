@@ -56,7 +56,7 @@ impl ProtoRegistry {
                     self.store
                         .cache_dir
                         .join("registry/community-plugins.json"),
-                    "https://raw.githubusercontent.com/moonrepo/proto/master/registry/data/community.json"
+                    "https://raw.githubusercontent.com/titon/proto/master/registry/data/community.json"
                         .into(),
                 )
                 .await
@@ -85,7 +85,7 @@ impl ProtoRegistry {
                     self.store
                         .cache_dir
                         .join("registry/internal-plugins.json"),
-                    "https://raw.githubusercontent.com/moonrepo/proto/master/registry/data/built-in.json"
+                    "https://raw.githubusercontent.com/titon/proto/master/registry/data/built-in.json"
                         .into(),
                 )
                 .await
@@ -107,7 +107,7 @@ impl ProtoRegistry {
                     self.store
                         .cache_dir
                         .join("registry/external-plugins.json"),
-                    "https://raw.githubusercontent.com/moonrepo/proto/master/registry/data/third-party.json"
+                    "https://raw.githubusercontent.com/titon/proto/master/registry/data/third-party.json"
                         .into(),
                 )
                 .await
@@ -207,9 +207,9 @@ mod tests {
     use std::time::SystemTime;
     use warpgate::{HttpOptions, create_http_client_with_options};
 
-    const CACHED: &str = r#"[{"id":"cached","locator":"https://example.com/cached.toml","format":"toml","name":"Cached","description":"","author":"moonrepo","bins":[]}]"#;
+    const CACHED: &str = r#"[{"id":"cached","locator":"https://example.com/cached.toml","format":"toml","name":"Cached","description":"","author":"titon","bins":[]}]"#;
 
-    const FETCHED: &str = r#"{"$schema":"","version":1,"plugins":[{"id":"fetched","locator":"https://example.com/fetched.toml","format":"toml","name":"Fetched","description":"","author":"moonrepo","bins":[]}]}"#;
+    const FETCHED: &str = r#"{"$schema":"","version":1,"plugins":[{"id":"fetched","locator":"https://example.com/fetched.toml","format":"toml","name":"Fetched","description":"","author":"titon","bins":[]}]}"#;
 
     fn response(status: &str, body: &str) -> String {
         format!(
