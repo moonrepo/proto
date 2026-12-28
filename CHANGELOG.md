@@ -22,6 +22,12 @@
 - [Zig](https://github.com/titon/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/titon/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
+## Unreleased
+
+#### ⚙️ Internal
+
+- Initial changes for the moonrepo -> Titon rebrand.
+
 ## 0.65.2
 
 #### 🐞 Fixes
