@@ -1,4 +1,4 @@
-# This script loosely resembles https://github.com/moonrepo/moon/blob/master/website/static/install/proto.ps1
+# This script loosely resembles https://github.com/titon/moon/blob/master/website/static/install/proto.ps1
 # so that we can test stdin and other things correctly
 
 Write-Output "> Gathering args"

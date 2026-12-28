@@ -119,7 +119,7 @@ mod shim {
 // current on-disk state instead of overwriting it with a stale in-memory
 // snapshot, and writes must be atomic so no reader can ever observe an empty
 // or partially written file.
-// https://github.com/moonrepo/proto/issues/1057
+// https://github.com/titon/proto/issues/1057
 mod registry {
     use super::*;
     use starbase_sandbox::create_empty_sandbox;

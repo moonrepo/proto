@@ -14,7 +14,7 @@ use warpgate::{
 };
 
 // A pinned, stable .wasm release to use across URL-based tests.
-const SYSTEM_TOOLCHAIN_URL: &str = "https://github.com/moonrepo/plugins/releases/download/system_toolchain-v1.0.0/system_toolchain.wasm";
+const SYSTEM_TOOLCHAIN_URL: &str = "https://github.com/titon/plugins/releases/download/system_toolchain-v1.0.0/system_toolchain.wasm";
 
 fn create_loader() -> (Sandbox, PluginLoader) {
     let sandbox = create_empty_sandbox();
@@ -856,7 +856,7 @@ mod loader {
             loader
                 .load_plugin(
                     Id::raw("test"),
-                    make_locator("https://github.com/moonrepo/deno-plugin/releases/download/v0.0.2/deno_plugin_invalid_name.wasm"),
+                    make_locator("https://github.com/titon/deno-plugin/releases/download/v0.0.2/deno_plugin_invalid_name.wasm"),
                 )
                 .await
                 .unwrap();
@@ -964,7 +964,7 @@ mod loader {
             let path = loader
                 .load_plugin(
                     Id::raw("test"),
-                    make_locator("https://github.com/moonrepo/deno-plugin/releases/download/v0.0.2/deno_plugin.wasm"),
+                    make_locator("https://github.com/titon/deno-plugin/releases/download/v0.0.2/deno_plugin.wasm"),
                 )
                 .await
                 .unwrap();
@@ -984,7 +984,7 @@ mod loader {
             let path = loader
                 .load_plugin(
                     Id::raw("test"),
-                    make_locator("https://github.com/moonrepo/deno-plugin/releases/latest/download/deno_plugin.wasm"),
+                    make_locator("https://github.com/titon/deno-plugin/releases/latest/download/deno_plugin.wasm"),
                 )
                 .await
                 .unwrap();
@@ -1172,7 +1172,7 @@ mod loader {
                 .load_plugin(
                     Id::raw("test"),
                     PluginLocator::GitHub(Box::new(GitHubLocator {
-                        repo_slug: "moonrepo/invalid-repo".into(),
+                        repo_slug: "titon/invalid-repo".into(),
                         tag: None,
                         project_name: None,
                     })),
@@ -1189,7 +1189,7 @@ mod loader {
                 .load_plugin(
                     Id::raw("test"),
                     PluginLocator::GitHub(Box::new(GitHubLocator {
-                        repo_slug: "moonrepo/bun-plugin".into(),
+                        repo_slug: "titon/bun-plugin".into(),
                         tag: Some("v0.0.3".into()),
                         project_name: None,
                     })),
@@ -1213,7 +1213,7 @@ mod loader {
                 .load_plugin(
                     Id::raw("test"),
                     PluginLocator::GitHub(Box::new(GitHubLocator {
-                        repo_slug: "moonrepo/bun-plugin".into(),
+                        repo_slug: "titon/bun-plugin".into(),
                         tag: None,
                         project_name: None,
                     })),
@@ -1269,7 +1269,7 @@ mod loader {
         const FIXTURE_IMAGE: &str = "node_tool";
         const FIXTURE_TAG: &str = "0.17.9";
         const FIXTURE_HOST: &str = "ghcr.io";
-        const FIXTURE_NAMESPACE: &str = "moonrepo";
+        const FIXTURE_NAMESPACE: &str = "titon";
 
         fn make_locator(
             registry: Option<&str>,

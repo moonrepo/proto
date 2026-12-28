@@ -204,7 +204,7 @@ pub async fn check_for_new_version(
             ))?;
 
             console.message(
-                "✨ Run <shell>proto upgrade</shell> or install from <url>https://moonrepo.dev/docs/proto/install</url>",
+                "✨ Run <shell>proto upgrade</shell> or install from <url>https://titon.dev/proto/docs</url>",
             )?;
         }
     }

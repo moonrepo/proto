@@ -6,7 +6,7 @@ mod send_request_input {
     #[test]
     fn defaults_to_get_method() {
         let input: SendRequestInput =
-            serde_json::from_str(r#"{"url":"https://moonrepo.dev"}"#).unwrap();
+            serde_json::from_str(r#"{"url":"https://titon.dev"}"#).unwrap();
 
         assert_eq!(input.method, SendRequestMethod::Get);
     }
@@ -20,7 +20,7 @@ mod send_request_input {
             ("POST", SendRequestMethod::Post),
         ] {
             let input: SendRequestInput = serde_json::from_str(&format!(
-                r#"{{"url":"https://moonrepo.dev","method":"{value}"}}"#
+                r#"{{"url":"https://titon.dev","method":"{value}"}}"#
             ))
             .unwrap();
 
@@ -30,7 +30,7 @@ mod send_request_input {
 
     #[test]
     fn post_constructor_sets_method() {
-        let input = SendRequestInput::post("https://moonrepo.dev");
+        let input = SendRequestInput::post("https://titon.dev");
 
         assert_eq!(input.method, SendRequestMethod::Post);
     }
@@ -38,18 +38,18 @@ mod send_request_input {
     #[test]
     fn errors_on_failure_by_default() {
         let input: SendRequestInput =
-            serde_json::from_str(r#"{"url":"https://moonrepo.dev"}"#).unwrap();
+            serde_json::from_str(r#"{"url":"https://titon.dev"}"#).unwrap();
 
         assert!(input.error_on_failure);
-        assert!(SendRequestInput::new("https://moonrepo.dev").error_on_failure);
-        assert!(SendRequestInput::post("https://moonrepo.dev").error_on_failure);
+        assert!(SendRequestInput::new("https://titon.dev").error_on_failure);
+        assert!(SendRequestInput::post("https://titon.dev").error_on_failure);
         assert!(SendRequestInput::default().error_on_failure);
     }
 
     #[test]
     fn can_disable_error_on_failure() {
         let input: SendRequestInput =
-            serde_json::from_str(r#"{"url":"https://moonrepo.dev","error_on_failure":false}"#)
+            serde_json::from_str(r#"{"url":"https://titon.dev","error_on_failure":false}"#)
                 .unwrap();
 
         assert!(!input.error_on_failure);

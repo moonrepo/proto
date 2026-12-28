@@ -4,8 +4,8 @@ version = "0.13.2"
 edition = "2024"
 license = "MIT"
 description = "A specification for working with partial, full, or aliased versions. Supports semver and calver."
-homepage = "https://moonrepo.dev/proto"
-repository = "https://github.com/moonrepo/proto"
+homepage = "https://titon.dev/proto"
+repository = "https://github.com/titon/proto"
 rust-version = "1.90.0"
 
 [package.metadata.docs.rs]

@@ -4,17 +4,17 @@ node = "24.5.0"
 unstable-lockfile = true
 
 # [plugins.backends]
-# asdf = "file://../moonrepo/plugins/target/wasm32-wasip1/release/asdf_backend.wasm"
-# cargo = "file://../moonrepo/plugins/target/wasm32-wasip1/release/cargo_backend.wasm"
-# npm = "file://../moonrepo/plugins/target/wasm32-wasip1/release/npm_backend.wasm"
+# asdf = "file://../plugins/target/wasm32-wasip1/release/asdf_backend.wasm"
+# cargo = "file://../plugins/target/wasm32-wasip1/release/cargo_backend.wasm"
+# npm = "file://../plugins/target/wasm32-wasip1/release/npm_backend.wasm"
 
 # [plugins.tools]
-# deno-test = "file://../moonrepo/plugins/target/wasm32-wasip1/release/deno_tool.wasm"
-# go-test = "file://../moonrepo/plugins/target/wasm32-wasip1/release/go_tool.wasm"
-# node-test = "file://../moonrepo/plugins/target/wasm32-wasip1/release/node_tool.wasm"
-# moon-test = "file://../moonrepo/plugins/target/wasm32-wasip1/release/moon_tool.wasm"
-# python-test = "file://../moonrepo/plugins/target/wasm32-wasip1/release/python_tool.wasm"
-# ruby-test = "file://../moonrepo/plugins/target/wasm32-wasip1/release/ruby_tool.wasm"
+# deno-test = "file://../plugins/target/wasm32-wasip1/release/deno_tool.wasm"
+# go-test = "file://../plugins/target/wasm32-wasip1/release/go_tool.wasm"
+# node-test = "file://../plugins/target/wasm32-wasip1/release/node_tool.wasm"
+# moon-test = "file://../plugins/target/wasm32-wasip1/release/moon_tool.wasm"
+# python-test = "file://../plugins/target/wasm32-wasip1/release/python_tool.wasm"
+# ruby-test = "file://../plugins/target/wasm32-wasip1/release/ruby_tool.wasm"
 # api-usage = "file://./plugins/target/wasm32-wasip1/release/proto_api_usage.wasm"
 
 # [tools.api-usage]

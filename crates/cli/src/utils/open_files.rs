@@ -6,7 +6,7 @@
 //! original before executing a tool, so that tools inherit the limit of the
 //! environment that proto was started in.
 //!
-//! @see https://github.com/moonrepo/proto/issues/1178
+//! @see https://github.com/titon/proto/issues/1178
 
 use std::io;
 use std::process::Command;

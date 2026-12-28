@@ -253,7 +253,7 @@ async fn get_tool_executable(
 // invocation of the same tool deeper in the tree (e.g. an npm script that
 // runs `node`) is reached through a real `fork` and carries a different
 // PID, so it must not be treated as a loop.
-// https://github.com/moonrepo/proto/issues/1086
+// https://github.com/titon/proto/issues/1086
 const FALLBACK_GUARD_VAR: &str = "PROTO_INTERNAL_RUN_FALLBACK";
 
 fn has_fallen_back(guard: &str, id: &str, pid: u32) -> bool {
@@ -321,7 +321,7 @@ fn find_global_executable(
         // it. Every proto shims directory contains a `registry.json`, so use
         // that as a reliable marker and skip such a directory regardless of
         // its name -- executing one of its shims would re-enter proto and
-        // loop. https://github.com/moonrepo/proto/issues/1086
+        // loop. https://github.com/titon/proto/issues/1086
         if path_dir.join("registry.json").is_file() {
             continue;
         }

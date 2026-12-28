@@ -203,8 +203,8 @@ pub async fn install_one(
             session.console.notice_with(NoticeOutput {
                 variant: Variant::Caution,
                 messages: vec![
-                    "Building from source is currently unstable. Please report general issues to <url>https://github.com/moonrepo/proto</url>".into(),
-                    "and tool specific issues to <url>https://github.com/moonrepo/plugins</url>.".into(),
+                    "Building from source is currently unstable. Please report general issues to <url>https://github.com/titon/proto</url>".into(),
+                    "and tool specific issues to <url>https://github.com/titon/plugins</url>.".into(),
                 ],
                 ..Default::default()
             })?;

@@ -128,7 +128,7 @@ fn converts_the_prefixes_themselves() {
 
 // `PathBuf` equality ignores trailing separators, so these must compare
 // the raw string form to catch a `join("")` on the stripped prefix.
-// https://github.com/moonrepo/moon/issues/2676
+// https://github.com/titon/moon/issues/2676
 #[cfg(not(windows))]
 #[test]
 fn converts_the_prefixes_themselves_without_trailing_separators() {

@@ -4,8 +4,8 @@ version = "0.38.0"
 edition = "2024"
 license = "MIT"
 description = "A plugin development kit for creating proto WASM plugins."
-homepage = "https://moonrepo.dev/proto"
-repository = "https://github.com/moonrepo/proto"
+homepage = "https://titon.dev/proto"
+repository = "https://github.com/titon/proto"
 rust-version = "1.85.0"
 
 [package.metadata.docs.rs]

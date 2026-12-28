@@ -82,7 +82,7 @@ mod run {
 
     // A fallback guard inherited from an unrelated ancestor process (a
     // different PID) must not abort the current invocation. This is the leak
-    // that broke nested npm tooling. https://github.com/moonrepo/proto/issues/1086
+    // that broke nested npm tooling. https://github.com/titon/proto/issues/1086
     #[test]
     fn fallback_guard_ignores_other_processes() {
         let sandbox = create_empty_proto_sandbox();

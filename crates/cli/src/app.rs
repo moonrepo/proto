@@ -328,7 +328,7 @@ pub enum Commands {
     #[command(
         name = "activate",
         about = "Activate proto for the current shell session by prepending tool directories to PATH and setting environment variables.",
-        long_about = "Activate proto for the current shell session by prepending tool directories to PATH and setting environment variables.\n\nThis should be ran within your shell profile.\nLearn more: https://moonrepo.dev/docs/proto/workflows"
+        long_about = "Activate proto for the current shell session by prepending tool directories to PATH and setting environment variables.\n\nThis should be ran within your shell profile.\nLearn more: https://titon.dev/proto/docs/workflows"
     )]
     Activate(ActivateArgs),
 
@@ -362,7 +362,7 @@ pub enum Commands {
     #[command(
         name = "deactivate",
         about = "Deactivate proto for the current shell session by reverting a previous activation.",
-        long_about = "Deactivate proto for the current shell session by unsetting environment variables, removing shell aliases, and restoring PATH.\n\nThis reverses what `proto activate` applied. Prefer calling the `proto_deactivate` shell function, as it also unregisters the activation hook.\nLearn more: https://moonrepo.dev/docs/proto/workflows"
+        long_about = "Deactivate proto for the current shell session by unsetting environment variables, removing shell aliases, and restoring PATH.\n\nThis reverses what `proto activate` applied. Prefer calling the `proto_deactivate` shell function, as it also unregisters the activation hook.\nLearn more: https://titon.dev/proto/docs/workflows"
     )]
     Deactivate(DeactivateArgs),
 

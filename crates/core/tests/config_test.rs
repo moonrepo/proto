@@ -313,8 +313,8 @@ file = ".env"
             ".prototools",
             r#"
 [plugins.tools]
-foo = "github://moonrepo/foo"
-bar = "https://moonrepo.dev/path/file.wasm"
+foo = "github://titon/foo"
+bar = "https://titon.dev/path/file.wasm"
 "#,
         );
 
@@ -326,13 +326,13 @@ bar = "https://moonrepo.dev/path/file.wasm"
                 (
                     Id::raw("bar"),
                     PluginLocator::Url(Box::new(UrlLocator {
-                        url: "https://moonrepo.dev/path/file.wasm".into()
+                        url: "https://titon.dev/path/file.wasm".into()
                     }))
                 ),
                 (
                     Id::raw("foo"),
                     PluginLocator::GitHub(Box::new(GitHubLocator {
-                        repo_slug: "moonrepo/foo".into(),
+                        repo_slug: "titon/foo".into(),
                         tag: None,
                         project_name: None
                     }))
@@ -348,14 +348,14 @@ bar = "https://moonrepo.dev/path/file.wasm"
             ".prototools",
             r#"
 [plugins.backends]
-foo = "github://moonrepo/foo"
+foo = "github://titon/foo"
 
 [plugins.tools]
-bar = "https://moonrepo.dev/path/file.wasm"
+bar = "https://titon.dev/path/file.wasm"
 
 [plugins]
-baz = "github://moonrepo/baz"
-qux = "https://moonrepo.dev/path/file.wasm"
+baz = "github://titon/baz"
+qux = "https://titon.dev/path/file.wasm"
 "#,
         );
 
@@ -366,7 +366,7 @@ qux = "https://moonrepo.dev/path/file.wasm"
             &BTreeMap::from_iter([(
                 Id::raw("foo"),
                 PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/foo".into(),
+                    repo_slug: "titon/foo".into(),
                     tag: None,
                     project_name: None
                 }))
@@ -378,7 +378,7 @@ qux = "https://moonrepo.dev/path/file.wasm"
             &BTreeMap::from_iter([(
                 Id::raw("bar"),
                 PluginLocator::Url(Box::new(UrlLocator {
-                    url: "https://moonrepo.dev/path/file.wasm".into()
+                    url: "https://titon.dev/path/file.wasm".into()
                 }))
             )])
         );
@@ -389,7 +389,7 @@ qux = "https://moonrepo.dev/path/file.wasm"
                 (
                     Id::raw("baz"),
                     PluginLocator::GitHub(Box::new(GitHubLocator {
-                        repo_slug: "moonrepo/baz".into(),
+                        repo_slug: "titon/baz".into(),
                         tag: None,
                         project_name: None
                     }))
@@ -397,7 +397,7 @@ qux = "https://moonrepo.dev/path/file.wasm"
                 (
                     Id::raw("qux"),
                     PluginLocator::Url(Box::new(UrlLocator {
-                        url: "https://moonrepo.dev/path/file.wasm".into()
+                        url: "https://titon.dev/path/file.wasm".into()
                     }))
                 )
             ])
@@ -1129,7 +1129,7 @@ bar = false
                 ".prototools",
                 r#"
 [backends.example]
-plugin = "github://moonrepo/example"
+plugin = "github://titon/example"
 "#,
             );
 
@@ -1145,7 +1145,7 @@ plugin = "github://moonrepo/example"
                     .as_ref()
                     .unwrap(),
                 &PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/example".into(),
+                    repo_slug: "titon/example".into(),
                     tag: None,
                     project_name: None
                 }))
@@ -1351,7 +1351,7 @@ file = ".env.tool"
                 ".prototools",
                 r#"
 "npm:typescript" = "*"
-"npm:@moonrepo/cli" = "*"
+"npm:@titon/cli" = "*"
 
 [backends.npm]
 baz = false
@@ -1359,7 +1359,7 @@ baz = false
 [tools."npm:typescript"]
 foo = "abc"
 
-[tools."npm:@moonrepo/cli"]
+[tools."npm:@titon/cli"]
 bar = false
 "#,
             );
@@ -1374,7 +1374,7 @@ bar = false
                         ToolSpec::parse("*").unwrap(),
                     ),
                     (
-                        ToolContext::parse("npm:@moonrepo/cli").unwrap(),
+                        ToolContext::parse("npm:@titon/cli").unwrap(),
                         ToolSpec::parse("*").unwrap(),
                     ),
                 ])
@@ -1394,7 +1394,7 @@ bar = false
                     .tools
                     .as_ref()
                     .unwrap()
-                    .get("npm:@moonrepo/cli")
+                    .get("npm:@titon/cli")
                     .is_some()
             );
         }
@@ -1444,7 +1444,7 @@ intercept-globals = false
                 ".prototools",
                 r#"
 [tools.node]
-plugin = "github://moonrepo/node"
+plugin = "github://titon/node"
 "#,
             );
 
@@ -1460,7 +1460,7 @@ plugin = "github://moonrepo/node"
                     .as_ref()
                     .unwrap(),
                 &PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/node".into(),
+                    repo_slug: "titon/node".into(),
                     tag: None,
                     project_name: None
                 }))
@@ -1869,14 +1869,14 @@ file = ".env.tool"
                 ".prototools",
                 r#"
 [tools.node]
-plugin = "github://moonrepo/node-override"
+plugin = "github://titon/node-override"
 
 [plugins.tools]
-node = "github://moonrepo/node"
-bun = "github://moonrepo/bun"
+node = "github://titon/node"
+bun = "github://titon/bun"
 
 [plugins]
-deno = "github://moonrepo/deno"
+deno = "github://titon/deno"
 "#,
             );
 
@@ -1886,17 +1886,17 @@ deno = "github://moonrepo/deno"
             // Tool config takes precedence over the plugins table
             assert_eq!(
                 config.get_plugin(&ctx("node"), PluginType::Tool),
-                Some(&github_locator("moonrepo/node-override"))
+                Some(&github_locator("titon/node-override"))
             );
 
             // Otherwise falls back to the scoped and legacy plugins tables
             assert_eq!(
                 config.get_plugin(&ctx("bun"), PluginType::Tool),
-                Some(&github_locator("moonrepo/bun"))
+                Some(&github_locator("titon/bun"))
             );
             assert_eq!(
                 config.get_plugin(&ctx("deno"), PluginType::Tool),
-                Some(&github_locator("moonrepo/deno"))
+                Some(&github_locator("titon/deno"))
             );
 
             // Backend lookups resolve the context's backend id,
@@ -1916,11 +1916,11 @@ deno = "github://moonrepo/deno"
                 ".prototools",
                 r#"
 [backends.asdf]
-plugin = "github://moonrepo/asdf-override"
+plugin = "github://titon/asdf-override"
 
 [plugins.backends]
-asdf = "github://moonrepo/asdf"
-vfox = "github://moonrepo/vfox"
+asdf = "github://titon/asdf"
+vfox = "github://titon/vfox"
 "#,
             );
 
@@ -1931,13 +1931,13 @@ vfox = "github://moonrepo/vfox"
             // resolved by the context's backend id
             assert_eq!(
                 config.get_plugin(&ctx("asdf:node"), PluginType::Backend),
-                Some(&github_locator("moonrepo/asdf-override"))
+                Some(&github_locator("titon/asdf-override"))
             );
 
             // Otherwise falls back to the scoped plugins table
             assert_eq!(
                 config.get_plugin(&ctx("vfox:node"), PluginType::Backend),
-                Some(&github_locator("moonrepo/vfox"))
+                Some(&github_locator("titon/vfox"))
             );
 
             // Backend plugins are not visible to tool lookups
@@ -1997,8 +1997,8 @@ vfox = "github://moonrepo/vfox"
                 ProtoConfig::from_partial(ProtoConfig::load_from(sandbox.path(), false).unwrap());
 
             assert_eq!(
-                config.rewrite_url("https://github.com/moonrepo/moon/releases/download/v1.37.1/moon-x86_64-apple-darwin"),
-                "https://replaced.com/lunarrepo/lunar/releases/download/v1.37.1/lunar-x86_64-apple-darwin",
+                config.rewrite_url("https://github.com/titon/moon/releases/download/v1.37.1/moon-x86_64-apple-darwin"),
+                "https://replaced.com/titon/lunar/releases/download/v1.37.1/lunar-x86_64-apple-darwin",
             );
         }
 

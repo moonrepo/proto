@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the proto registry dataset for moonrepo/community-plugins."""
+"""Generate the proto registry dataset for titon/community-plugins."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import tomllib
 from typing import Any
 
 
-COMMUNITY_REPOSITORY = "https://github.com/moonrepo/community-plugins"
+COMMUNITY_REPOSITORY = "https://github.com/titon/community-plugins"
 COMMUNITY_RAW_ROOT = (
-    "https://raw.githubusercontent.com/moonrepo/community-plugins/master/tools"
+    "https://raw.githubusercontent.com/titon/community-plugins/master/tools"
 )
 
 
@@ -98,7 +98,7 @@ def build_plugin_entry(path: Path) -> dict[str, Any]:
         "format": "toml",
         "name": require_string(manifest, "name", path),
         "description": metadata.get("description", ""),
-        "author": "moonrepo",
+        "author": "titon",
     }
 
     if not isinstance(entry["description"], str):
@@ -158,7 +158,7 @@ def main() -> None:
     parser.add_argument(
         "source_root",
         type=Path,
-        help="path to a checkout of moonrepo/community-plugins",
+        help="path to a checkout of titon/community-plugins",
     )
     parser.add_argument(
         "--output",

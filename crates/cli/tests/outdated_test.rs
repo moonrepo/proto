@@ -104,7 +104,7 @@ mod outdated {
         )
     }
 
-    // https://github.com/moonrepo/proto/issues/1120
+    // https://github.com/titon/proto/issues/1120
     #[test]
     fn newest_ignores_installed_versions_for_requirement() {
         let sandbox = create_empty_proto_sandbox_with_shared_plugins();

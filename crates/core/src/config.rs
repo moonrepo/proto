@@ -196,11 +196,11 @@ impl ProtoConfig {
     }
 
     pub fn builtin_proto_plugin(&self) -> PluginLocator {
-        find_debug_locator_with_fallback("proto_tool", "0.6.0")
+        find_debug_locator_with_fallback("proto_tool", "0.6.1")
     }
 
     pub fn builtin_schema_plugin(&self) -> PluginLocator {
-        find_debug_locator_with_fallback("schema_tool", "0.20.0")
+        find_debug_locator_with_fallback("schema_tool", "0.20.1")
     }
 
     pub fn inherit_builtin_plugins(&mut self) {
@@ -217,21 +217,21 @@ impl ProtoConfig {
         if !backends.contains_key("asdf") && is_backend_allowed("asdf") {
             backends.insert(
                 Id::raw("asdf"),
-                find_debug_locator_with_fallback("asdf_backend", "0.4.0"),
+                find_debug_locator_with_fallback("asdf_backend", "0.4.1"),
             );
         }
 
         if !backends.contains_key("cargo") && is_backend_allowed("cargo") {
             backends.insert(
                 Id::raw("cargo"),
-                find_debug_locator_with_fallback("cargo_backend", "0.2.0"),
+                find_debug_locator_with_fallback("cargo_backend", "0.2.1"),
             );
         }
 
         if !backends.contains_key("npm") && is_backend_allowed("npm") {
             backends.insert(
                 Id::raw("npm"),
-                find_debug_locator_with_fallback("npm_backend", "0.2.0"),
+                find_debug_locator_with_fallback("npm_backend", "0.2.1"),
             );
         }
 
@@ -240,28 +240,28 @@ impl ProtoConfig {
         if !tools.contains_key("bun") && is_tool_allowed("bun") {
             tools.insert(
                 Id::raw("bun"),
-                find_debug_locator_with_fallback("bun_tool", "0.17.1"),
+                find_debug_locator_with_fallback("bun_tool", "0.17.2"),
             );
         }
 
         if !tools.contains_key("deno") && is_tool_allowed("deno") {
             tools.insert(
                 Id::raw("deno"),
-                find_debug_locator_with_fallback("deno_tool", "0.16.1"),
+                find_debug_locator_with_fallback("deno_tool", "0.16.2"),
             );
         }
 
         if !tools.contains_key("dotnet") && is_tool_allowed("dotnet") {
             tools.insert(
                 Id::raw("dotnet"),
-                find_debug_locator_with_fallback("dotnet_tool", "0.1.0"),
+                find_debug_locator_with_fallback("dotnet_tool", "0.1.1"),
             );
         }
 
         if !tools.contains_key("go") && is_tool_allowed("go") {
             tools.insert(
                 Id::raw("go"),
-                find_debug_locator_with_fallback("go_tool", "0.17.0"),
+                find_debug_locator_with_fallback("go_tool", "0.17.1"),
             );
         }
 
@@ -269,7 +269,7 @@ impl ProtoConfig {
             if !tools.contains_key(id) && is_tool_allowed(id) {
                 tools.insert(
                     Id::raw(id),
-                    find_debug_locator_with_fallback("java_tool", "0.2.0"),
+                    find_debug_locator_with_fallback("java_tool", "0.2.1"),
                 );
             }
         }
@@ -277,21 +277,21 @@ impl ProtoConfig {
         if !tools.contains_key("kotlin") && is_tool_allowed("kotlin") {
             tools.insert(
                 Id::raw("kotlin"),
-                find_debug_locator_with_fallback("kotlin_tool", "0.2.0"),
+                find_debug_locator_with_fallback("kotlin_tool", "0.2.1"),
             );
         }
 
         if !tools.contains_key("moon") && is_tool_allowed("moon") {
             tools.insert(
                 Id::raw("moon"),
-                find_debug_locator_with_fallback("moon_tool", "0.5.0"),
+                find_debug_locator_with_fallback("moon_tool", "0.5.1"),
             );
         }
 
         if !tools.contains_key("node") && is_tool_allowed("node") {
             tools.insert(
                 Id::raw("node"),
-                find_debug_locator_with_fallback("node_tool", "0.18.1"),
+                find_debug_locator_with_fallback("node_tool", "0.18.2"),
             );
         }
 
@@ -299,7 +299,7 @@ impl ProtoConfig {
             if !tools.contains_key(depman) && is_tool_allowed(depman) {
                 tools.insert(
                     Id::raw(depman),
-                    find_debug_locator_with_fallback("node_depman_tool", "0.21.1"),
+                    find_debug_locator_with_fallback("node_depman_tool", "0.21.2"),
                 );
             }
         }
@@ -307,56 +307,56 @@ impl ProtoConfig {
         if !tools.contains_key("poetry") && is_tool_allowed("poetry") {
             tools.insert(
                 Id::raw("poetry"),
-                find_debug_locator_with_fallback("python_poetry_tool", "0.2.0"),
+                find_debug_locator_with_fallback("python_poetry_tool", "0.2.1"),
             );
         }
 
         if !tools.contains_key("python") && is_tool_allowed("python") {
             tools.insert(
                 Id::raw("python"),
-                find_debug_locator_with_fallback("python_tool", "0.16.0"),
+                find_debug_locator_with_fallback("python_tool", "0.16.1"),
             );
         }
 
         if !tools.contains_key("uv") && is_tool_allowed("uv") {
             tools.insert(
                 Id::raw("uv"),
-                find_debug_locator_with_fallback("python_uv_tool", "0.4.0"),
+                find_debug_locator_with_fallback("python_uv_tool", "0.4.1"),
             );
         }
 
         if !tools.contains_key("ruby") && is_tool_allowed("ruby") {
             tools.insert(
                 Id::raw("ruby"),
-                find_debug_locator_with_fallback("ruby_tool", "0.4.0"),
+                find_debug_locator_with_fallback("ruby_tool", "0.4.1"),
             );
         }
 
         if !tools.contains_key("rust") && is_tool_allowed("rust") {
             tools.insert(
                 Id::raw("rust"),
-                find_debug_locator_with_fallback("rust_tool", "0.14.1"),
+                find_debug_locator_with_fallback("rust_tool", "0.14.2"),
             );
         }
 
         if !tools.contains_key("swift") && is_tool_allowed("swift") {
             tools.insert(
                 Id::raw("swift"),
-                find_debug_locator_with_fallback("swift_tool", "0.2.1"),
+                find_debug_locator_with_fallback("swift_tool", "0.2.2"),
             );
         }
 
         if !tools.contains_key("zig") && is_tool_allowed("zig") {
             tools.insert(
                 Id::raw("zig"),
-                find_debug_locator_with_fallback("zig_tool", "0.2.0"),
+                find_debug_locator_with_fallback("zig_tool", "0.2.1"),
             );
         }
 
         if !tools.contains_key("zls") && is_tool_allowed("zls") {
             tools.insert(
                 Id::raw("zls"),
-                find_debug_locator_with_fallback("zig_ls_tool", "0.2.0"),
+                find_debug_locator_with_fallback("zig_ls_tool", "0.2.1"),
             );
         }
 
@@ -459,7 +459,7 @@ impl ProtoConfig {
             ConfigError::Validator { error, .. } => ConfigError::Validator {
                 location: path.to_string_lossy().to_string(),
                 error,
-                help: Some(color::muted_light("https://moonrepo.dev/docs/proto/config")),
+                help: Some(color::muted_light("https://titon.dev/proto/docs/config")),
             },
             _ => error,
         })?;
@@ -500,7 +500,7 @@ impl ProtoConfig {
                 return Err(ConfigError::Validator {
                     location: path.to_string_lossy().to_string(),
                     error: Box::new(error),
-                    help: Some(color::muted_light("https://moonrepo.dev/docs/proto/config")),
+                    help: Some(color::muted_light("https://titon.dev/proto/docs/config")),
                 }
                 .into());
             }
@@ -903,7 +903,7 @@ pub fn find_debug_locator_with_fallback(name: &str, version: &str) -> PluginLoca
         if use_urls {
             PluginLocator::Url(Box::new(UrlLocator {
                 url: format!(
-                    "https://github.com/moonrepo/plugins/releases/download/{name}-v{version}/{name}.wasm"
+                    "https://github.com/titon/plugins/releases/download/{name}-v{version}/{name}.wasm"
                 ),
             }))
         } else {

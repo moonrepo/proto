@@ -2,25 +2,31 @@
 
 ## Plugin changelogs
 
-- [Bun](https://github.com/moonrepo/plugins/blob/master/tools/bun/CHANGELOG.md)
-- [Deno](https://github.com/moonrepo/plugins/blob/master/tools/deno/CHANGELOG.md)
-- [.NET](https://github.com/moonrepo/plugins/blob/master/tools/dotnet/CHANGELOG.md)
-- [Go](https://github.com/moonrepo/plugins/blob/master/tools/go/CHANGELOG.md)
-- [moon](https://github.com/moonrepo/plugins/blob/master/tools/moon/CHANGELOG.md)
-- [Java](https://github.com/moonrepo/plugins/blob/master/tools/java/CHANGELOG.md)
-- [Kotlin](https://github.com/moonrepo/plugins/blob/master/tools/kotlin/CHANGELOG.md)
-- [Node](https://github.com/moonrepo/plugins/blob/master/tools/node/CHANGELOG.md)
-- [npm, pnpm, yarn](https://github.com/moonrepo/plugins/blob/master/tools/node-depman/CHANGELOG.md)
-- [Nub](https://github.com/moonrepo/plugins/blob/master/tools/node-depman/CHANGELOG.md)
-- [Poetry](https://github.com/moonrepo/plugins/blob/master/tools/python-poetry/CHANGELOG.md)
-- [Python](https://github.com/moonrepo/plugins/blob/master/tools/python/CHANGELOG.md)
-- [uv](https://github.com/moonrepo/plugins/blob/master/tools/python-uv/CHANGELOG.md)
-- [Ruby](https://github.com/moonrepo/plugins/blob/master/tools/ruby/CHANGELOG.md)
-- [Rust](https://github.com/moonrepo/plugins/blob/master/tools/rust/CHANGELOG.md)
-- [Swift](https://github.com/moonrepo/plugins/blob/master/tools/swift/CHANGELOG.md)
-- [Schema (TOML, JSON, YAML)](https://github.com/moonrepo/plugins/blob/master/tools/internal-schema/CHANGELOG.md)
-- [Zig](https://github.com/moonrepo/plugins/blob/master/tools/zig/CHANGELOG.md)
-- [ZLS](https://github.com/moonrepo/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
+- [Bun](https://github.com/titon/plugins/blob/master/tools/bun/CHANGELOG.md)
+- [Deno](https://github.com/titon/plugins/blob/master/tools/deno/CHANGELOG.md)
+- [.NET](https://github.com/titon/plugins/blob/master/tools/dotnet/CHANGELOG.md)
+- [Go](https://github.com/titon/plugins/blob/master/tools/go/CHANGELOG.md)
+- [moon](https://github.com/titon/plugins/blob/master/tools/moon/CHANGELOG.md)
+- [Java](https://github.com/titon/plugins/blob/master/tools/java/CHANGELOG.md)
+- [Kotlin](https://github.com/titon/plugins/blob/master/tools/kotlin/CHANGELOG.md)
+- [Node](https://github.com/titon/plugins/blob/master/tools/node/CHANGELOG.md)
+- [npm, pnpm, yarn](https://github.com/titon/plugins/blob/master/tools/node-depman/CHANGELOG.md)
+- [Nub](https://github.com/titon/plugins/blob/master/tools/node-depman/CHANGELOG.md)
+- [Poetry](https://github.com/titon/plugins/blob/master/tools/python-poetry/CHANGELOG.md)
+- [Python](https://github.com/titon/plugins/blob/master/tools/python/CHANGELOG.md)
+- [uv](https://github.com/titon/plugins/blob/master/tools/python-uv/CHANGELOG.md)
+- [Ruby](https://github.com/titon/plugins/blob/master/tools/ruby/CHANGELOG.md)
+- [Rust](https://github.com/titon/plugins/blob/master/tools/rust/CHANGELOG.md)
+- [Swift](https://github.com/titon/plugins/blob/master/tools/swift/CHANGELOG.md)
+- [Schema (TOML, JSON, YAML)](https://github.com/titon/plugins/blob/master/tools/internal-schema/CHANGELOG.md)
+- [Zig](https://github.com/titon/plugins/blob/master/tools/zig/CHANGELOG.md)
+- [ZLS](https://github.com/titon/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
+
+## Unreleased
+
+#### ⚙️ Internal
+
+- Initial changes for the moonrepo -> Titon rebrand.
 
 ## 0.65.2
 

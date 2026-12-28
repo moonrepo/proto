@@ -439,7 +439,7 @@ impl ServerHandler for ProtoMcp {
         // and would report rmcp's name and version
         .with_server_info(
             Implementation::new("proto", self.session.cli_version.to_string())
-                .with_website_url("https://moonrepo.dev/proto")
+                .with_website_url("https://titon.dev/proto")
         )
         .with_instructions(
             "The proto MCP server provides resources and tools for managing your toolchain, environment, and more."

@@ -205,7 +205,7 @@ mod tests {
             .can_certify(true)
             .can_sign(false)
             .can_encrypt(EncryptionCaps::None)
-            .primary_user_id("Proto Test <test@moonrepo.dev>".into())
+            .primary_user_id("Proto Test <test@titon.dev>".into())
             .subkeys(vec![signing_subkey.build().unwrap()]);
 
         let secret_key = params

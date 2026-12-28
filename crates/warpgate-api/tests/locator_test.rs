@@ -25,42 +25,42 @@ mod locator {
 
         assert_eq!(
             PluginLocator::GitHub(Box::new(GitHubLocator {
-                repo_slug: "moonrepo/proto".into(),
+                repo_slug: "titon/proto".into(),
                 tag: None,
                 project_name: None,
             }))
             .to_string(),
-            "github://moonrepo/proto"
+            "github://titon/proto"
         );
 
         assert_eq!(
             PluginLocator::GitHub(Box::new(GitHubLocator {
-                repo_slug: "moonrepo/proto".into(),
+                repo_slug: "titon/proto".into(),
                 tag: None,
                 project_name: Some("tool".into()),
             }))
             .to_string(),
-            "github://moonrepo/proto/tool"
+            "github://titon/proto/tool"
         );
 
         assert_eq!(
             PluginLocator::GitHub(Box::new(GitHubLocator {
-                repo_slug: "moonrepo/proto".into(),
+                repo_slug: "titon/proto".into(),
                 tag: Some("latest".into()),
                 project_name: None,
             }))
             .to_string(),
-            "github://moonrepo/proto@latest"
+            "github://titon/proto@latest"
         );
 
         assert_eq!(
             PluginLocator::GitHub(Box::new(GitHubLocator {
-                repo_slug: "moonrepo/proto".into(),
+                repo_slug: "titon/proto".into(),
                 tag: Some("latest".into()),
                 project_name: Some("tool".into()),
             }))
             .to_string(),
-            "github://moonrepo/proto/tool@latest"
+            "github://titon/proto/tool@latest"
         );
     }
 
@@ -125,10 +125,10 @@ mod locator {
         #[test]
         fn parses_slug() {
             assert_eq!(
-                PluginLocator::try_from("registry://moonrepo/java".to_string()).unwrap(),
+                PluginLocator::try_from("registry://titon/java".to_string()).unwrap(),
                 PluginLocator::Registry(Box::new(RegistryLocator {
                     registry: None,
-                    namespace: Some("moonrepo".into()),
+                    namespace: Some("titon".into()),
                     tag: None,
                     image: "java".into(),
                 }))
@@ -139,12 +139,12 @@ mod locator {
         fn parses_deep_slug() {
             assert_eq!(
                 PluginLocator::try_from(
-                    "registry://moonrepo/org/namespace1/namspace2/java".to_string()
+                    "registry://titon/org/namespace1/namspace2/java".to_string()
                 )
                 .unwrap(),
                 PluginLocator::Registry(Box::new(RegistryLocator {
                     registry: None,
-                    namespace: Some("moonrepo/org/namespace1/namspace2".into()),
+                    namespace: Some("titon/org/namespace1/namspace2".into()),
                     tag: None,
                     image: "java".into(),
                 }))
@@ -155,11 +155,11 @@ mod locator {
         fn parses_deep_slug_with_domain() {
             assert_eq!(
                 PluginLocator::try_from(
-                    "registry://registry.moonrepo.dev/org/namespace1/namspace2/java".to_string()
+                    "registry://registry.titon.dev/org/namespace1/namspace2/java".to_string()
                 )
                 .unwrap(),
                 PluginLocator::Registry(Box::new(RegistryLocator {
-                    registry: Some("registry.moonrepo.dev".into()),
+                    registry: Some("registry.titon.dev".into()),
                     namespace: Some("org/namespace1/namspace2".into()),
                     tag: None,
                     image: "java".into(),
@@ -171,12 +171,12 @@ mod locator {
         fn parses_tag_data() {
             assert_eq!(
                 PluginLocator::try_from(
-                    "registry://moonrepo/org/namespace1/namspace2/java:something".to_string()
+                    "registry://titon/org/namespace1/namspace2/java:something".to_string()
                 )
                 .unwrap(),
                 PluginLocator::Registry(Box::new(RegistryLocator {
                     registry: None,
-                    namespace: Some("moonrepo/org/namespace1/namspace2".into()),
+                    namespace: Some("titon/org/namespace1/namspace2".into()),
                     tag: Some("something".into()),
                     image: "java".into(),
                 }))
@@ -187,13 +187,12 @@ mod locator {
         fn parses_tag_data_with_domain() {
             assert_eq!(
                 PluginLocator::try_from(
-                    "registry://ghcr.io/moonrepo/org/namespace1/namspace2/java:something"
-                        .to_string()
+                    "registry://ghcr.io/titon/org/namespace1/namspace2/java:something".to_string()
                 )
                 .unwrap(),
                 PluginLocator::Registry(Box::new(RegistryLocator {
                     registry: Some("ghcr.io".into()),
-                    namespace: Some("moonrepo/org/namespace1/namspace2".into()),
+                    namespace: Some("titon/org/namespace1/namspace2".into()),
                     tag: Some("something".into()),
                     image: "java".into(),
                 }))
@@ -353,15 +352,15 @@ mod locator {
         #[test]
         #[should_panic(expected = "MissingGitHubOrg")]
         fn errors_no_slug() {
-            PluginLocator::try_from("github://moonrepo".to_string()).unwrap();
+            PluginLocator::try_from("github://titon".to_string()).unwrap();
         }
 
         #[test]
         fn parses_slug_legacy() {
             assert_eq!(
-                PluginLocator::try_from("github:moonrepo/bun".to_string()).unwrap(),
+                PluginLocator::try_from("github:titon/bun".to_string()).unwrap(),
                 PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/bun".into(),
+                    repo_slug: "titon/bun".into(),
                     tag: None,
                     project_name: None,
                 }))
@@ -371,9 +370,9 @@ mod locator {
         #[test]
         fn parses_slug() {
             assert_eq!(
-                PluginLocator::try_from("github://moonrepo/bun".to_string()).unwrap(),
+                PluginLocator::try_from("github://titon/bun".to_string()).unwrap(),
                 PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/bun".into(),
+                    repo_slug: "titon/bun".into(),
                     tag: None,
                     project_name: None,
                 }))
@@ -383,9 +382,9 @@ mod locator {
         #[test]
         fn parses_slug_with_file() {
             assert_eq!(
-                PluginLocator::try_from("github://moonrepo/plugins/bun_tool".to_string()).unwrap(),
+                PluginLocator::try_from("github://titon/plugins/bun_tool".to_string()).unwrap(),
                 PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/plugins".into(),
+                    repo_slug: "titon/plugins".into(),
                     tag: None,
                     project_name: Some("bun_tool".into()),
                 }))
@@ -395,9 +394,9 @@ mod locator {
         #[test]
         fn parses_latest() {
             assert_eq!(
-                PluginLocator::try_from("github://moonrepo/bun-plugin@latest".to_string()).unwrap(),
+                PluginLocator::try_from("github://titon/bun-plugin@latest".to_string()).unwrap(),
                 PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/bun-plugin".into(),
+                    repo_slug: "titon/bun-plugin".into(),
                     tag: Some("latest".into()),
                     project_name: None,
                 }))
@@ -407,9 +406,9 @@ mod locator {
         #[test]
         fn parses_tag() {
             assert_eq!(
-                PluginLocator::try_from("github://moonrepo/bun_plugin@v1.2.3".to_string()).unwrap(),
+                PluginLocator::try_from("github://titon/bun_plugin@v1.2.3".to_string()).unwrap(),
                 PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/bun_plugin".into(),
+                    repo_slug: "titon/bun_plugin".into(),
                     tag: Some("v1.2.3".into()),
                     project_name: None,
                 }))
@@ -419,10 +418,10 @@ mod locator {
         #[test]
         fn parses_tag_with_file() {
             assert_eq!(
-                PluginLocator::try_from("github://moonrepo/plugins/bun_tool@v1.2.3".to_string())
+                PluginLocator::try_from("github://titon/plugins/bun_tool@v1.2.3".to_string())
                     .unwrap(),
                 PluginLocator::GitHub(Box::new(GitHubLocator {
-                    repo_slug: "moonrepo/plugins".into(),
+                    repo_slug: "titon/plugins".into(),
                     tag: Some("v1.2.3".into()),
                     project_name: Some("bun_tool".into()),
                 }))

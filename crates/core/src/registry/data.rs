@@ -65,7 +65,7 @@ pub struct PluginEntry {
     pub id: Id,
 
     /// The location in which to acquire the plugin.
-    /// More information: https://moonrepo.dev/docs/guides/wasm-plugins#configuring-plugin-locations
+    /// More information: https://titon.dev/wasm/docs/plugin-locators
     pub locator: PluginLocator,
 
     /// Format of the plugin: WASM, or TOML

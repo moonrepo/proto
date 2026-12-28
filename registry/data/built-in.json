@@ -4,18 +4,15 @@
   "plugins": [
     {
       "id": "bun",
-      "locator": "github://moonrepo/plugins/bun_tool",
+      "locator": "github://titon/plugins/bun_tool",
       "format": "wasm",
       "name": "Bun",
       "description": "Bun is an all-in-one runtime and toolset for JavaScript and TypeScript, powered by Zig and Webkit.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://bun.sh/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "bun",
-      "bins": [
-        "bun",
-        "bunx"
-      ],
+      "bins": ["bun", "bunx"],
       "detectionSources": [
         {
           "file": ".bumrc",
@@ -29,48 +26,38 @@
           "label": "volta, engines, packageManager"
         }
       ],
-      "globalsDirs": [
-        "~/.bun/bin"
-      ]
+      "globalsDirs": ["~/.bun/bin"]
     },
     {
       "id": "deno",
-      "locator": "github://moonrepo/plugins/deno_tool",
+      "locator": "github://titon/plugins/deno_tool",
       "format": "wasm",
       "name": "Deno",
       "description": "Deno is a secure runtime for JavaScript and TypeScript, powered by Rust and Chrome's V8 engine.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://deno.land/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "denojs",
-      "bins": [
-        "deno"
-      ],
+      "bins": ["deno"],
       "detectionSources": [
         {
           "file": ".dvmrc",
           "url": "https://github.com/justjavac/dvm"
         }
       ],
-      "globalsDirs": [
-        "$DENO_INSTALL_ROOT/bin",
-        "$DENO_HOME/bin",
-        "~/.deno/bin"
-      ]
+      "globalsDirs": ["$DENO_INSTALL_ROOT/bin", "$DENO_HOME/bin", "~/.deno/bin"]
     },
     {
       "id": "dotnet",
-      "locator": "github://moonrepo/plugins/dotnet_tool",
+      "locator": "github://titon/plugins/dotnet_tool",
       "format": "wasm",
       "name": ".NET",
       "description": ".NET is a free, open-source, and cross-platform developer platform for building apps with C#, F#, and Visual Basic.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://dotnet.microsoft.com/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "dot-net",
-      "bins": [
-        "dotnet"
-      ],
+      "bins": ["dotnet"],
       "detectionSources": [
         {
           "file": "global.json",
@@ -78,25 +65,19 @@
           "url": "https://learn.microsoft.com/en-us/dotnet/core/tools/global-json"
         }
       ],
-      "globalsDirs": [
-        "$DOTNET_CLI_HOME/.dotnet/tools",
-        "~/.dotnet/tools"
-      ]
+      "globalsDirs": ["$DOTNET_CLI_HOME/.dotnet/tools", "~/.dotnet/tools"]
     },
     {
       "id": "go",
-      "locator": "github://moonrepo/plugins/go_tool",
+      "locator": "github://titon/plugins/go_tool",
       "format": "wasm",
       "name": "Go",
       "description": "Go is a simple, secure, and fast systems language.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://go.dev/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "go",
-      "bins": [
-        "go",
-        "gofmt"
-      ],
+      "bins": ["go", "gofmt"],
       "detectionSources": [
         {
           "file": "go.work",
@@ -107,28 +88,19 @@
           "url": "https://go.dev/doc/modules/gomod-ref"
         }
       ],
-      "globalsDirs": [
-        "$GOBIN",
-        "$GOROOT/bin",
-        "$GOPATH/bin",
-        "~/go/bin"
-      ]
+      "globalsDirs": ["$GOBIN", "$GOROOT/bin", "$GOPATH/bin", "~/go/bin"]
     },
     {
       "id": "java",
-      "locator": "github://moonrepo/plugins/java_tool",
+      "locator": "github://titon/plugins/java_tool",
       "format": "wasm",
       "name": "Java",
       "description": "Java is a high-level, class-based, object-oriented programming language.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://www.java.com/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "java",
-      "bins": [
-        "java",
-        "javac",
-        "jar"
-      ],
+      "bins": ["java", "javac", "jar"],
       "detectionSources": [
         {
           "file": ".java-version",
@@ -139,24 +111,19 @@
           "url": "https://sdkman.io/"
         }
       ],
-      "globalsDirs": [
-        "$JAVA_HOME/bin"
-      ]
+      "globalsDirs": ["$JAVA_HOME/bin"]
     },
     {
       "id": "kotlin",
-      "locator": "github://moonrepo/plugins/kotlin_tool",
+      "locator": "github://titon/plugins/kotlin_tool",
       "format": "wasm",
       "name": "Kotlin",
       "description": "Kotlin is a concise, multiplatform, and statically typed programming language that runs on the JVM.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://kotlinlang.org/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "kotlin",
-      "bins": [
-        "kotlin",
-        "kotlinc"
-      ],
+      "bins": ["kotlin", "kotlinc"],
       "detectionSources": [
         {
           "file": ".kotlin-version"
@@ -169,30 +136,26 @@
     },
     {
       "id": "moon",
-      "locator": "github://moonrepo/plugins/moon_tool",
+      "locator": "github://titon/plugins/moon_tool",
       "format": "wasm",
       "name": "moon",
       "description": "moon is a multi-language build system and codebase management tool.",
-      "author": "moonrepo",
-      "homepageUrl": "https://moonrepo.dev/moon",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
-      "bins": [
-        "moon"
-      ]
+      "author": "titon",
+      "homepageUrl": "https://titon.dev/moon",
+      "repositoryUrl": "https://github.com/titon/plugins",
+      "bins": ["moon"]
     },
     {
       "id": "node",
-      "locator": "github://moonrepo/plugins/node_tool",
+      "locator": "github://titon/plugins/node_tool",
       "format": "wasm",
       "name": "Node.js",
       "description": "Node.js is a JavaScript runtime built on Chrome's V8 engine.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://nodejs.org/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "nodejs",
-      "bins": [
-        "node"
-      ],
+      "bins": ["node"],
       "detectionSources": [
         {
           "file": ".nvmrc",
@@ -207,93 +170,73 @@
           "label": "volta, engines"
         }
       ],
-      "globalsDirs": [
-        "~/.proto/tools/node/globals/bin"
-      ]
+      "globalsDirs": ["~/.proto/tools/node/globals/bin"]
     },
     {
       "id": "npm",
-      "locator": "github://moonrepo/plugins/node_depman_tool",
+      "locator": "github://titon/plugins/node_depman_tool",
       "format": "wasm",
       "name": "npm",
       "description": "A Node.js package manager.",
-      "author": "moonrepo",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "author": "titon",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "npm",
-      "bins": [
-        "npm",
-        "npx",
-        "node-gyp"
-      ],
+      "bins": ["npm", "npx", "node-gyp"],
       "detectionSources": [
         {
           "file": "package.json",
           "label": "volta, engines, packageManager"
         }
       ],
-      "globalsDirs": [
-        "~/.proto/tools/node/globals/bin"
-      ]
+      "globalsDirs": ["~/.proto/tools/node/globals/bin"]
     },
     {
       "id": "nub",
-      "locator": "github://moonrepo/plugins/node_depman_tool",
+      "locator": "github://titon/plugins/node_depman_tool",
       "format": "wasm",
       "name": "nub",
       "description": "A fast, all-in-one Node.js toolkit and package manager.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://nubjs.com/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
-      "bins": [
-        "nub",
-        "nubx"
-      ],
+      "repositoryUrl": "https://github.com/titon/plugins",
+      "bins": ["nub", "nubx"],
       "detectionSources": [
         {
           "file": "package.json",
           "label": "volta, engines, packageManager"
         }
       ],
-      "globalsDirs": [
-        "~/.proto/tools/node/globals/bin"
-      ]
+      "globalsDirs": ["~/.proto/tools/node/globals/bin"]
     },
     {
       "id": "pnpm",
-      "locator": "github://moonrepo/plugins/node_depman_tool",
+      "locator": "github://titon/plugins/node_depman_tool",
       "format": "wasm",
       "name": "pnpm",
       "description": "A Node.js package manager.",
-      "author": "moonrepo",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "author": "titon",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "pnpm",
-      "bins": [
-        "pnpm",
-        "pnpx"
-      ],
+      "bins": ["pnpm", "pnpx"],
       "detectionSources": [
         {
           "file": "package.json",
           "label": "volta, engines, packageManager"
         }
       ],
-      "globalsDirs": [
-        "~/.proto/tools/node/globals/bin"
-      ]
+      "globalsDirs": ["~/.proto/tools/node/globals/bin"]
     },
     {
       "id": "poetry",
-      "locator": "github://moonrepo/plugins/python_poetry_tool",
+      "locator": "github://titon/plugins/python_poetry_tool",
       "format": "wasm",
       "name": "Poetry",
       "description": "Python packaging and dependency management made easy.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://python-poetry.org/",
       "repositoryUrl": "https://github.com/python-poetry/poetry",
       "devicon": "poetry",
-      "bins": [
-        "poetry"
-      ],
+      "bins": ["poetry"],
       "detectionSources": [
         {
           "file": ".poetry-version"
@@ -302,45 +245,34 @@
     },
     {
       "id": "python",
-      "locator": "github://moonrepo/plugins/python_tool",
+      "locator": "github://titon/plugins/python_tool",
       "format": "wasm",
       "name": "Python",
       "description": "Python is a high-level, general-purpose programming language.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://www.python.org/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "python",
-      "bins": [
-        "python",
-        "pip"
-      ],
+      "bins": ["python", "pip"],
       "detectionSources": [
         {
           "file": ".python-version",
           "url": "https://github.com/pyenv/pyenv"
         }
       ],
-      "globalsDirs": [
-        "~/.proto/tools/python/x.x.x/install/bin"
-      ]
+      "globalsDirs": ["~/.proto/tools/python/x.x.x/install/bin"]
     },
     {
       "id": "ruby",
-      "locator": "github://moonrepo/plugins/ruby_tool",
+      "locator": "github://titon/plugins/ruby_tool",
       "format": "wasm",
       "name": "Ruby",
       "description": "A dynamic, open source programming language with a focus on simplicity and productivity.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://www.ruby-lang.org/en/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "ruby",
-      "bins": [
-        "ruby",
-        "rake",
-        "gem",
-        "bundle",
-        "irb"
-      ],
+      "bins": ["ruby", "rake", "gem", "bundle", "irb"],
       "detectionSources": [
         {
           "file": ".ruby-version",
@@ -350,13 +282,13 @@
     },
     {
       "id": "rust",
-      "locator": "github://moonrepo/plugins/rust_tool",
+      "locator": "github://titon/plugins/rust_tool",
       "format": "wasm",
       "name": "Rust",
       "description": "Rust is a blazingly fast and memory-efficient systems language.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://www.rust-lang.org/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "rust",
       "bins": [],
       "detectionSources": [
@@ -375,19 +307,15 @@
     },
     {
       "id": "swift",
-      "locator": "github://moonrepo/plugins/swift_tool",
+      "locator": "github://titon/plugins/swift_tool",
       "format": "wasm",
       "name": "Swift",
       "description": "Swift is a general-purpose programming language built with a focus on safety, performance, and modern software design.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://www.swift.org/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "swift",
-      "bins": [
-        "swift",
-        "swiftc",
-        "sourcekit-lsp"
-      ],
+      "bins": ["swift", "swiftc", "sourcekit-lsp"],
       "detectionSources": [
         {
           "file": ".swift-version",
@@ -401,17 +329,14 @@
     },
     {
       "id": "uv",
-      "locator": "github://moonrepo/plugins/python_uv_tool",
+      "locator": "github://titon/plugins/python_uv_tool",
       "format": "wasm",
       "name": "uv",
       "description": "An extremely fast Python package and project manager.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://docs.astral.sh/uv",
       "repositoryUrl": "https://github.com/astral-sh/uv",
-      "bins": [
-        "uv",
-        "uvx"
-      ],
+      "bins": ["uv", "uvx"],
       "detectionSources": [
         {
           "file": "uv.toml",
@@ -424,40 +349,33 @@
     },
     {
       "id": "yarn",
-      "locator": "github://moonrepo/plugins/node_depman_tool",
+      "locator": "github://titon/plugins/node_depman_tool",
       "format": "wasm",
       "name": "Yarn",
       "description": "A Node.js package manager.",
-      "author": "moonrepo",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "author": "titon",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "yarn",
-      "bins": [
-        "yarn",
-        "yarnpkg"
-      ],
+      "bins": ["yarn", "yarnpkg"],
       "detectionSources": [
         {
           "file": "package.json",
           "label": "volta, engines, packageManager"
         }
       ],
-      "globalsDirs": [
-        "~/.proto/tools/node/globals/bin"
-      ]
+      "globalsDirs": ["~/.proto/tools/node/globals/bin"]
     },
     {
       "id": "zig",
-      "locator": "github://moonrepo/plugins/zig_tool",
+      "locator": "github://titon/plugins/zig_tool",
       "format": "wasm",
       "name": "Zig",
       "description": "Zig is a general-purpose language and toolchain for maintaining robust, optimal, and reusable software.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://ziglang.org/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "zig",
-      "bins": [
-        "zig"
-      ],
+      "bins": ["zig"],
       "detectionSources": [
         {
           "file": ".zig-version"
@@ -474,17 +392,15 @@
     },
     {
       "id": "zls",
-      "locator": "github://moonrepo/plugins/zig_ls_tool",
+      "locator": "github://titon/plugins/zig_ls_tool",
       "format": "wasm",
       "name": "ZLS",
       "description": "ZLS is the Zig language server, providing completion, diagnostics, and more to editors.",
-      "author": "moonrepo",
+      "author": "titon",
       "homepageUrl": "https://zigtools.org/zls/",
-      "repositoryUrl": "https://github.com/moonrepo/plugins",
+      "repositoryUrl": "https://github.com/titon/plugins",
       "devicon": "zig",
-      "bins": [
-        "zls"
-      ],
+      "bins": ["zls"],
       "detectionSources": [
         {
           "file": ".zig-version"

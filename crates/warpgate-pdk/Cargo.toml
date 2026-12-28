@@ -4,8 +4,8 @@ version = "0.20.3"
 edition = "2024"
 license = "MIT"
 description = "Reusable WASM macros and functions for plugin developer kits."
-homepage = "https://moonrepo.dev/proto"
-repository = "https://github.com/moonrepo/proto"
+homepage = "https://titon.dev/proto"
+repository = "https://github.com/titon/proto"
 rust-version = "1.85.0"
 
 [package.metadata.docs.rs]
