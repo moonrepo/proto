@@ -870,7 +870,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1911,7 +1911,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2925,7 +2925,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3869,7 +3869,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4457,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "proto_codegen"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "proto_core",
  "proto_pdk_api",
@@ -4467,7 +4467,7 @@ dependencies = [
 
 [[package]]
 name = "proto_core"
-version = "0.65.2"
+version = "0.65.3"
 dependencies = [
  "ai_env",
  "clap",
@@ -4516,7 +4516,7 @@ dependencies = [
 
 [[package]]
 name = "proto_pdk"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "extism-pdk",
  "proto_pdk",
@@ -4528,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "proto_pdk_api"
-version = "0.37.1"
+version = "0.37.2"
 dependencies = [
  "derive_setters",
  "proto_pdk_api",
@@ -4545,7 +4545,7 @@ dependencies = [
 
 [[package]]
 name = "proto_pdk_test_utils"
-version = "0.53.0"
+version = "0.53.1"
 dependencies = [
  "extism",
  "proto_core",
@@ -4558,7 +4558,7 @@ dependencies = [
 
 [[package]]
 name = "proto_shim"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "dirs 7.0.0",
  "windows-sys 0.101.0",
@@ -4651,7 +4651,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5139,7 +5139,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5207,7 +5207,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6186,7 +6186,7 @@ dependencies = [
 
 [[package]]
 name = "system_env"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "regex",
  "schematic",
@@ -6224,7 +6224,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6935,7 +6935,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "version_spec"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "compact_str 0.10.0",
  "pest",
@@ -6977,7 +6977,7 @@ dependencies = [
 
 [[package]]
 name = "warpgate"
-version = "0.39.2"
+version = "0.39.3"
 dependencies = [
  "async-trait",
  "codspeed-criterion-compat",
@@ -7017,7 +7017,7 @@ dependencies = [
 
 [[package]]
 name = "warpgate_api"
-version = "0.21.4"
+version = "0.21.5"
 dependencies = [
  "anyhow",
  "derive_setters",
@@ -7032,7 +7032,7 @@ dependencies = [
 
 [[package]]
 name = "warpgate_pdk"
-version = "0.20.3"
+version = "0.20.4"
 dependencies = [
  "extism-pdk",
  "rustc-hash",
@@ -7640,7 +7640,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
