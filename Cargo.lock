@@ -4407,7 +4407,7 @@ dependencies = [
 
 [[package]]
 name = "proto_cli"
-version = "0.65.2"
+version = "0.65.3"
 dependencies = [
  "ai_env",
  "anyhow",
