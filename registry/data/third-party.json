@@ -89,7 +89,7 @@
       "name": "Autotouch AI CLI",
       "description": "Official CLI for the Autotouch AI B2B sales engagement REST API (leads, companies, and developer API auth checks).",
       "author": "Autotouch-AI",
-      "homepageUrl": "https://www.autotouch.ai",
+      "homepageUrl": "https://www.autotouch.ai/",
       "repositoryUrl": "https://github.com/Autotouch-AI/autotouch-go",
       "bins": [
         "autotouch"

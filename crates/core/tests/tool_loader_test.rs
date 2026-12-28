@@ -826,12 +826,7 @@ mod load_tool_from_locator {
 
         fn git(dir: &Path, args: &[&str]) {
             let output = Command::new("git")
-                .args([
-                    "-c",
-                    "user.name=proto",
-                    "-c",
-                    "user.email=proto@moonrepo.dev",
-                ])
+                .args(["-c", "user.name=proto", "-c", "user.email=proto@titon.dev"])
                 .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
                 .args(["-c", "core.fsmonitor=false"])
                 .args(args)

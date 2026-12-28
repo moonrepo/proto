@@ -67,7 +67,7 @@ impl Metric {
 
     pub fn get_url(&self) -> String {
         format!(
-            "https://launch.moonrepo.app/{}",
+            "https://registry.titon.dev/{}",
             // "http://0.0.0.0:8081/{}",
             match self {
                 Metric::InstallTool { .. } => "proto/install_tool",

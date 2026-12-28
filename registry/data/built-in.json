@@ -174,7 +174,7 @@
       "name": "moon",
       "description": "moon is a multi-language build system and codebase management tool.",
       "author": "moonrepo",
-      "homepageUrl": "https://moonrepo.dev/moon",
+      "homepageUrl": "https://titon.dev/moon",
       "repositoryUrl": "https://github.com/moonrepo/plugins",
       "bins": [
         "moon"
