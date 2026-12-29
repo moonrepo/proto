@@ -8,14 +8,15 @@ use iocraft::prelude::{FlexDirection, View, element};
 use proto_core::flow::resolve::is_valid_alias_name;
 use proto_core::layout::Store;
 use proto_core::{
-    Id, PROTO_CONFIG_NAME, PluginType, ProtoConfig, ProtoConfigFile, ToolContext, TrustState,
-    normalize_path,
+    ConfigMode, Id, PROTO_CONFIG_NAME, PluginType, ProtoConfig, ProtoConfigFile, ToolContext,
+    ToolSpec, TrustState, normalize_path,
 };
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use starbase_console::ui::*;
 use starbase_shell::ShellType;
 use starbase_utils::envx;
+use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
 use tracing::instrument;
@@ -296,8 +297,14 @@ async fn gather_warnings(
         tips.push("Run <shell>proto setup</shell> to resolve some of these issues!".into());
     }
 
+    // Installs accept global versions as requirements, in every mode
+    let global_config = session
+        .env
+        .load_config_with_mode(ConfigMode::UpwardsGlobal)
+        .map_err(|error| ProtoCliError::Config(Box::new(error)))?;
+
     // After the tip, as these can't be resolved by `proto setup`
-    warnings.extend(gather_requirement_warnings(config));
+    warnings.extend(gather_requirement_warnings(config, &global_config.versions));
     warnings.extend(gather_alias_warnings(config));
     warnings.extend(gather_trust_warnings(session)?);
 
@@ -330,7 +337,10 @@ fn gather_bin_link_warnings(store: &Store) -> Vec<Issue> {
     }]
 }
 
-fn gather_requirement_warnings(config: &ProtoConfig) -> Vec<Issue> {
+fn gather_requirement_warnings(
+    config: &ProtoConfig,
+    available_versions: &BTreeMap<ToolContext, ToolSpec>,
+) -> Vec<Issue> {
     let mut warnings = vec![];
     let mut items = vec![];
 
@@ -364,7 +374,7 @@ fn gather_requirement_warnings(config: &ProtoConfig) -> Vec<Issue> {
                     )),
                     comment: None,
                 });
-            } else if !config.versions.contains_key(require_context) {
+            } else if !available_versions.contains_key(require_context) {
                 warnings.push(Issue {
                     issue: format!(
                         "<id>{context}</id> requires <id>{require_context}</id>, but a version of it has not been configured"
@@ -679,7 +689,7 @@ fn gather_lockfile_warnings(session: &ProtoSession) -> Result<Vec<Issue>, ProtoC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proto_core::{ProtoToolConfig, ToolSpec};
+    use proto_core::ProtoToolConfig;
 
     fn ctx(value: &str) -> ToolContext {
         ToolContext::parse(value).unwrap()
@@ -705,7 +715,7 @@ mod tests {
     }
 
     fn gather(config: &ProtoConfig) -> Vec<String> {
-        gather_requirement_warnings(config)
+        gather_requirement_warnings(config, &config.versions)
             .into_iter()
             .map(|warning| warning.issue)
             .collect()
@@ -756,10 +766,32 @@ mod tests {
     }
 
     #[test]
+    fn only_warns_if_req_not_configured_globally() {
+        let config = create_config(&["npm"], &[("npm", &["node", "python"])]);
+        let global_config = create_config(&["npm", "node"], &[]);
+
+        let warnings = gather_requirement_warnings(&config, &global_config.versions);
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].issue,
+            "<id>npm</id> requires <id>python</id>, but a version of it has not been configured"
+        );
+    }
+
+    #[test]
     fn doesnt_warn_if_tool_not_configured() {
         let config = create_config(&[], &[("npm", &["node"])]);
 
         assert!(gather(&config).is_empty());
+    }
+
+    #[test]
+    fn doesnt_warn_if_tool_only_configured_globally() {
+        let config = create_config(&[], &[("npm", &["node"])]);
+        let global_config = create_config(&["npm"], &[]);
+
+        assert!(gather_requirement_warnings(&config, &global_config.versions).is_empty());
     }
 
     #[test]

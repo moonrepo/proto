@@ -100,6 +100,54 @@ mod status {
     }
 
     #[test]
+    fn inherits_global_detect_strategy() {
+        let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+        sandbox.create_file(
+            ".proto/.prototools",
+            r#"
+[settings]
+detect-strategy = "only-prototools"
+"#,
+        );
+        sandbox.create_file(".prototools", r#"protoform = "*""#);
+        sandbox.create_file(".protostarrc", ">=20");
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.arg("status");
+        });
+
+        let output = assert.output();
+
+        assert!(predicate::str::contains("protoform").eval(&output));
+        assert!(predicate::str::contains("＞=20").not().eval(&output));
+    }
+
+    #[test]
+    fn only_includes_global_ecosystem_config_with_global() {
+        let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+        sandbox.create_file(".proto/.protostarrc", ">=20");
+        sandbox.create_file(".prototools", r#"protoform = "*""#);
+
+        let status = |mode: &str| {
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("status").arg("--config-mode").arg(mode);
+                })
+                .output()
+        };
+
+        let output = status("upwards");
+
+        assert!(predicate::str::contains("protoform").eval(&output));
+        assert!(predicate::str::contains("＞=20").not().eval(&output));
+
+        let output = status("upwards-global");
+
+        assert!(predicate::str::contains("protoform").eval(&output));
+        assert!(predicate::str::contains("＞=20").eval(&output));
+    }
+
+    #[test]
     fn global_doesnt_overwrite_local() {
         let sandbox = create_empty_proto_sandbox_with_shared_plugins();
         sandbox.create_file(".proto/.prototools", r#"protostar = "18""#);

@@ -41,7 +41,8 @@ derive_enum!(
 );
 
 impl ConfigMode {
-    pub fn includes_global(&self) -> bool {
+    /// Return true if versions pinned in the global config apply.
+    pub fn includes_global_versions(&self) -> bool {
         matches!(self, Self::Global | Self::UpwardsGlobal)
     }
 
@@ -85,6 +86,10 @@ derive_enum!(
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnvFile {
     pub path: PathBuf,
+
+    /// Files are loaded from the lowest to the highest weight, and the last one
+    /// wins. Based on the precedence of the config, then on the level within it:
+    /// shared, backend, or tool.
     pub weight: usize,
 }
 
