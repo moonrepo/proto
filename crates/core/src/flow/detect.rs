@@ -64,7 +64,7 @@ impl<'tool> Detector<'tool> {
             "Attempting to find version from {} files", PROTO_CONFIG_NAME
         );
 
-        let config_files = self.tool.proto.load_config_files()?;
+        let config_files = self.tool.proto.load_version_config_files()?;
         let config = self.tool.proto.load_config()?;
 
         let detected_version = match config.settings.detect_strategy {

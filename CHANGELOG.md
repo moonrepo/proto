@@ -30,6 +30,12 @@
   - A file name in a checksum file must now match the name of the download exactly, or be a path whose last part does (like `./dist/tool.tar.gz`). Previously, it only had to end with it, so the hash listed for `foo-tool.tar.gz` was also accepted for `tool.tar.gz`. If the file is listed with another name, a plugin can set `file_name` with the new `verify` field (see below). PowerShell's `Get-FileHash` output is also matched by name, unless it's for a single file and nothing else in the checksum file has a name.
   - GPG signatures are now rejected when they use a weak digest (MD5, SHA-1, or RIPEMD-160), or when the key has been revoked, or isn't for signing. A subkey must also have signed its primary key (a back-signature). Expired keys are still accepted by default. This also applies to signatures from `checksum_url`. When possible, the error names the `gpg` verifier option that allows the signature. Of the built-in tools, only Swift on Linux uses GPG.
   - Minisign signatures are now rejected when their trusted comment has a `file:` field that isn't the name of the download, as the signature is for another file. A plugin can set `file_name` or `ignore_file_name` with the new `verify` field.
+- **Config**
+  - The `upwards` config mode now inherits everything from the global config (`~/.proto/.prototools`), except for the versions pinned in it. Previously, only its `[settings.trust]` applied. This is the default mode of `proto activate`, `install`, `lock`, `outdated`, and `status`, which now use the same settings as `proto run`.
+    - `proto activate` now exports the global `[env]`, and sets the global `[shell.aliases]`. A variable that extends itself, like `NODE_OPTIONS = "--foo ${NODE_OPTIONS}"`, grows each time that activation runs, as is already the case for project configs.
+    - The global `auto-clean`, `pin-latest`, and `telemetry` settings, and version aliases (`[tools.*.aliases]`), now apply to `proto install`. With `auto-clean`, versions that haven't been used in 30 days are removed without prompting, also after `proto outdated` and `proto status`.
+    - The global `builtin-tools` and `builtin-backends` settings now apply to all of these commands, so they fail in a project that pins a tool that isn't allowed, including activation. To fix this, allow the tool in the global config.
+    - A global plugin that fails to load now also fails `proto install`, `lock`, `outdated`, and `status`. To fix this, remove the plugin from the global config.
 - **Lockfile**
   - Downloads that are verified with a GPG or Minisign signature are now locked with a SHA-256 checksum of the download. Previously, the public key was locked, which didn't detect a download that had changed.
     - Existing `gpg:` and `minisign:` checksums are read as if there's no checksum, and are removed the next time that the lockfile is written. Run `proto lock` to record new ones for every locked platform. An install that downloads the tool also records one, but only for the current platform.
@@ -50,6 +56,8 @@
   - Added support for `.minisig2` signature files, which are created by Minisign 2.
   - Improved how the algorithm of a checksum file is detected. When its name doesn't include the algorithm, it's based on the length of the hashes, including in a file with only a hash. If the download is listed with multiple algorithms, only the strongest is compared.
   - Improved the errors for a failed verification. A mismatch now includes the received and expected hash, and a download that isn't listed in its checksum file has its own error.
+- **Installer**
+  - Updated `proto install` to accept a version pinned in the global config as meeting a tool's requirement, as `proto install <tool>` already did. The required tool itself isn't installed.
 - **WASM API**
   - Added a `DownloadPrebuiltOutput.verify` field, a list of verifiers for the download, all of which must pass. Every verifier and its URLs are checked before anything is downloaded.
     - `checksum` compares a `hash`, or a checksum file from a `url`. Supports `algorithm`, `file_name` (the name to look up in the checksum file), and `name` (the name to save the checksum file as).
@@ -70,6 +78,10 @@
   - Fixed a checksum file whose algorithm can't be detected failing the install before the plugin's `verify_checksum` function was called.
   - Fixed Minisign verification reading the entire download into memory. This is now only required for legacy signatures, which must be allowed with `allow_legacy`.
   - Fixed hashing and verifying a download blocking a thread that's shared with other installs. It now runs on a background thread.
+- **Config**
+  - Fixed the `.env` file of a config (`file` in `[env]`) overriding the one of a closer config when the path of the closer config is shorter. For example, the global config's `.env` file won over the project's in `~/app`, as `~/.proto` is longer. The files are now ordered by the precedence of their configs.
+- **Installer**
+  - Fixed `proto install <tool>` in the `local` or `global` config mode using the `[settings.offline]` of configs outside of that mode, so it could fail with "Internet connection required".
 - **Lockfile**
   - Fixed a download being reported as a checksum mismatch when it's locked with another algorithm than the plugin uses, like after a plugin switches from sha256 to sha512. The download is now also hashed with the locked algorithm, and when it matches, the locked checksum is kept, also with `proto lock --force`. A locked md5 or sha1 checksum that matches is replaced with the stronger one, unless the lockfile is immutable. Native installs still report a mismatch, as there's no download to hash.
 
@@ -77,6 +89,9 @@
 
 - Replaced the `proto_core::checksum` module with `proto_core::verify`, and removed `Installer::verify_checksum`.
 - Replaced `ProtoInstallError::Checksum` with `ProtoInstallError::Verify`, and removed `ProtoInstallError::Hash`. Error codes that started with `proto::checksum` now start with `proto::verify`, and a checksum mismatch is now `proto::verify::mismatched_hash` instead of `proto::install::invalid_checksum`, except when reported by a plugin's `verify_checksum` function.
+- Renamed `ConfigMode::includes_global` to `includes_global_versions`, and `ProtoFileManager::get_merged_config_without_global` to `get_merged_config_without_global_versions`.
+- Updated `ProtoEnvironment::load_config_files` to include the global config in the `upwards` config mode. Use the new `load_version_config_files` to read versions.
+- The config getters of `ProtoFileManager` no longer apply `[settings.offline]` to the process. Call `ProtoEnvironment::load_config` before `is_offline`.
 
 ## 0.65.3
 

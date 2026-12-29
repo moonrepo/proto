@@ -343,8 +343,16 @@ async fn install_all(session: ProtoSession, args: InstallArgs) -> SessionResult 
     let strategy = args.get_strategy();
     let reached_open_files_limit = Arc::new(AtomicBool::new(false));
 
+    // Requirements can also be satisfied by global versions,
+    // even when the global tools themselves aren't being installed
+    let mut available_versions = session
+        .load_config_with_mode(ConfigMode::UpwardsGlobal)?
+        .versions
+        .clone();
+    available_versions.extend(versions.clone());
+
     for tool in tools {
-        enforce_requirements(&tool, &versions)?;
+        enforce_requirements(&tool, &available_versions)?;
 
         let Some(version) = versions.get(&tool.context) else {
             continue;

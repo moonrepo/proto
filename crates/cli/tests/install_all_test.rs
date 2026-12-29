@@ -217,6 +217,52 @@ requires = ["protoform"]
         }
 
         #[test]
+        fn passes_if_reqs_met_globally() {
+            let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+            let moonbase_path = sandbox.path().join(".proto/tools/moonbase/1.0.0");
+            let moonstone_path = sandbox.path().join(".proto/tools/moonstone/2.0.0");
+
+            sandbox.create_file(".prototools", r#"moonbase = "1.0.0""#);
+            sandbox.create_file(".proto/.prototools", r#"moonstone = "2.0.0""#);
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install");
+                })
+                .success();
+
+            assert!(moonbase_path.exists());
+            assert!(!moonstone_path.exists());
+        }
+
+        #[test]
+        fn passes_if_globally_configured_reqs_met_globally() {
+            let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+            let protostar_path = sandbox.path().join(".proto/tools/protostar/1.0.0");
+            let protoform_path = sandbox.path().join(".proto/tools/protoform/1.0.0");
+
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            sandbox.create_file(
+                ".proto/.prototools",
+                r#"
+protoform = "1.0.0"
+
+[tools.protostar]
+requires = ["protoform"]
+"#,
+            );
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install");
+                })
+                .success();
+
+            assert!(protostar_path.exists());
+            assert!(!protoform_path.exists());
+        }
+
+        #[test]
         fn errors_if_reqs_form_a_cycle() {
             let sandbox = create_empty_proto_sandbox_with_shared_plugins();
             sandbox.create_file(
@@ -241,6 +287,54 @@ requires = ["protostar"]
                 .failure();
 
             assert.stderr(predicate::str::contains("Tool requirements form a cycle"));
+        }
+    }
+
+    mod offline {
+        use super::*;
+        use starbase_sandbox::SandboxAssert;
+
+        fn create_offline_sandbox() -> ProtoSandbox {
+            let sandbox = create_empty_proto_sandbox_with_shared_plugins();
+            sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
+            // Nothing listens on port 1, so the connection is refused
+            sandbox.create_file(
+                ".proto/.prototools",
+                r#"
+[settings.offline]
+override-default-hosts = true
+custom-hosts = ["127.0.0.1:1"]
+"#,
+            );
+            sandbox
+        }
+
+        fn install<'s>(sandbox: &'s ProtoSandbox, mode: &str) -> SandboxAssert<'s> {
+            sandbox.run_bin(|cmd| {
+                cmd.arg("install")
+                    .arg("--config-mode")
+                    .arg(mode)
+                    .env_remove("PROTO_OFFLINE")
+                    .env_remove("PROTO_OFFLINE_HOSTS")
+                    .env_remove("PROTO_OFFLINE_OVERRIDE_HOSTS");
+            })
+        }
+
+        #[test]
+        fn ignores_global_settings_in_local_mode() {
+            let sandbox = create_offline_sandbox();
+
+            install(&sandbox, "local").success();
+
+            assert!(sandbox.path().join(".proto/tools/protostar/1.0.0").exists());
+        }
+
+        #[test]
+        fn inherits_global_settings_in_upwards_mode() {
+            let sandbox = create_offline_sandbox();
+            let assert = install(&sandbox, "upwards").failure();
+
+            assert.stderr(predicate::str::contains("Internet connection required"));
         }
     }
 

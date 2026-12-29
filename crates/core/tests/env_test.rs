@@ -1,4 +1,4 @@
-use proto_core::{PinLocation, ProtoEnvironment};
+use proto_core::{ConfigMode, PinLocation, ProtoEnvironment};
 use starbase_sandbox::create_empty_sandbox;
 use std::path::Path;
 
@@ -185,6 +185,316 @@ mod get_config_dir {
             env.get_config_dir(PinLocation::User).unwrap(),
             sandbox.path().join(".home")
         );
+    }
+}
+
+mod config_mode {
+    use super::*;
+    use proto_core::{Id, PluginType, ProtoConfigEnvOptions, ProtoConfigFile, ToolContext};
+    use starbase_sandbox::Sandbox;
+
+    const GLOBAL: &str = r#"
+protostar = "1.0.0"
+
+[env]
+SCOPE = "global"
+GLOBAL_VAR = "global"
+
+[plugins.tools]
+global-tool = "file://./global.toml"
+
+[settings]
+auto-clean = true
+telemetry = false
+
+[shell.aliases]
+global-alias = "echo global"
+
+[tools.moonbase.aliases]
+global-alias = "2.0.0"
+"#;
+
+    // The working directory is within the home directory,
+    // so that the user config is also found
+    fn create_mode_sandbox() -> Sandbox {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(".proto/.prototools", GLOBAL);
+        sandbox.create_file(
+            ".home/.prototools",
+            "moonstone = \"3.0.0\"\n\n[env]\nUSER_VAR = \"user\"\n",
+        );
+        sandbox.create_file(
+            ".home/project/.prototools",
+            r#"
+moonbase = "2.0.0"
+
+[env]
+SCOPE = "local"
+LOCAL_VAR = "local"
+
+[settings]
+telemetry = true
+"#,
+        );
+        sandbox
+    }
+
+    fn create_mode_env(sandbox: &Sandbox, working_dir: &str, mode: ConfigMode) -> ProtoEnvironment {
+        let mut env = create_env(sandbox.path(), &sandbox.path().join(working_dir));
+        env.config_mode = mode;
+        env
+    }
+
+    fn get_pinned_tools(env: &ProtoEnvironment) -> Vec<&str> {
+        env.load_config()
+            .unwrap()
+            .versions
+            .keys()
+            .map(|context| context.id.as_str())
+            .collect()
+    }
+
+    // Directories without a config have a file that doesn't exist
+    fn get_paths<'a>(sandbox: &Sandbox, files: Vec<&'a ProtoConfigFile>) -> Vec<&'a Path> {
+        files
+            .into_iter()
+            .filter(|file| file.exists)
+            .map(|file| file.path.strip_prefix(sandbox.path()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn upwards_inherits_global_config_without_versions() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let config = env.load_config().unwrap();
+
+        assert!(config.settings.auto_clean);
+        assert!(config.env.contains_key("GLOBAL_VAR"));
+        assert!(config.shell.aliases.contains_key("global-alias"));
+        assert!(config.plugins.tools.contains_key("global-tool"));
+        assert!(
+            config
+                .get_tool_config(&ToolContext::new(Id::raw("moonbase")))
+                .unwrap()
+                .aliases
+                .contains_key("global-alias")
+        );
+
+        assert_eq!(get_pinned_tools(&env), ["moonbase", "moonstone"]);
+        assert!(!config.unknown.contains_key("protostar"));
+    }
+
+    #[test]
+    fn upwards_overrides_global_config() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let config = env.load_config().unwrap();
+
+        assert!(config.settings.telemetry);
+        assert_eq!(config.env["SCOPE"].to_value().unwrap(), "local");
+    }
+
+    #[test]
+    fn upwards_keeps_versions_when_working_dir_is_store() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".proto", ConfigMode::Upwards);
+
+        assert_eq!(get_pinned_tools(&env), ["protostar"]);
+    }
+
+    #[test]
+    fn upwards_global_inherits_versions() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::UpwardsGlobal);
+        let config = env.load_config().unwrap();
+
+        assert!(config.settings.auto_clean);
+        assert_eq!(
+            get_pinned_tools(&env),
+            ["moonbase", "moonstone", "protostar"]
+        );
+    }
+
+    #[test]
+    fn local_only_uses_working_dir() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Local);
+        let config = env.load_config().unwrap();
+
+        assert!(!config.settings.auto_clean);
+        assert!(config.env.contains_key("LOCAL_VAR"));
+        assert!(!config.env.contains_key("USER_VAR"));
+        assert!(!config.env.contains_key("GLOBAL_VAR"));
+        assert_eq!(get_pinned_tools(&env), ["moonbase"]);
+    }
+
+    #[test]
+    fn global_only_uses_store_dir() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Global);
+        let config = env.load_config().unwrap();
+
+        assert!(!config.settings.telemetry);
+        assert!(config.env.contains_key("GLOBAL_VAR"));
+        assert!(!config.env.contains_key("USER_VAR"));
+        assert!(!config.env.contains_key("LOCAL_VAR"));
+        assert_eq!(get_pinned_tools(&env), ["protostar"]);
+    }
+
+    #[test]
+    fn upwards_excludes_global_file_from_version_files() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let project = Path::new(".home/project/.prototools");
+        let user = Path::new(".home/.prototools");
+        let global = Path::new(".proto/.prototools");
+
+        assert_eq!(
+            get_paths(&sandbox, env.load_config_files().unwrap()),
+            [project, user, global]
+        );
+        assert_eq!(
+            get_paths(&sandbox, env.load_version_config_files().unwrap()),
+            [project, user]
+        );
+    }
+
+    #[test]
+    fn upwards_keeps_version_file_when_working_dir_is_store() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".proto", ConfigMode::Upwards);
+
+        assert_eq!(
+            get_paths(&sandbox, env.load_version_config_files().unwrap()),
+            [Path::new(".proto/.prototools")]
+        );
+    }
+
+    #[test]
+    fn other_modes_use_same_files_for_versions() {
+        let sandbox = create_mode_sandbox();
+        let project = Path::new(".home/project/.prototools");
+        let user = Path::new(".home/.prototools");
+        let global = Path::new(".proto/.prototools");
+
+        for (mode, paths) in [
+            (ConfigMode::Local, vec![project]),
+            (ConfigMode::Global, vec![global]),
+            (ConfigMode::UpwardsGlobal, vec![project, user, global]),
+        ] {
+            let env = create_mode_env(&sandbox, ".home/project", mode);
+
+            assert_eq!(get_paths(&sandbox, env.load_config_files().unwrap()), paths);
+            assert_eq!(
+                get_paths(&sandbox, env.load_version_config_files().unwrap()),
+                paths
+            );
+        }
+    }
+
+    #[test]
+    fn upwards_returns_global_config_as_plugin_source() {
+        let sandbox = create_mode_sandbox();
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+        let locator = &env.load_config().unwrap().plugins.tools["global-tool"];
+        let plugin = env
+            .get_trusted_plugin(
+                &ToolContext::new(Id::raw("global-tool")),
+                PluginType::Tool,
+                locator,
+            )
+            .unwrap();
+
+        assert_eq!(
+            plugin.config,
+            Some(sandbox.path().join(".proto/.prototools"))
+        );
+    }
+
+    // The name of the environment config is longer than the name of the directory
+    #[test]
+    fn closer_env_files_override_environment_ones_of_parents() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("a/.env.production", "");
+        sandbox.create_file(
+            "a/.prototools.production",
+            "[env]\nfile = \".env.production\"\n",
+        );
+        sandbox.create_file("a/b/.env", "");
+        sandbox.create_file("a/b/.prototools", "[env]\nfile = \".env\"\n");
+
+        let mut env = create_mode_env(&sandbox, "a/b", ConfigMode::Upwards);
+        env.env_mode = Some("production".into());
+
+        assert_eq!(
+            env.load_config()
+                .unwrap()
+                .get_env_files(&ProtoConfigEnvOptions {
+                    include_shared: true,
+                    ..Default::default()
+                }),
+            [
+                &sandbox.path().join("a/.env.production"),
+                &sandbox.path().join("a/b/.env"),
+            ]
+        );
+    }
+
+    // The path of the project is shorter than the path of the store
+    #[test]
+    fn closer_env_files_override_global_ones() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(".proto/.env", "SCOPE=global");
+        sandbox.create_file(".proto/.env.tool", "SCOPE=global-tool");
+        sandbox.create_file(
+            ".proto/.prototools",
+            r#"
+[env]
+file = ".env"
+
+[tools.protostar.env]
+file = ".env.tool"
+"#,
+        );
+        sandbox.create_file("a/.env", "SCOPE=project");
+        sandbox.create_file("a/.prototools", "[env]\nfile = \".env\"\n");
+        sandbox.create_file("a/.env.dev", "SCOPE=project-dev");
+        sandbox.create_file("a/.prototools.dev", "[env]\nfile = \".env.dev\"\n");
+
+        let context = ToolContext::new(Id::raw("protostar"));
+        let options = ProtoConfigEnvOptions {
+            context: Some(&context),
+            check_process: false,
+            include_shared: true,
+        };
+
+        for mode in [ConfigMode::Upwards, ConfigMode::UpwardsGlobal] {
+            for (env_mode, scope) in [(None, "project"), (Some("dev"), "project-dev")] {
+                let mut env = create_mode_env(&sandbox, "a", mode);
+                env.env_mode = env_mode.map(String::from);
+
+                let config = env.load_config().unwrap();
+                let mut files = vec![".proto/.env", ".proto/.env.tool", "a/.env"];
+
+                if env_mode.is_some() {
+                    files.push("a/.env.dev");
+                }
+
+                assert_eq!(
+                    config
+                        .get_env_files(&options)
+                        .into_iter()
+                        .map(|file| file.strip_prefix(sandbox.path()).unwrap())
+                        .collect::<Vec<_>>(),
+                    files.iter().map(Path::new).collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    config.get_env_vars(&options).unwrap()["SCOPE"].as_deref(),
+                    Some(scope)
+                );
+            }
+        }
     }
 }
 

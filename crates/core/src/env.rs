@@ -269,12 +269,22 @@ impl ProtoEnvironment {
     ) -> Result<&ProtoConfig, ProtoConfigError> {
         let manager = self.load_file_manager()?;
 
-        match mode {
+        let config = match mode {
             ConfigMode::Global => manager.get_global_config(),
             ConfigMode::Local => manager.get_local_config(&self.working_dir),
-            ConfigMode::Upwards => manager.get_merged_config_without_global(),
+            ConfigMode::Upwards => manager.get_merged_config_without_global_versions(),
             ConfigMode::UpwardsGlobal => manager.get_merged_config(),
+        }?;
+
+        // Other modes are also loaded, like to read their versions, but the
+        // variables apply to the entire process, so only set them for our own
+        if mode == self.config_mode {
+            manager
+                .env_vars_setup
+                .get_or_init(|| config.setup_env_vars());
         }
+
+        Ok(config)
     }
 
     /// Return the home directory, followed by the home directory with its
@@ -370,23 +380,37 @@ impl ProtoEnvironment {
         ProtoConfig::update_document(dir, op)
     }
 
+    /// Return the config files whose settings apply in the current config mode,
+    /// ordered by precedence. In `upwards`, this includes the global config, even
+    /// though its versions don't apply, so to read or detect versions, use
+    /// [`ProtoEnvironment::load_version_config_files`] instead.
     pub fn load_config_files(&self) -> Result<Vec<&ProtoConfigFile>, ProtoConfigError> {
         Ok(self
-            .load_file_manager()?
-            .entries
-            .iter()
-            .filter_map(|dir| {
-                if !self.config_mode.includes_global() && dir.location == PinLocation::Global
-                    || self.config_mode.only_local() && dir.path != self.working_dir
-                    || self.config_mode.only_global() && dir.path != self.store.dir
-                {
-                    None
-                } else {
-                    Some(&dir.configs)
-                }
-            })
-            .flatten()
+            .load_dir_entries()?
+            .flat_map(|dir| &dir.configs)
             .collect())
+    }
+
+    /// Return the config files whose versions apply in the current config mode,
+    /// ordered by precedence. These are also the files whose directories are
+    /// scanned for ecosystem files. For anything but versions, use
+    /// [`ProtoEnvironment::load_config_files`] instead.
+    pub fn load_version_config_files(&self) -> Result<Vec<&ProtoConfigFile>, ProtoConfigError> {
+        Ok(self
+            .load_dir_entries()?
+            .filter(|dir| {
+                self.config_mode.includes_global_versions() || dir.location != PinLocation::Global
+            })
+            .flat_map(|dir| &dir.configs)
+            .collect())
+    }
+
+    /// Return the directories that the current config mode is limited to.
+    fn load_dir_entries(&self) -> Result<impl Iterator<Item = &ProtoDirEntry>, ProtoConfigError> {
+        Ok(self.load_file_manager()?.entries.iter().filter(|dir| {
+            (!self.config_mode.only_local() || dir.path == self.working_dir)
+                && (!self.config_mode.only_global() || dir.path == self.store.dir)
+        }))
     }
 
     /// Return the plugin that would have been loaded for the provided tool, if

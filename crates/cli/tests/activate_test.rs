@@ -628,6 +628,45 @@ KEY2 = "value2"
         }
 
         #[test]
+        fn inherits_global_settings_but_not_versions() {
+            let sandbox = create_empty_proto_sandbox();
+
+            sandbox.create_file(
+                ".proto/.prototools",
+                r#"
+protostar = "1.0.0"
+
+[env]
+KEY1 = "value1"
+
+[shell.aliases]
+gs = "git status"
+
+[tools.protostar.env]
+KEY2 = "value2"
+"#,
+            );
+
+            let export = |mode: &str| {
+                sandbox
+                    .run_bin(|cmd| {
+                        cmd.arg("activate")
+                            .arg("bash")
+                            .arg("--export")
+                            .arg("--config-mode")
+                            .arg(mode);
+                    })
+                    .success()
+                    .stdout(predicate::str::contains("export KEY1=value1;"))
+                    .stdout(predicate::str::contains("alias gs=$'git status';"))
+            };
+
+            // The tool isn't installed, so its variable shows if its version applies
+            export("upwards").stdout(predicate::str::contains("KEY2").not());
+            export("upwards-global").stdout(predicate::str::contains("export KEY2=value2;"));
+        }
+
+        #[test]
         fn tracks_used_at() {
             let sandbox = create_empty_proto_sandbox();
             sandbox.create_file(".prototools", r#"protostar = "1.0.0""#);
