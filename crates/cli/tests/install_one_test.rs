@@ -1413,5 +1413,29 @@ requires = ["protostar"]
 
             assert.stderr(predicate::str::contains("Internet connection required"));
         }
+
+        // Nothing listens on port 1, so the connection is refused
+        const UNREACHABLE_HOSTS: &str =
+            "[settings.offline]\noverride-default-hosts = true\ncustom-hosts = [\"127.0.0.1:1\"]\n";
+
+        #[test]
+        fn ignores_global_settings_in_local_mode() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", UNREACHABLE_HOSTS);
+
+            install(&sandbox, &[("PROTO_CONFIG_MODE", "local")]).success();
+
+            assert!(sandbox.path().join(".proto/tools/protostar/1.0.0").exists());
+        }
+
+        #[test]
+        fn inherits_global_settings_in_upwards_mode() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".proto/.prototools", UNREACHABLE_HOSTS);
+
+            let assert = install(&sandbox, &[("PROTO_CONFIG_MODE", "upwards")]).failure();
+
+            assert.stderr(predicate::str::contains("Internet connection required"));
+        }
     }
 }
