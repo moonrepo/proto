@@ -21,9 +21,7 @@ permissions:
 
 jobs:
   build:
-    if: ${{ (github.event_name == 'schedule' && (github.repository ==
-      'moonrepo/proto' || github.repository ==
-      'titon/proto')) || (github.event_name != 'schedule') }}
+    if: ${{ (github.event_name == 'schedule' && github.repository == 'titon/proto') || (github.event_name != 'schedule') }}
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +57,7 @@ jobs:
     runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v7
-      - uses: moonrepo/setup-rust@v1
+      - uses: titon/setup-rust@v1
         with:
           bins: cargo-release
           cache-base: master

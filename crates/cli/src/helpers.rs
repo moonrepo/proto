@@ -37,7 +37,7 @@ async fn inner_fetch_latest_version(
     let client = env.get_http_client()?;
     let response = fetch_from_github(
         client,
-        "https://api.github.com/repos/moonrepo/proto/releases/latest",
+        "https://api.github.com/repos/titon/proto/releases/latest",
     )
     .await?;
 
@@ -53,7 +53,7 @@ async fn inner_fetch_latest_version(
     // or the data is incomplete, so fallback
     let response = fetch_from_github(
         client,
-        "https://raw.githubusercontent.com/moonrepo/proto/master/version",
+        "https://raw.githubusercontent.com/titon/proto/master/version",
     )
     .await?;
 

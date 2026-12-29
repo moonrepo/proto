@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   update:
-    if: ${{ github.repository == 'moonrepo/proto' || github.repository == 'titon/proto' }}
+    if: ${{ github.repository == 'titon/proto' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout proto
@@ -23,11 +23,11 @@ jobs:
       - name: Checkout community plugins
         uses: actions/checkout@v7
         with:
-          repository: moonrepo/community-plugins
+          repository: titon/community-plugins
           path: community-plugins
 
       - name: Setup Rust
-        uses: moonrepo/setup-rust@v1
+        uses: titon/setup-rust@v1
         with:
           cache: false
 

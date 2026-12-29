@@ -195,9 +195,9 @@ mod tests {
     #[test]
     fn reports_other_locators_in_full() {
         for locator in [
-            "https://github.com/moonrepo/plugins/releases/download/node_tool-v0.17.0/node_tool.wasm",
-            "github://moonrepo/plugins/node_tool@v0.17.0",
-            "registry://ghcr.io/moonrepo/node_tool:0.17.0",
+            "https://github.com/titon/plugins/releases/download/node_tool-v0.17.0/node_tool.wasm",
+            "github://titon/plugins/node_tool@v0.17.0",
+            "registry://ghcr.io/titon/node_tool:0.17.0",
         ] {
             assert_eq!(reported_locator(locator), locator);
         }

@@ -11,8 +11,8 @@ platform:
     downloadFile: "moon-{arch}-pc-windows-msvc.exe"
 
 install:
-  downloadUrl: "https://github.com/moonrepo/moon/releases/download/v{version}/{download_file}"
+  downloadUrl: "https://github.com/titon/moon/releases/download/v{version}/{download_file}"
   unpack: false
 
 resolve:
-  gitUrl: "https://github.com/moonrepo/moon"
+  gitUrl: "https://github.com/titon/moon"

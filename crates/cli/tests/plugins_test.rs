@@ -153,7 +153,7 @@ mod plugins {
                 ToolContext::parse("moon").unwrap(),
                 env.to_owned(),
                 PluginLocator::Url(Box::new(UrlLocator {
-                    url: "https://raw.githubusercontent.com/moonrepo/proto/refs/heads/master/crates/cli/tests/__fixtures__/moon-schema.toml"
+                    url: "https://raw.githubusercontent.com/titon/proto/refs/heads/master/crates/cli/tests/__fixtures__/moon-schema.toml"
                         .into(),
                 })),
             )
@@ -169,8 +169,7 @@ mod plugins {
                 ToolContext::parse("moon").unwrap(),
                 env.to_owned(),
                 PluginLocator::Url(Box::new(UrlLocator {
-                    url: "https://raw.githubusercontent.com/moonrepo/moon/some/fake/path.toml"
-                        .into(),
+                    url: "https://raw.githubusercontent.com/titon/moon/some/fake/path.toml".into(),
                 })),
             )
         })

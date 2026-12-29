@@ -112,7 +112,7 @@ mod upgrade {
             .failure();
 
         assert.stderr(predicate::str::contains(
-            "api.github.com/repos/moonrepo/proto/releases/latest",
+            "api.github.com/repos/titon/proto/releases/latest",
         ));
     }
 
