@@ -1,0 +1,61 @@
+{
+  "skills": {
+    "audit-rust": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "8d2344e05cfbd481d0143fa17042783091c72bae42f4540fbec9982c684ac4f6",
+      "skillPath": "skills/audit-rust/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    },
+    "create-adr": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "8e5ffa6cebcd3a64fbfab7c3ebd8e3dca05440e8c401a5482032349772ebf686",
+      "skillPath": "skills/create-adr/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    },
+    "create-or-update-spec": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "37c0a4652bc39d4f0d606b422d893251bad7aa0ae19809ff932124aff2684cec",
+      "skillPath": "skills/create-or-update-spec/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    },
+    "create-plan": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "1acdf58756eba87b4a038726819aebf452fc234fc39eb42ba72a2ee3b41ea1ec",
+      "skillPath": "skills/create-plan/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    },
+    "debug-issue": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "b5945cc1f9ba0a138a07869c2ed9dfb42c98bdc23fe291f4d9b0591b85af5b14",
+      "skillPath": "skills/debug-issue/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    },
+    "implement-plan": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "e5f06151f912a1327596ce8ccb48f5e8c74b0ae7f77143fa2453ad5352ec4cf8",
+      "skillPath": "skills/implement-plan/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    },
+    "review-pr": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "083e660a2b3f408941cfcc8f435046ed86b42d53dd54f7057e9e74a071a37c6b",
+      "skillPath": "skills/review-pr/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    },
+    "usage-report": {
+      "commit": "f2d707100f93154b9d3aa8e7437bcf0efd017c63",
+      "computedHash": "e172c4ac635948b987ff010ded1a56c625f457ea6bc74fdd4ee49319bc486944",
+      "skillPath": "skills/usage-report/SKILL.md",
+      "source": "milesj/ai",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
