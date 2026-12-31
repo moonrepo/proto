@@ -972,7 +972,7 @@ mod loader {
             assert_eq!(
                 path,
                 sandbox.path().join(
-                    "plugins/test-1cab19a12ec96a1036dc5d51011634dddfa2911941f31e4957d7780bb70f88f0.wasm"
+                    "plugins/test-94b37d045a76697402a28ff1dbb9b6e5ca88e0fe2ecd034d1ccc14b82ca2d602.wasm"
                 )
             );
         }
@@ -992,7 +992,7 @@ mod loader {
             assert_eq!(
                 path,
                 sandbox.path().join(
-                    "plugins/test-latest-db3f668c2fe22a7f9a6ce86b6fa8feeffbfd8e7874bdb854e82b154319675269.wasm"
+                    "plugins/test-latest-1d63506377395a5faa5d9bfecff558a166ac452ab39b94402427f8f6a52a9029.wasm"
                 )
             );
         }
@@ -1200,7 +1200,7 @@ mod loader {
             assert_eq!(
                 path,
                 sandbox.path().join(
-                    "plugins/test-0310ea7f16dfdf46d2b5650962d5b0906a14760a691fd1d6f2c32af321c595ef.wasm"
+                    "plugins/test-c496d7821bfab5f06918c17f05823a0a4e36f367b1b3093fd9265a0f856fe818.wasm"
                 )
             );
         }
@@ -1224,7 +1224,7 @@ mod loader {
             assert_eq!(
                 path,
                 sandbox.path().join(
-                    "plugins/test-latest-a819971be8d7e966f73c769fdca026ce01fac282e58c55a87a041ca71957e393.wasm"
+                    "plugins/test-latest-41a8ea83f31bfd422b627f46e5e748e821a8c4014a714c2813a49a8bdb59463c.wasm"
                 )
             );
         }
