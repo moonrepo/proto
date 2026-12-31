@@ -1,6 +1,7 @@
 # Install proto with `curl | bash`, without prompts
 
-**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Approved
+**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Implementing since `68ed3df4` · 1 of 5
+steps done
 
 ## Goal
 
@@ -59,7 +60,10 @@ choose another shell or profile, and it works when proto is already on `PATH`.
 - **`proto setup` leaves the previous profile as it is, and names it**: rejected removing the lines, as
   proto would then delete from files that users edit.
 - **Without prompts, zsh uses `.zshrc`, and Bash uses `.bashrc`, or its login profile on macOS**: those
-  are what new terminals read. A profile that's already set up is still kept. *Assumption.*
+  are what new terminals read. A profile that's already set up is still kept.
+- **The rule for that lives in `starbase_shell`**, as `Shell::get_interactive_path`, since it's about the
+  shell and not proto. It's in 0.14.11. Only Zsh and Bash use it, so that other
+  shells keep the profile they get today.
 - **Windows also runs setup, but only updates the user's `Path`**: that covers every shell. A PowerShell
   profile would print an error in every terminal when the execution policy is `Restricted`, the default
   in Windows PowerShell. `proto setup` can still add one. Rejected detecting the policy, as it depends on
@@ -72,17 +76,18 @@ choose another shell or profile, and it works when proto is already on `PATH`.
 Steps 1 and 2 are in this repository, for 0.66. Steps 3 to 5 are in `titon/website`, merged once 0.66 is
 released.
 
-### 1. Setup without prompts picks the profile that new terminals read
+### 1. Setup without prompts picks the profile that new terminals read (Done)
 
 **Files:** `crates/cli/src/shell.rs`, `crates/cli/src/commands/diagnose.rs`,
-`crates/cli/tests/setup_test.rs`, `CHANGELOG.md`
+`crates/cli/tests/setup_test.rs`, `CHANGELOG.md`, `Cargo.toml` and `Cargo.lock` (new `starbase_shell`).
+In `titon/starbase`: `crates/shell/src/shells/mod.rs`, `bash.rs`, `zsh.rs`
 
 In `find_setup_profile`, after the loop that looks for a profile that's already set up:
 
-- zsh: return `shell.get_config_path(home_dir)`, which is `.zshrc`, and follows `ZDOTDIR`.
-- Bash on macOS: return `shell.get_config_path(home_dir)`, which is `.bash_profile` if it exists, and
-  otherwise `.profile`. Terminals there open login shells.
-- Bash elsewhere: return `.bashrc` if it exists. The login profiles that distros ship load it too.
+- Zsh and Bash: return `shell.get_interactive_path(home_dir)`, a new method in `starbase_shell`. It
+  defaults to `get_config_path`, which for Zsh is `.zshrc`, and follows `ZDOTDIR`. Bash returns
+  `.bashrc` if it exists, except on macOS, where terminals open login shells. Otherwise it returns
+  `.bash_profile` if it exists, or `.profile`.
 - Anything else continues as today.
 
 Say why in a comment, and update the function's doc comment. In `diagnose.rs`, use `find_setup_profile`

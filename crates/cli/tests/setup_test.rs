@@ -15,27 +15,33 @@ mod setup {
 
     const PATH_SETUP: &str = "set -gx PATH \"$PROTO_HOME/shims\" \"$PROTO_HOME/bin\" $PATH;";
 
+    const POSIX_PROTO_SETUP: &str = "export PROTO_HOME=\"$HOME/.proto\";\nexport PATH=\"$PROTO_HOME/shims:$PROTO_HOME/bin:$PATH\";\n";
+
+    const POSIX_PATH_SETUP: &str = "export PATH=\"$PROTO_HOME/shims:$PROTO_HOME/bin:$PATH\";";
+
     fn run_fish_setup(sandbox: &Sandbox, handler: impl FnOnce(&mut Command)) -> SandboxAssert<'_> {
-        run_base_fish_setup(sandbox, |cmd| {
+        run_base_setup(sandbox, "fish", |cmd| {
             cmd.arg("--no-modify-path");
 
             handler(cmd);
         })
     }
 
-    fn run_base_fish_setup(
-        sandbox: &Sandbox,
+    fn run_base_setup<'s>(
+        sandbox: &'s Sandbox,
+        shell: &str,
         handler: impl FnOnce(&mut Command),
-    ) -> SandboxAssert<'_> {
+    ) -> SandboxAssert<'s> {
         sandbox.run_bin(|cmd| {
             cmd.arg("setup")
                 .arg("--shell")
-                .arg("fish")
+                .arg(shell)
                 .arg("--yes")
                 .env("HOME", sandbox.path().join(".home"))
                 // Otherwise setup is skipped, as proto is already on PATH
                 .env("PATH", "/usr/bin:/bin")
                 .env_remove("XDG_CONFIG_HOME")
+                .env_remove("ZDOTDIR")
                 .env_remove("PROTO_SHELL_PROFILE")
                 .env_remove("PROTO_NO_MODIFY_PROFILE")
                 .env_remove("PROTO_NO_MODIFY_PATH");
@@ -224,7 +230,7 @@ mod setup {
         let sandbox = create_empty_proto_sandbox();
 
         // Without `--no-modify-path`, as there's no system path on Unix
-        run_base_fish_setup(&sandbox, |cmd| {
+        run_base_setup(&sandbox, "fish", |cmd| {
             cmd.arg("--no-modify-profile");
         })
         .success()
@@ -236,5 +242,112 @@ mod setup {
 
         assert!(!fish_dir(&sandbox).exists());
         assert!(!sandbox.path().join(".proto/profile").exists());
+    }
+
+    /// Set up a shell whose home directory only has the `existing` files, and
+    /// assert that only the `expected` file is changed.
+    fn assert_sets_up_profile(shell: &str, existing: &[&str], expected: &str) {
+        let sandbox = create_empty_proto_sandbox();
+        let home_dir = sandbox.path().join(".home");
+
+        for file in existing {
+            write_file(&home_dir.join(file), "# mine\n");
+        }
+
+        run_base_setup(&sandbox, shell, |_| {}).success();
+
+        for file in existing.iter().filter(|file| **file != expected) {
+            assert_eq!(read_file(&home_dir.join(file)), "# mine\n");
+        }
+
+        assert!(read_file(&home_dir.join(expected)).ends_with(POSIX_PATH_SETUP));
+        assert_eq!(preferred_profile(&sandbox), home_dir.join(expected));
+    }
+
+    mod zsh {
+        use super::*;
+
+        #[test]
+        fn sets_up_zshrc_by_default() {
+            assert_sets_up_profile("zsh", &[], ".zshrc");
+        }
+
+        #[test]
+        fn sets_up_zshrc_when_only_zshenv_exists() {
+            assert_sets_up_profile("zsh", &[".zshenv"], ".zshrc");
+        }
+
+        #[test]
+        fn sets_up_zshrc_when_only_zprofile_exists() {
+            assert_sets_up_profile("zsh", &[".zprofile"], ".zshrc");
+        }
+
+        #[test]
+        fn keeps_using_zshenv_when_already_set_up() {
+            let sandbox = create_empty_proto_sandbox();
+            let home_dir = sandbox.path().join(".home");
+            let env_path = home_dir.join(".zshenv");
+
+            write_file(&env_path, POSIX_PROTO_SETUP);
+
+            run_base_setup(&sandbox, "zsh", |_| {}).success();
+
+            assert_eq!(read_file(&env_path), POSIX_PROTO_SETUP);
+            assert!(!home_dir.join(".zshrc").exists());
+            assert_eq!(preferred_profile(&sandbox), env_path);
+        }
+
+        #[test]
+        fn diagnose_names_the_profile_that_setup_uses() {
+            let sandbox = create_empty_proto_sandbox();
+            let home_dir = sandbox.path().join(".home");
+
+            write_file(&home_dir.join(".zshenv"), "# mine\n");
+
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.args(["diagnose", "--shell", "zsh", "--json"])
+                    .env("HOME", &home_dir)
+                    .env_remove("ZDOTDIR")
+                    .env_remove("PROTO_SHELL_PROFILE");
+            });
+            let output: serde_json::Value = serde_json::from_str(&assert.stdout()).unwrap();
+
+            assert_eq!(
+                output["shell_profile"].as_str().unwrap(),
+                home_dir.join(".zshrc").to_str().unwrap()
+            );
+        }
+    }
+
+    mod bash {
+        use super::*;
+
+        // Terminals on macOS open login shells, which don't read `.bashrc`
+
+        #[test]
+        fn sets_up_the_profile_that_terminals_read() {
+            assert_sets_up_profile(
+                "bash",
+                &[".bash_profile", ".bashrc"],
+                if cfg!(target_os = "macos") {
+                    ".bash_profile"
+                } else {
+                    ".bashrc"
+                },
+            );
+        }
+
+        #[test]
+        fn sets_up_the_profile_that_terminals_read_when_only_bashrc_exists() {
+            assert_sets_up_profile(
+                "bash",
+                &[".bashrc"],
+                if cfg!(target_os = "macos") {
+                    ".profile"
+                } else {
+                    ".bashrc"
+                },
+            );
+        }
     }
 }

@@ -54,8 +54,9 @@ pub fn find_profiles(shell_type: ShellType, home_dir: &Path) -> Vec<PathBuf> {
 /// `PROTO_SHELL_PROFILE` is used as-is, even when it doesn't exist yet.
 /// Otherwise a profile that has already been set up is preferred, so that
 /// another profile isn't set up as well, then one that only sets
-/// `PROTO_HOME`, then the first profile that exists, and lastly the common
-/// profile for setting env vars.
+/// `PROTO_HOME`. For Bash and Zsh, it's then the profile that new terminals
+/// read. For other shells, it's the first profile that exists, and lastly the
+/// common profile for setting env vars.
 pub fn find_setup_profile(shell_type: ShellType, home_dir: &Path) -> PathBuf {
     if let Some(profile) = get_profile_from_env() {
         return profile;
@@ -72,11 +73,18 @@ pub fn find_setup_profile(shell_type: ShellType, home_dir: &Path) -> PathBuf {
         }
     }
 
+    let shell = shell_type.build();
+
+    // These have many profiles, which aren't all read by a new terminal
+    if matches!(shell_type, ShellType::Bash | ShellType::Zsh) {
+        return shell.get_interactive_path(home_dir);
+    }
+
     if let Some(profile) = profiles.iter().find(|profile| profile.exists()) {
         return profile.to_path_buf();
     }
 
-    shell_type.build().get_env_path(home_dir)
+    shell.get_env_path(home_dir)
 }
 
 /// How much of proto's setup a shell profile contains.
