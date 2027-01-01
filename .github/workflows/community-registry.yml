@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: community-plugins-registry
@@ -19,6 +20,8 @@ jobs:
     steps:
       - name: Checkout proto
         uses: actions/checkout@v7
+        with:
+          ref: master
 
       - name: Checkout community plugins
         uses: actions/checkout@v7
@@ -40,8 +43,42 @@ jobs:
       - name: Validate registry
         run: cargo run -p proto_codegen
 
-      - name: Commit and push changes
-        uses: EndBug/add-and-commit@v11
-        with:
-          add: registry/data/community.json
-          message: "chore: Update community plugins registry [skip ci]"
+      # The master branch is protected, so changes have to go through a pull request.
+      # GitHub holds CI on pull requests opened with GITHUB_TOKEN, so a maintainer needs
+      # to click "Approve workflows to run", and then it'll merge once the checks pass.
+      # Don't add [skip ci] to the commit, as the required checks would never run!
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: automation/community-registry
+          FILE: registry/data/community.json
+          TITLE: "chore: Update community plugins registry"
+          BODY: >-
+            Generated from [titon/community-plugins](https://github.com/titon/community-plugins).
+            Click "Approve workflows to run" to start CI, and this will merge once the checks pass.
+        run: |
+          if git diff --quiet -- "$FILE"; then
+            echo "Registry is up to date"
+            exit 0
+          fi
+
+          # Pushing again would discard CI runs that were already approved, so only push
+          # when the generated file, or the version of it on master, has changed
+          if git fetch --depth=2 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" &&
+            git diff --quiet "origin/$BRANCH" -- "$FILE" &&
+            git diff --quiet "origin/$BRANCH~1" HEAD -- "$FILE"; then
+            echo "Branch is up to date"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -C "$BRANCH"
+            git add -- "$FILE"
+            git commit -m "$TITLE"
+            git push --force origin "HEAD:refs/heads/$BRANCH"
+          fi
+
+          if [ -z "$(gh pr list --head "$BRANCH" --base master --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$BRANCH" --base master --title "$TITLE" --body "$BODY"
+          fi
+
+          gh pr merge "$BRANCH" --auto --squash
