@@ -22,7 +22,7 @@
 - [Zig](https://github.com/titon/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/titon/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
-## Unreleased
+## 0.66.0
 
 #### 💥 Breaking
 
