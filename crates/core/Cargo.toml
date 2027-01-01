@@ -1,6 +1,6 @@
 [package]
 name = "proto_core"
-version = "0.65.3"
+version = "0.66.0"
 edition = "2024"
 license = "MIT"
 description = "Core proto APIs."
@@ -9,7 +9,7 @@ repository = "https://github.com/titon/proto"
 rust-version = "1.89.0"
 
 [dependencies]
-proto_pdk_api = { version = "0.37.2", path = "../pdk-api", features = [
+proto_pdk_api = { version = "0.38.0", path = "../pdk-api", features = [
     "schematic",
 ] }
 proto_shim = { version = "0.11.1", path = "../shim" }
