@@ -114,13 +114,9 @@ async fn run_self_upgrade(
     tool: &Tool,
     source: Option<PathBuf>,
 ) -> SessionResult {
-    // A prompt can only be answered when attached to a terminal
-    // that isn't rendering machine readable output
-    let can_prompt =
-        !session.should_skip_prompts() && !session.is_json_format() && session.is_tty();
     let mut confirmed = false;
 
-    if can_prompt {
+    if session.can_prompt() {
         session
             .console
             .render_interactive(element! {

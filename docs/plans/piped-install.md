@@ -1,6 +1,6 @@
 # Install proto with `curl | bash`, without prompts
 
-**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Implementing since `68ed3df4` · 1 of 5
+**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Implementing since `68ed3df4` · 2 of 5
 steps done
 
 ## Goal
@@ -64,6 +64,9 @@ choose another shell or profile, and it works when proto is already on `PATH`.
 - **The rule for that lives in `starbase_shell`**, as `Shell::get_interactive_path`, since it's about the
   shell and not proto. It's in 0.14.11. Only Zsh and Bash use it, so that other
   shells keep the profile they get today.
+- **Setup only prompts when `ProtoSession::can_prompt` says so**: that's false with `--yes`, in CI, with
+  JSON output, without a terminal, and with `TERM=dumb`, where prompts return their default answer without
+  asking. `proto run` and `proto outdated --update` use it too, so the latter now updates with `TERM=dumb`.
 - **Windows also runs setup, but only updates the user's `Path`**: that covers every shell. A PowerShell
   profile would print an error in every terminal when the execution policy is `Restricted`, the default
   in Windows PowerShell. `proto setup` can still add one. Rejected detecting the policy, as it depends on
@@ -101,13 +104,14 @@ in place of both `get_env_path` fallbacks, so that both commands name the same f
 **Verify:** `just test true true setup` passes. (`just test setup` runs every test, as the first two
 arguments aren't the filter.)
 
-### 2. `proto setup` can be run again to choose another profile
+### 2. `proto setup` can be run again to choose another profile (Done)
 
-**Files:** `crates/cli/src/commands/setup.rs`, `crates/cli/tests/setup_test.rs`, `CHANGELOG.md`
+**Files:** `crates/cli/src/commands/setup.rs`, `crates/cli/src/session.rs`,
+`crates/cli/src/commands/run.rs`, `crates/cli/src/commands/outdated.rs`,
+`crates/cli/tests/setup_test.rs`, `CHANGELOG.md`
 
-- Only exit early when setup can't prompt: `should_skip_prompts()` is true, or `session.is_tty()` is
-  false. Without a terminal, prompts return their first option, which would edit a profile in scripts
-  where setup does nothing today.
+- Only exit early when setup can't prompt (`session.can_prompt()` is false). Without a terminal, prompts
+  return their first option, which would edit a profile in scripts where setup does nothing today.
 - In `update_shell_profile`, load the preferred profile (`store.load_preferred_profile`) before saving the
   new one. Return it when it differs from the chosen profile, and `detect_profile_setup` says it's
   `Complete`. Don't check it against `find_profiles`, which leaves out custom paths, and returns only

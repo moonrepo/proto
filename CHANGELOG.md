@@ -59,9 +59,11 @@
 - **Installer**
   - Updated `proto install` to accept a version pinned in the global config as meeting a tool's requirement, as `proto install <tool>` already did. The required tool itself isn't installed.
 - **Setup**
-  - Updated `proto setup` to use the profile that new terminals read when it doesn't prompt (with `--yes`, or in CI). A profile that's already set up is still kept.
+  - Updated `proto setup` to use the profile that new terminals read when it doesn't prompt, also without a terminal, where it used the first option of each prompt. A profile that's already set up is still kept.
     - Zsh now uses `.zshrc`, even when it doesn't exist but `.zprofile` or `.zshenv` does. Shells that don't read it, like `zsh -c` in a script, won't find proto. To use another profile, set `PROTO_SHELL_PROFILE`, for example, to `~/.zshenv`.
     - Bash now uses `.bashrc` when it exists, also when there's a `.bash_profile`. On macOS, where terminals open login shells, it uses `.bash_profile`, or `.profile` if that doesn't exist, instead of `.bashrc`.
+  - Updated `proto setup` to prompt when proto is already on `PATH`, so that you can run it again to choose another shell profile. Previously, it did nothing. It still does nothing when it can't prompt, which is with `--yes`, in CI, without a terminal, or with `TERM=dumb`.
+  - Updated `proto setup` to name the previous shell profile when you choose another one. It isn't changed, as another shell may still use it, so remove proto's lines from it if you no longer need them.
 - **WASM API**
   - Added a `DownloadPrebuiltOutput.verify` field, a list of verifiers for the download, all of which must pass. Every verifier and its URLs are checked before anything is downloaded.
     - `checksum` compares a `hash`, or a checksum file from a `url`. Supports `algorithm`, `file_name` (the name to look up in the checksum file), and `name` (the name to save the checksum file as).
@@ -91,6 +93,7 @@
   - Fixed system tools taking precedence over proto's on macOS when `proto setup` created a `.zshenv` for Zsh, like `/usr/bin/python3` over the Python shim. macOS moves the system directories to the front of `PATH` after that file is read. If you're affected, move proto's lines from `.zshenv` to `.zshrc`.
   - Fixed proto not being found in new terminals on Linux when `proto setup` updated `.bash_profile` instead of `.bashrc`, as most terminals only read the latter.
   - Fixed `proto diagnose` naming another shell profile than the one that `proto setup` would use, when it hasn't been run yet.
+  - Fixed `proto setup` writing the full path of the default `PROTO_HOME` to a shell profile when the variable is already set, like `/Users/me/.proto`, so the profile didn't work for another user or machine. It's now written as `$HOME/.proto`, or `$XDG_DATA_HOME/proto`. Any other path is still written as it is.
 
 #### ⚙️ Internal
 
