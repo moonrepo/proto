@@ -1,6 +1,6 @@
 # Install proto with `curl | bash`, without prompts
 
-**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Implementing since `68ed3df4` · 2 of 5
+**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Implementing since `68ed3df4` · 3 of 5
 steps done
 
 ## Goal
@@ -55,8 +55,11 @@ choose another shell or profile, and it works when proto is already on `PATH`.
 - **proto edits the profile, not cargo-dist**: the script installs the binaries with cargo-dist, then
   runs `proto setup` without prompts. Rejected: cargo-dist only, like moon, as shims wouldn't work until
   the user ran setup.
-- **The current download code stays for tokens and versions before 0.56**: anything else uses cargo-dist.
-  This keeps CI and old pins working, at the cost of two paths.
+- **The scripts only change for 0.66 and later, and `latest`**: older versions keep the current download
+  code, and prompt (or on Windows, print the command), as their setup may choose a profile that new
+  terminals don't read when it doesn't prompt.
+- **The current download code also stays for tokens**: anything else from 0.66 on uses cargo-dist. This
+  keeps CI working, at the cost of two paths.
 - **`proto setup` leaves the previous profile as it is, and names it**: rejected removing the lines, as
   proto would then delete from files that users edit.
 - **Without prompts, zsh uses `.zshrc`, and Bash uses `.bashrc`, or its login profile on macOS**: those
@@ -71,8 +74,8 @@ choose another shell or profile, and it works when proto is already on `PATH`.
   profile would print an error in every terminal when the execution policy is `Restricted`, the default
   in Windows PowerShell. `proto setup` can still add one. Rejected detecting the policy, as it depends on
   how the script was started. *Assumption.*
-- **The scripts ship after proto 0.66**: they work with 0.65, but a new macOS user would get `.zshenv`.
-  *Assumption.*
+- **The scripts ship after proto 0.66**: until then, `latest` is 0.65, and a new macOS user would get
+  `.zshenv`. *Assumption.*
 
 ## Steps
 
@@ -126,26 +129,28 @@ nothing, `PROTO_SHELL_PROFILE` with `--yes` names the previous profile, and `PRO
 default is written as `$HOME/.proto`. Then run `proto setup` by hand in a terminal, with a temporary
 `HOME` and proto on `PATH`: it prompts, updates the chosen profile, and names the previous one.
 
-### 3. `proto.sh` installs with cargo-dist, and doesn't prompt
+### 3. `proto.sh` installs with cargo-dist, and doesn't prompt (Done)
 
 **Files (`titon/website`):** `web/public/install/proto.sh`
 
 - Keep the outer braces, argument parsing, and the block that resolves `home_dir`.
-- Use the current download code when a token is set, or the version matches `0.[0-9].*`, `0.[1-4][0-9].*`
-  or `0.5[0-5].*`. It needs no other changes. Only it needs the target and libc detection.
+- Versions that match `0.[0-9].*`, `0.[1-5][0-9].*` or `0.6[0-5].*` are legacy, and work as they do today.
+- Use the current download code for those, or when a token is set. It needs no other changes. Only it
+  needs the target and libc detection.
 - Otherwise, build the installer's URL like `moon.sh` does, with `titon/proto` and `proto_cli-installer.sh`,
   and pipe it to `sh` with `PROTO_CLI_UNMANAGED_INSTALL="$install_dir"`. Also set `PROTO_CLI_INSTALL_DIR`
   to the same, as the installer prefers it if the user has it set. With `PROTO_DEBUG=true`, also set
   `PROTO_CLI_PRINT_VERBOSE=1`. `pipefail` is already on, so a failed download or install stops the script.
-- Both paths end with the current `exec "$bin_path" setup "${setup_args[@]}"`, after `export PROTO_YES=true`.
-  Don't add `--yes` to the arguments, as passing it twice is an error.
+- Both paths end with the current `exec "$bin_path" setup "${setup_args[@]}"`, in a function that they
+  share. Unless the version is legacy, `export PROTO_YES=true` first. Don't add `--yes` to the arguments, as passing it twice is an error.
 
 **Verify:** with `env -i HOME=<temp dir> PATH=/usr/bin:/bin SHELL=/bin/zsh`, run each of these, and check
 the exit code, the binaries, and the profile:
 
 - `cat proto.sh | bash`: cargo-dist's output, then `.zshrc` is set up (`.zshenv` before 0.66)
-- `cat proto.sh | bash -s -- 0.65.3 --yes --no-modify-profile`: that version, and no profile
-- `cat proto.sh | bash -s -- 0.55.4`, and latest with `GITHUB_TOKEN` set: the current download code
+- `cat proto.sh | bash -s -- 0.65.3 --yes --no-modify-profile`: the current download code, and no profile
+- `cat proto.sh | bash -s -- 0.65.3` in a terminal: the current download code, and a prompt
+- latest with `GITHUB_TOKEN` set: the current download code, and no prompt
 - `bash <(cat proto.sh)`: same as the first
 - `cat proto.sh | bash -s -- 0.99.0`: fails, and doesn't run setup
 
@@ -159,14 +164,14 @@ the exit code, the binaries, and the profile:
 - For cargo-dist, run the installer in a child process like `moon.ps1` does
   (`powershell.exe -ExecutionPolicy Bypass -c "irm <url> | iex"`), with the two install directory
   variables from step 3 set to `$InstallDir`.
-- From 0.56 on, replace the closing message with `& $BinPath @SetupArgs`, with `PROTO_YES` and
-  `PROTO_NO_MODIFY_PROFILE` set to `true`. Older versions keep the message, as some would prompt.
+- From 0.66 on, replace the closing message with `& $BinPath @SetupArgs`, with `PROTO_YES` and
+  `PROTO_NO_MODIFY_PROFILE` set to `true`. Older versions keep the message.
 - After the installer, and after setup, `throw` if `$LASTEXITCODE` isn't 0. Don't use `exit`, as it closes
   the user's terminal under `iex`.
 - Restore every environment variable that the script sets in a `finally`, including `PROTO_LOG` and
   `STARBASE_FORCE_TTY`, which stay set in the user's session today.
 - Add an `install-scripts` job to CI: Bash on Ubuntu and macOS, and both `powershell` and `pwsh` on
-  Windows, each with and without `GITHUB_TOKEN`. It pipes the checked-out script into `bash` or `iex`, and
+  Windows, along with Git Bash there, each with and without `GITHUB_TOKEN`. It pipes the checked-out script into `bash` or `iex`, and
   runs the installed `proto --version`. On Windows, also check that the user's `Path` has `shims` and
   `bin`. Set `CI: 'false'` on the install step, as proto never prompts in CI, which would hide a missing
   `PROTO_YES`. This job is the only check of `proto.ps1`, unless whoever does this has Windows.
@@ -206,8 +211,7 @@ Read `AGENTS.md` and `docs/DOCS_STYLE_GUIDE.md` there first.
   proto. `PROTO_SHELL_PROFILE=~/.zshenv` keeps that.
 - **`$SHELL` isn't set** (containers): the shell comes from the parent process. For `RUN curl … | bash` in a
   Dockerfile that's `sh`, so `.profile` is used.
-- **Versions before 0.39**: `proto.sh` installs them, but they ignore `PROTO_YES`, so they may prompt, as
-  today.
+- **Versions before 0.66**: `proto.sh` prompts for them, as today, so they need `bash <(curl …)` or `--yes`.
 
 ## Testing
 
