@@ -231,13 +231,8 @@ pub async fn outdated(session: ProtoSession, args: OutdatedArgs) -> SessionResul
         return Ok(None);
     }
 
-    // A prompt can only be answered when attached to a terminal that isn't
-    // rendering machine readable output, otherwise the explicit `--update`
-    // flag is the confirmation, as there's no one to ask
-    let can_prompt =
-        !session.should_skip_prompts() && !session.is_json_format() && session.is_tty();
-
-    if can_prompt {
+    // When there's no one to ask, the explicit `--update` flag is the confirmation
+    if session.can_prompt() {
         let mut confirmed = false;
 
         session

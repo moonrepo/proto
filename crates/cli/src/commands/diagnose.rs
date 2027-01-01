@@ -2,6 +2,7 @@ use crate::components::{Issue, IssuesList};
 use crate::error::ProtoCliError;
 use crate::helpers::fetch_latest_version;
 use crate::session::{ProtoSession, SessionResult};
+use crate::shell::find_setup_profile;
 use crate::utils::tool_record::sort_contexts_by_dependency;
 use clap::Args;
 use iocraft::prelude::{FlexDirection, View, element};
@@ -49,12 +50,11 @@ pub async fn diagnose(session: ProtoSession, args: DiagnoseArgs) -> SessionResul
     let warnings = gather_warnings(&session, &paths, &mut tips).await?;
 
     if session.is_json_format() {
-        let shell = shell_type.build();
         let shell_path = session
             .env
             .store
             .load_preferred_profile()?
-            .unwrap_or_else(|| shell.get_env_path(&session.env.home_dir));
+            .unwrap_or_else(|| find_setup_profile(shell_type, &session.env.home_dir));
 
         session.console.write_json_for_format(DiagnoseOutput {
             shell: shell_type.to_string(),
@@ -77,12 +77,11 @@ pub async fn diagnose(session: ProtoSession, args: DiagnoseArgs) -> SessionResul
     }
 
     let has_errors = !errors.is_empty();
-    let shell = shell_type.build();
     let shell_path = session
         .env
         .store
         .load_preferred_profile()?
-        .unwrap_or_else(|| shell.get_env_path(&session.env.home_dir));
+        .unwrap_or_else(|| find_setup_profile(shell_type, &session.env.home_dir));
 
     session.console.render(element! {
         Container {

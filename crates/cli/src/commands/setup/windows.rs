@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Registry::{
     RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
 };
 
-pub(crate) fn do_add_to_path(dirs: Vec<PathBuf>) -> Result<bool> {
+pub(crate) fn do_add_to_path(dirs: Vec<PathBuf>) -> Result<()> {
     let (current_path, value_type) = get_path_var()?;
 
     // Only decoded to compare entries, the value that's written back keeps
@@ -33,13 +33,13 @@ pub(crate) fn do_add_to_path(dirs: Vec<PathBuf>) -> Result<bool> {
 
     if current_path == new_path {
         debug!("System PATH already contains the new entries, leaving it untouched");
-        Ok(false)
     } else {
         debug!("Updating system PATH");
         set_path_var(&new_path, value_type)?;
         broadcast_environment_change();
-        Ok(true)
     }
+
+    Ok(())
 }
 
 /// Encode a string as a null-terminated UTF-16 string.
