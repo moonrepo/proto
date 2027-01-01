@@ -63,13 +63,20 @@ choose another shell or profile, and it works when proto is already on `PATH`.
 - **`proto setup` leaves the previous profile as it is, and names it**: rejected removing the lines, as
   proto would then delete from files that users edit.
 - **Without prompts, zsh uses `.zshrc`, and Bash uses `.bashrc`, or its login profile on macOS**: those
-  are what new terminals read. A profile that's already set up is still kept.
+  are what new terminals read. A profile that already adds proto to `PATH` is still kept, but not one that
+  only sets `PROTO_HOME`.
+- **When `~/.zshenv` sets `ZDOTDIR`, and it isn't in the environment, Zsh uses `~/.zshenv`**: Zsh ignores
+  `~/.zshrc` then, and proto can't tell which one it reads. Rejected running Zsh to get the value, as that
+  runs the user's profile during setup.
+- **Only `$HOME/.proto` is written with a variable**: another shell may not set `XDG_DATA_HOME`, so a store
+  there is written as its full path.
 - **The rule for that lives in `starbase_shell`**, as `Shell::get_interactive_path`, since it's about the
   shell and not proto. It's in 0.14.11. Only Zsh and Bash use it, so that other
   shells keep the profile they get today.
 - **Setup only prompts when `ProtoSession::can_prompt` says so**: that's false with `--yes`, in CI, with
-  JSON output, without a terminal, and with `TERM=dumb`, where prompts return their default answer without
-  asking. `proto run` and `proto outdated --update` use it too, so the latter now updates with `TERM=dumb`.
+  JSON output, when stdin or stdout isn't a terminal, and with `TERM=dumb`, where prompts return their default
+  answer without asking. `proto run` and `proto outdated --update` use it too, so the latter now updates
+  without asking in those cases.
 - **Windows also runs setup, but only updates the user's `Path`**: that covers every shell. A PowerShell
   profile would print an error in every terminal when the execution policy is `Restricted`, the default
   in Windows PowerShell. `proto setup` can still add one. Rejected detecting the policy, as it depends on
@@ -126,8 +133,8 @@ arguments aren't the filter.)
   `PROTO_SHELL_PROFILE` when that's set.
 - When there is one, add a line to the final notice: proto is also set up in that file, and its lines can
   be removed if they're no longer needed. It may belong to another shell that the user still wants.
-- When `store.dir` is `$XDG_DATA_HOME/proto` or `$HOME/.proto`, write `PROTO_HOME` in that form, even if
-  the variable is set. Keep writing any other value as it is.
+- When `store.dir` is `$HOME/.proto`, write `PROTO_HOME` in that form, even if the variable is set. Write
+  any other location as its full path, also `$XDG_DATA_HOME/proto`, as another shell may not set that.
 
 **Verify:** `just test true true setup` passes, with new tests: `--yes` with proto on `PATH` changes
 nothing, `PROTO_SHELL_PROFILE` with `--yes` names the previous profile, and `PROTO_HOME` set to the
@@ -216,7 +223,8 @@ Read `AGENTS.md` and `docs/DOCS_STYLE_GUIDE.md` there first.
 - **Scripts that run `zsh -c`**: they don't read `.zshrc`, so on a machine without one they no longer find
   proto. `PROTO_SHELL_PROFILE=~/.zshenv` keeps that.
 - **`$SHELL` isn't set** (containers): the shell comes from the parent process. For `RUN curl … | bash` in a
-  Dockerfile that's `sh`, so `.profile` is used.
+  Dockerfile that's `sh`, so `.profile` is used. Without `ps`, like in slim images, it can't be read, and
+  Bash is used when it's on `PATH`.
 - **Versions before 0.66**: `proto.sh` prompts for them, as today, so they need `bash <(curl …)` or `--yes`.
 
 ## Testing
@@ -235,3 +243,28 @@ The prompt itself has no automated test, as the sandbox tests have no terminal. 
   back out, revert in `titon/website`.
 - **An installer from cargo-dist changes how it handles `PROTO_CLI_UNMANAGED_INSTALL`.** The CI job in
   step 4 only runs for changes to the website, so check it when updating cargo-dist.
+
+## Review log
+
+### Round 1
+
+- **Fixed**: Zsh and Bash kept a profile that only sets `PROTO_HOME`, so `PATH` could go into `.zshenv`, or a
+  Bash profile that new terminals don't read.
+- **Fixed**: with an unexported `ZDOTDIR` in `~/.zshenv`, setup created a `~/.zshrc` that Zsh ignores. Use
+  `~/.zshenv` when it mentions `ZDOTDIR`, like 0.65 did (the user's choice, over asking Zsh for the value).
+- **Fixed**: `can_prompt` was true with piped stdin, and the prompt then hung.
+- **Fixed**: `PROTO_HOME="$XDG_DATA_HOME/proto"` became `/proto` in a shell that doesn't set the variable. Only
+  write `$HOME/.proto` as a variable (the user's choice).
+- **Fixed**: the notice named the profile that was just set up as the previous one, when it's a symlink.
+- **Fixed**: reinstalling on Windows in the same terminal printed lines to add to a profile, although the
+  user's `Path` was already set. Also remove the unreachable "Add the following to your PATH" branch.
+- **Fixed**: the changelog didn't say that `proto outdated --update` no longer asks with `TERM=dumb`, or that
+  setup doesn't prompt with JSON output. Neither did the docs for `outdated`.
+- **Fixed**: the CI job only checked one variable for leaks, and its comment said that it would notice a
+  missing `PROTO_YES`. It can't, as it has no terminal. A piped install no longer prompts without the
+  variable either, so only the comment was corrected.
+- **Fixed**: the Windows docs for a custom location failed when only `XDG_DATA_HOME` is set.
+- **Declined**: on Linux, Bash without a `.bashrc` gets `.profile`, which non-login terminals don't read. It's
+  the same in 0.65, documented, and mostly affects containers.
+- **Declined**: the "xz is required" message in `proto.sh` can never show. It's in the old download code,
+  which this work leaves as it is.

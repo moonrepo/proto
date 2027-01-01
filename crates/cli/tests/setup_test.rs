@@ -7,6 +7,7 @@ mod setup {
     use starbase_sandbox::predicates::prelude::*;
     use starbase_sandbox::{Sandbox, SandboxAssert};
     use std::fs;
+    use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
 
     const PROTO_HOME_SETUP: &str = "set -gx PROTO_HOME \"$HOME/.proto\";\n";
@@ -14,6 +15,8 @@ mod setup {
     const PROTO_SETUP: &str = "set -gx PROTO_HOME \"$HOME/.proto\";\nset -gx PATH \"$PROTO_HOME/shims\" \"$PROTO_HOME/bin\" $PATH;\n";
 
     const PATH_SETUP: &str = "set -gx PATH \"$PROTO_HOME/shims\" \"$PROTO_HOME/bin\" $PATH;";
+
+    const POSIX_PROTO_HOME_SETUP: &str = "export PROTO_HOME=\"$HOME/.proto\";\n";
 
     const POSIX_PROTO_SETUP: &str = "export PROTO_HOME=\"$HOME/.proto\";\nexport PATH=\"$PROTO_HOME/shims:$PROTO_HOME/bin:$PATH\";\n";
 
@@ -364,17 +367,44 @@ mod setup {
         .stdout(predicate::str::contains("is also set up in").not());
     }
 
-    /// Set up Zsh with `PROTO_HOME` set to a directory in the sandbox, and
-    /// assert the value that's written to the profile.
-    fn assert_writes_proto_home(proto_home: &str, expected: impl FnOnce(&Path) -> String) {
+    #[test]
+    fn doesnt_name_the_previous_profile_when_its_a_symlink() {
         let sandbox = create_empty_proto_sandbox();
-        let proto_home = sandbox.path().join(proto_home);
+        let config_path = fish_dir(&sandbox).join("config.fish");
+        let linked_file = sandbox.path().join("linked.fish");
+        let linked_dir = sandbox.path().join("linked");
+
+        run_fish_setup(&sandbox, |_| {}).success();
+
+        symlink(&config_path, &linked_file).unwrap();
+        symlink(fish_dir(&sandbox), &linked_dir).unwrap();
+
+        for profile in [linked_file, linked_dir.join("config.fish")] {
+            run_fish_setup(&sandbox, |cmd| {
+                cmd.env("PROTO_SHELL_PROFILE", &profile);
+            })
+            .success()
+            .stdout(predicate::str::contains("is already set up"))
+            .stdout(predicate::str::contains("is also set up in").not());
+
+            assert_eq!(preferred_profile(&sandbox), profile);
+        }
+    }
+
+    /// Set up Zsh with `XDG_DATA_HOME` and the `handler`'s `PROTO_HOME`, which
+    /// is given the sandbox, and assert the value that's written to the profile.
+    fn assert_writes_proto_home(
+        handler: impl FnOnce(&mut Command, &Path),
+        expected: impl FnOnce(&Path) -> String,
+    ) {
+        let sandbox = create_empty_proto_sandbox();
 
         run_base_setup(&sandbox, "zsh", |cmd| {
-            cmd.env("PROTO_HOME", &proto_home)
-                .env("XDG_DATA_HOME", sandbox.path().join(".xdg"))
+            cmd.env("XDG_DATA_HOME", sandbox.path().join(".xdg"))
                 // Otherwise `PROTO_HOME` is ignored for the sandbox's own
                 .env_remove("PROTO_SANDBOX");
+
+            handler(cmd, sandbox.path());
         })
         .success();
 
@@ -382,24 +412,55 @@ mod setup {
             read_file(&sandbox.path().join(".home/.zshrc")),
             format!(
                 "\n# proto\nexport PROTO_HOME={};\n{POSIX_PATH_SETUP}",
-                expected(&proto_home)
+                expected(sandbox.path())
             )
         );
     }
 
     #[test]
     fn writes_the_default_proto_home_with_a_variable() {
-        assert_writes_proto_home(".home/.proto", |_| "\"$HOME/.proto\"".into());
+        assert_writes_proto_home(
+            |cmd, root| {
+                cmd.env("PROTO_HOME", root.join(".home/.proto"));
+            },
+            |_| "\"$HOME/.proto\"".into(),
+        );
     }
 
     #[test]
-    fn writes_the_xdg_proto_home_with_a_variable() {
-        assert_writes_proto_home(".xdg/proto", |_| "\"$XDG_DATA_HOME/proto\"".into());
+    fn writes_the_xdg_proto_home_as_a_full_path() {
+        let expected = |root: &Path| root.join(".xdg/proto").display().to_string();
+
+        assert_writes_proto_home(
+            |cmd, root| {
+                cmd.env("PROTO_HOME", root.join(".xdg/proto"));
+            },
+            expected,
+        );
+
+        assert_writes_proto_home(
+            |cmd, _| {
+                cmd.env_remove("PROTO_HOME");
+            },
+            expected,
+        );
+
+        assert_writes_proto_home(
+            |cmd, _| {
+                cmd.env("PROTO_HOME", "");
+            },
+            expected,
+        );
     }
 
     #[test]
     fn writes_a_custom_proto_home_as_is() {
-        assert_writes_proto_home(".custom", |dir| dir.display().to_string());
+        assert_writes_proto_home(
+            |cmd, root| {
+                cmd.env("PROTO_HOME", root.join(".custom"));
+            },
+            |root| root.join(".custom").display().to_string(),
+        );
     }
 
     /// Set up a shell whose home directory only has the `existing` files, and
@@ -422,8 +483,84 @@ mod setup {
         assert_eq!(preferred_profile(&sandbox), home_dir.join(expected));
     }
 
+    /// Set up a shell that has a profile that only sets `PROTO_HOME`, and assert
+    /// that the `expected` profile is set up instead.
+    fn assert_skips_home_only_profile(shell: &str, home_only: &str, expected: &str) {
+        let sandbox = create_empty_proto_sandbox();
+        let home_only_path = sandbox.path().join(".home").join(home_only);
+        let expected_path = sandbox.path().join(".home").join(expected);
+
+        write_file(&home_only_path, POSIX_PROTO_HOME_SETUP);
+        write_file(&expected_path, "# mine\n");
+
+        run_base_setup(&sandbox, shell, |_| {}).success();
+
+        assert_eq!(read_file(&home_only_path), POSIX_PROTO_HOME_SETUP);
+        assert!(read_file(&expected_path).contains("\nexport PROTO_HOME="));
+        assert!(read_file(&expected_path).ends_with(POSIX_PATH_SETUP));
+        assert_eq!(preferred_profile(&sandbox), expected_path);
+    }
+
     mod zsh {
         use super::*;
+
+        /// Set up Zsh with a `.zshenv`, and assert which profile is set up.
+        fn assert_sets_up_with_zshenv(
+            content: &str,
+            expected: &str,
+            handler: impl FnOnce(&mut Command, &Path),
+        ) {
+            let sandbox = create_empty_proto_sandbox();
+            let home_dir = sandbox.path().join(".home");
+            let env_path = home_dir.join(".zshenv");
+            let expected_path = home_dir.join(expected);
+
+            write_file(&env_path, content);
+            fs::create_dir_all(home_dir.join("zsh")).unwrap();
+
+            run_base_setup(&sandbox, "zsh", |cmd| handler(cmd, &home_dir)).success();
+
+            assert!(read_file(&expected_path).ends_with(POSIX_PATH_SETUP));
+            assert_eq!(preferred_profile(&sandbox), expected_path);
+
+            if expected_path == env_path {
+                assert!(!home_dir.join(".zshrc").exists());
+            } else {
+                assert_eq!(read_file(&env_path), content);
+            }
+        }
+
+        #[test]
+        fn sets_up_zshenv_when_it_sets_zdotdir() {
+            for content in [
+                "ZDOTDIR=$HOME/zsh\n",
+                "  export ZDOTDIR=\"$HOME/zsh\"\n",
+                ": ${ZDOTDIR:=$HOME/zsh}\n",
+            ] {
+                assert_sets_up_with_zshenv(content, ".zshenv", |_, _| {});
+            }
+        }
+
+        #[test]
+        fn sets_up_zshrc_in_zdotdir_from_the_environment() {
+            assert_sets_up_with_zshenv(
+                "export ZDOTDIR=$HOME/zsh\n",
+                "zsh/.zshrc",
+                |cmd, home_dir| {
+                    cmd.env("ZDOTDIR", home_dir.join("zsh"));
+                },
+            );
+        }
+
+        #[test]
+        fn sets_up_zshrc_when_zshenv_only_mentions_zdotdir() {
+            assert_sets_up_with_zshenv("# ZDOTDIR=$HOME/zsh\necho $ZDOTDIR\n", ".zshrc", |_, _| {});
+        }
+
+        #[test]
+        fn skips_zshenv_when_it_only_sets_proto_home() {
+            assert_skips_home_only_profile("zsh", ".zshenv", ".zshrc");
+        }
 
         #[test]
         fn sets_up_zshrc_by_default() {
@@ -481,6 +618,15 @@ mod setup {
         use super::*;
 
         // Terminals on macOS open login shells, which don't read `.bashrc`
+
+        #[test]
+        fn skips_a_profile_that_only_sets_proto_home() {
+            if cfg!(target_os = "macos") {
+                assert_skips_home_only_profile("bash", ".bashrc", ".bash_profile");
+            } else {
+                assert_skips_home_only_profile("bash", ".bash_profile", ".bashrc");
+            }
+        }
 
         #[test]
         fn sets_up_the_profile_that_terminals_read() {

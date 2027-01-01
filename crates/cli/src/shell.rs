@@ -53,31 +53,50 @@ pub fn find_profiles(shell_type: ShellType, home_dir: &Path) -> Vec<PathBuf> {
 /// Find the profile to set up when not prompting. The profile from
 /// `PROTO_SHELL_PROFILE` is used as-is, even when it doesn't exist yet.
 /// Otherwise a profile that has already been set up is preferred, so that
-/// another profile isn't set up as well, then one that only sets
-/// `PROTO_HOME`. For Bash and Zsh, it's then the profile that new terminals
-/// read. For other shells, it's the first profile that exists, and lastly the
-/// common profile for setting env vars.
+/// another profile isn't set up as well. For Bash and Zsh, it's then the
+/// profile that new terminals read. For other shells, it's one that only sets
+/// `PROTO_HOME`, then the first profile that exists, and lastly the common
+/// profile for setting env vars.
 pub fn find_setup_profile(shell_type: ShellType, home_dir: &Path) -> PathBuf {
     if let Some(profile) = get_profile_from_env() {
         return profile;
     }
 
     let profiles = find_profiles(shell_type, home_dir);
-
-    for setup in [ProfileSetup::Complete, ProfileSetup::HomeOnly] {
-        if let Some(profile) = profiles
+    let find_by_setup = |setup: ProfileSetup| {
+        profiles
             .iter()
             .find(|profile| detect_profile_setup(profile) == setup)
-        {
-            return profile.to_path_buf();
-        }
+            .cloned()
+    };
+
+    if let Some(profile) = find_by_setup(ProfileSetup::Complete) {
+        return profile;
     }
 
     let shell = shell_type.build();
 
+    // Zsh reads its other profiles from `ZDOTDIR`. When `~/.zshenv` sets it
+    // without exporting it, we don't know where that is, and Zsh ignores a
+    // `~/.zshrc`, so use the one profile that it always reads
+    if shell_type == ShellType::Zsh && envx::path_var("ZDOTDIR").is_none() {
+        let env_path = shell.get_env_path(home_dir);
+
+        if ["ZDOTDIR=", "ZDOTDIR:="]
+            .iter()
+            .any(|set| has_profile_setup(&env_path, set).unwrap_or_default())
+        {
+            return env_path;
+        }
+    }
+
     // These have many profiles, which aren't all read by a new terminal
     if matches!(shell_type, ShellType::Bash | ShellType::Zsh) {
         return shell.get_interactive_path(home_dir);
+    }
+
+    if let Some(profile) = find_by_setup(ProfileSetup::HomeOnly) {
+        return profile;
     }
 
     if let Some(profile) = profiles.iter().find(|profile| profile.exists()) {

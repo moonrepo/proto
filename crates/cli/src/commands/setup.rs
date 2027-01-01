@@ -11,8 +11,8 @@ use starbase_console::ui::*;
 use starbase_shell::ShellType;
 use starbase_styles::color;
 use starbase_utils::envx;
-use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
 use tracing::{debug, instrument};
 
 mod path_entry;
@@ -106,15 +106,15 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
     let store_dir = &session.env.store.dir;
 
     // `PROTO_HOME` is set in every shell that proto is set up in, so write the
-    // default locations as variables, instead of the path they expand to
-    let home_value = if envx::path_var("XDG_DATA_HOME")
-        .is_some_and(|data_dir| *store_dir == data_dir.join("proto"))
-    {
-        "$XDG_DATA_HOME/proto".into()
-    } else if *store_dir == session.env.home_dir.join(".proto") {
+    // default location with a variable, instead of the path it expands to. Don't
+    // use `XDG_DATA_HOME` for other locations, as another shell may not set it.
+    let home_value = if *store_dir == session.env.home_dir.join(".proto") {
         "$HOME/.proto".into()
     } else {
-        env::var(SETUP_ENV_VAR).unwrap_or_else(|_| store_dir.to_string_lossy().into_owned())
+        env::var(SETUP_ENV_VAR)
+            .ok()
+            .filter(|home| !home.is_empty())
+            .unwrap_or_else(|| store_dir.to_string_lossy().into_owned())
     };
 
     let home_export = Export::Var(SETUP_ENV_VAR.into(), home_value);
@@ -137,27 +137,20 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
 
     // Only Windows has a system path to modify, otherwise it's set
     // in the shell profile
-    #[allow(clippy::needless_bool)]
-    let modified_system_env_path = if args.no_modify_path {
-        false
-    } else {
-        #[cfg(windows)]
-        {
-            windows::do_add_to_path(vec![
-                session.env.store.shims_dir.clone(),
-                session.env.store.bin_dir.clone(),
-            ])?
-        }
+    let in_system_path = cfg!(windows) && !args.no_modify_path;
 
-        #[cfg(unix)]
-        false
-    };
+    #[cfg(windows)]
+    if in_system_path {
+        windows::do_add_to_path(vec![
+            session.env.store.shims_dir.clone(),
+            session.env.store.bin_dir.clone(),
+        ])?;
+    }
 
     let bin_path = session.env.store.bin_dir.join(get_exe_file_name("proto"));
-    // The profile may have already been set up, but this shell may not have
-    // loaded it, as proto can be on `PATH` because of another profile
-    let should_launch_terminal = modified_system_env_path || profile.is_some();
-    let should_print_exports = !exported_content.is_empty() && profile.is_none();
+    // The profile or system path may have already been set up, but this shell
+    // may not have loaded it, as proto can be on `PATH` because of another profile
+    let should_launch_terminal = in_system_path || profile.is_some();
 
     session.console.render(element! {
         Notice(variant: Variant::Success) {
@@ -208,43 +201,17 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
             } else {
                 element! {
                     View(margin_top: 1, flex_direction: FlexDirection::Column) {
-                        #(if should_print_exports {
-                            element! {
-                                Stack {
-                                    StyledText(
-                                        content: "Add the following to your shell profile and launch a new terminal to get started:"
-                                    )
-                                    View(padding_top: 1, padding_left: 2) {
-                                        StyledText(
-                                            content: exported_content.trim(),
-                                            style: Style::MutedLight
-                                        )
-                                    }
-                                }
+                        Stack {
+                            StyledText(
+                                content: "Add the following to your shell profile and launch a new terminal to get started:"
+                            )
+                            View(padding_top: 1, padding_left: 2) {
+                                StyledText(
+                                    content: exported_content.trim(),
+                                    style: Style::MutedLight
+                                )
                             }
-                        } else {
-                            element! {
-                                Stack {
-                                    StyledText(
-                                        content: "Add the following to your <property>PATH</property> to get started:",
-                                    )
-                                    View(padding_top: 1, padding_left: 2) {
-                                        StyledText(
-                                            content: if cfg!(windows) {
-                                                format!(
-                                                    "{};{}",
-                                                    session.env.store.shims_dir.display(),
-                                                    session.env.store.bin_dir.display()
-                                                )
-                                            } else {
-                                                "$HOME/.proto/shims:$HOME/.proto/bin".into()
-                                            },
-                                            style: Style::MutedLight
-                                        )
-                                    }
-                                }
-                            }
-                        })
+                        }
                     }
                 }
             })
@@ -323,11 +290,13 @@ async fn update_shell_profile(
     };
 
     // Only report the previous profile, and don't remove proto from it, as
-    // it may belong to another shell that is still being used
-    let previous_path =
-        session.env.store.load_preferred_profile()?.filter(|path| {
-            *path != profile && detect_profile_setup(path) == ProfileSetup::Complete
-        });
+    // it may belong to another shell that is still being used. With symlinks,
+    // like for dotfiles, two paths can be the same file.
+    let canonicalize = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let previous_path = session.env.store.load_preferred_profile()?.filter(|path| {
+        canonicalize(path) != canonicalize(&profile)
+            && detect_profile_setup(path) == ProfileSetup::Complete
+    });
 
     // Update the global config so we can reference it
     session.env.store.save_preferred_profile(&profile)?;
