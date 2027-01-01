@@ -11,8 +11,8 @@ use starbase_console::ui::*;
 use starbase_shell::ShellType;
 use starbase_styles::color;
 use starbase_utils::envx;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 use tracing::{debug, instrument};
 
 mod path_entry;
@@ -111,10 +111,7 @@ pub async fn setup(session: ProtoSession, args: SetupArgs) -> SessionResult {
     let home_value = if *store_dir == session.env.home_dir.join(".proto") {
         "$HOME/.proto".into()
     } else {
-        env::var(SETUP_ENV_VAR)
-            .ok()
-            .filter(|home| !home.is_empty())
-            .unwrap_or_else(|| store_dir.to_string_lossy().into_owned())
+        store_dir.to_string_lossy().into_owned()
     };
 
     let home_export = Export::Var(SETUP_ENV_VAR.into(), home_value);

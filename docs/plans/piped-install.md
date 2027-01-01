@@ -69,8 +69,8 @@ choose another shell or profile, and it works when proto is already on `PATH`.
   `~/.zshrc` then, and proto can't tell which one it reads. Rejected running Zsh to get the value, as that
   runs the user's profile during setup.
 - **Only `$HOME/.proto` is written with a variable**: another shell may not set `XDG_DATA_HOME`, so a store
-  there is written as its full path.
-- **The rule for that lives in `starbase_shell`**, as `Shell::get_interactive_path`, since it's about the
+  there is written as its full path, and so is a relative `PROTO_HOME`.
+- **The rule for which profile new terminals read lives in `starbase_shell`**, as `Shell::get_interactive_path`, since it's about the
   shell and not proto. It's in 0.14.11. Only Zsh and Bash use it, so that other
   shells keep the profile they get today.
 - **Setup only prompts when `ProtoSession::can_prompt` says so**: that's false with `--yes`, in CI, with
@@ -102,7 +102,8 @@ In `titon/starbase`: `crates/shell/src/shells/mod.rs`, `bash.rs`, `zsh.rs`
 
 In `find_setup_profile`, after the loop that looks for a profile that's already set up:
 
-- Zsh and Bash: return `shell.get_interactive_path(home_dir)`, a new method in `starbase_shell`. It
+- Zsh: return `~/.zshenv` when it sets `ZDOTDIR`, and the variable isn't in the environment.
+- Zsh and Bash: otherwise, return `shell.get_interactive_path(home_dir)`, a new method in `starbase_shell`. It
   defaults to `get_config_path`, which for Zsh is `.zshrc`, and follows `ZDOTDIR`. Bash returns
   `.bashrc` if it exists, except on macOS, where terminals open login shells. Otherwise it returns
   `.bash_profile` if it exists, or `.profile`.
@@ -186,8 +187,9 @@ the exit code, the binaries, and the profile:
 - Add an `install-scripts` job to CI: Bash on Ubuntu and macOS, and both `powershell` and `pwsh` on
   Windows, each with and without `GITHUB_TOKEN`. It pipes the checked-out script into `bash` or `iex`, and
   runs the installed `proto --version`. On Windows, also check that the user's `Path` has `shims` and
-  `bin`, and that no variables are left in the session. Set `CI: 'false'` on the job, as proto never prompts in CI, which would hide a missing
-  `PROTO_YES`. This job is the only check of `proto.ps1`, unless whoever does this has Windows.
+  `bin`, that no variables are left in the session, and that installing a version that doesn't exist
+  throws. Set `CI: 'false'` on the job, as proto acts differently in CI, and this should install like a
+  user does. This job is the only check of `proto.ps1`, unless whoever does this has Windows.
 
 **Verify:** every combination in the new job passes.
 
@@ -251,7 +253,7 @@ The prompt itself has no automated test, as the sandbox tests have no terminal. 
 - **Fixed**: Zsh and Bash kept a profile that only sets `PROTO_HOME`, so `PATH` could go into `.zshenv`, or a
   Bash profile that new terminals don't read.
 - **Fixed**: with an unexported `ZDOTDIR` in `~/.zshenv`, setup created a `~/.zshrc` that Zsh ignores. Use
-  `~/.zshenv` when it mentions `ZDOTDIR`, like 0.65 did (the user's choice, over asking Zsh for the value).
+  `~/.zshenv` when it sets `ZDOTDIR`, like 0.65 did (the user's choice, over asking Zsh for the value).
 - **Fixed**: `can_prompt` was true with piped stdin, and the prompt then hung.
 - **Fixed**: `PROTO_HOME="$XDG_DATA_HOME/proto"` became `/proto` in a shell that doesn't set the variable. Only
   write `$HOME/.proto` as a variable (the user's choice).
@@ -268,3 +270,15 @@ The prompt itself has no automated test, as the sandbox tests have no terminal. 
   the same in 0.65, documented, and mostly affects containers.
 - **Declined**: the "xz is required" message in `proto.sh` can never show. It's in the old download code,
   which this work leaves as it is.
+
+### Round 2
+
+- **Fixed**: a relative `PROTO_HOME` was written to the profile as it is, so new terminals didn't find proto.
+- **Fixed**: installing Moon 2.x through `iex` left `$ErrorActionPreference = 'Stop'` in the user's terminal.
+- **Fixed**: CI only ran installs that succeed, so it couldn't notice an `exit`, or a failure that isn't
+  reported, in the PowerShell scripts.
+- **Fixed**: the `outdated` docs didn't say that piped stdin skips the prompt, and the changelog left out the
+  same change to `proto run`.
+- **Fixed**: three statements in this plan, on where the profile rules live, and why the CI job sets `CI`.
+- **Declined**: `proto.ps1`, and `moon.ps1` for 1.x, also leave `$ErrorActionPreference` set. They always
+  have, and fixing it means wrapping the whole script.

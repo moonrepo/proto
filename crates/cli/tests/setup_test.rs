@@ -454,12 +454,26 @@ mod setup {
     }
 
     #[test]
-    fn writes_a_custom_proto_home_as_is() {
+    fn writes_a_custom_proto_home_as_a_full_path() {
         assert_writes_proto_home(
             |cmd, root| {
                 cmd.env("PROTO_HOME", root.join(".custom"));
             },
             |root| root.join(".custom").display().to_string(),
+        );
+
+        // Relative to the current directory, which is the sandbox
+        assert_writes_proto_home(
+            |cmd, _| {
+                cmd.env("PROTO_HOME", ".custom");
+            },
+            |root| {
+                root.canonicalize()
+                    .unwrap()
+                    .join(".custom")
+                    .display()
+                    .to_string()
+            },
         );
     }
 

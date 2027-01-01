@@ -58,6 +58,7 @@
   - Improved the errors for a failed verification. A mismatch now includes the received and expected hash, and a download that isn't listed in its checksum file has its own error.
 - **CLI**
   - Updated `proto outdated --update` to update config files without asking when stdin is piped, or with `TERM=dumb`, as the prompt can't be answered there. The flag is the confirmation. Previously, it waited forever or aborted.
+  - Updated `proto run` to fail when stdin is piped and the command is a tool's own upgrade, like `bun upgrade`, and to suggest the `proto install` command to use. Previously, it asked, and waited forever.
 - **Installer**
   - Updated `proto install` to accept a version pinned in the global config as meeting a tool's requirement, as `proto install <tool>` already did. The required tool itself isn't installed.
 - **Setup**
@@ -97,7 +98,7 @@
   - Fixed system tools taking precedence over proto's on macOS when `proto setup` created a `.zshenv` for Zsh, like `/usr/bin/python3` over the Python shim. macOS moves the system directories to the front of `PATH` after that file is read. If you're affected, move proto's lines from `.zshenv` to `.zshrc`.
   - Fixed proto not being found in new terminals on Linux when `proto setup` updated `.bash_profile` instead of `.bashrc`, as most terminals only read the latter.
   - Fixed `proto diagnose` naming another shell profile than the one that `proto setup` would use, when it hasn't been run yet.
-  - Fixed `proto setup` writing the full path of the default `PROTO_HOME` to a shell profile when the variable is already set, like `/Users/me/.proto`, so the profile didn't work for another user or machine. It's now written as `$HOME/.proto`. Any other path is still written as it is, and `$XDG_DATA_HOME/proto` is now written as a full path, as another shell may not set that variable.
+  - Fixed `proto setup` writing the full path of the default `PROTO_HOME` to a shell profile when the variable is already set, like `/Users/me/.proto`, so the profile didn't work for another user or machine. It's now written as `$HOME/.proto`. Any other path is written as a full path, including a relative `PROTO_HOME`, and `$XDG_DATA_HOME/proto`, as another shell may not set that variable.
 
 #### ⚙️ Internal
 
