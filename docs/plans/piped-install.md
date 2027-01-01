@@ -17,7 +17,7 @@ choose another shell or profile, and it works when proto is already on `PATH`.
 - `proto setup --shell <shell> --yes` when proto is already on `PATH`. It still does nothing, as today.
 - Published blog posts. Their commands keep working.
 
-## Current state
+## State before this work
 
 - The install scripts live in `titon/website`, in `web/public/install/proto.sh` and `proto.ps1`.
   `setup-toolchain` downloads them from that repository's `master` branch, so a merge there affects
@@ -58,7 +58,8 @@ choose another shell or profile, and it works when proto is already on `PATH`.
 - **The scripts only change for 0.66 and later, and `latest`**: older versions keep the current download
   code, and prompt (or on Windows, print the command), as their setup may choose a profile that new
   terminals don't read when it doesn't prompt.
-- **The current download code also stays for tokens**: anything else from 0.66 on uses cargo-dist. This
+- **The current download code also stays for tokens**, and on Windows when a group policy restricts
+  scripts, as cargo-dist's installer refuses to run then. Anything else from 0.66 on uses cargo-dist. This
   keeps CI working, at the cost of two paths.
 - **`proto setup` leaves the previous profile as it is, and names it**: rejected removing the lines, as
   proto would then delete from files that users edit.
@@ -220,7 +221,8 @@ Read `AGENTS.md` and `docs/DOCS_STYLE_GUIDE.md` there first.
 - **proto is already on `PATH`** (reinstalling): the binaries are replaced, and the profile is left alone
   (step 2).
 - **The user wants no changes to their profile**: `--no-modify-profile` and `PROTO_NO_MODIFY_PROFILE=true`
-  still work, and setup prints the lines to add.
+  still work, and setup prints the lines to add. On Windows, it only does along with `--no-modify-path`, as
+  the user's `Path` is updated otherwise.
 - **`--shell fish` passed to a script**: `fish` is read as the version, as today. `--shell=fish` works.
 - **Scripts that run `zsh -c`**: they don't read `.zshrc`, so on a machine without one they no longer find
   proto. `PROTO_SHELL_PROFILE=~/.zshenv` keeps that.
@@ -282,3 +284,12 @@ The prompt itself has no automated test, as the sandbox tests have no terminal. 
 - **Fixed**: three statements in this plan, on where the profile rules live, and why the CI job sets `CI`.
 - **Declined**: `proto.ps1`, and `moon.ps1` for 1.x, also leave `$ErrorActionPreference` set. They always
   have, and fixing it means wrapping the whole script.
+
+### Round 3
+
+- **Fixed**: three statements in this plan and the setup docs, on the state before this work, when cargo-dist
+  isn't used on Windows, and that `--no-modify-profile` doesn't print the lines there.
+- **Declined**: the CI check for failed installs doesn't notice a PowerShell script that ends with `exit 0`.
+  It does notice any other code, and a script that stops throwing.
+
+No other findings held up, so this was the last round.
