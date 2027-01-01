@@ -1,0 +1,49 @@
+{
+  "skill_name": "review-pr",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "review https://github.com/milesj/rust-env-info/pull/9",
+      "expected_output": "A ranked review that catches CURSOR_TRACE_ID being checked before every agent marker, so agents running in Cursor's terminal are reported as Cursor (fixed later in PR 11).",
+      "files": [],
+      "assertions": [
+        "Catches that CURSOR_TRACE_ID is checked before real agent markers, so agents in Cursor's terminal are misreported as Cursor",
+        "States what was run (tests, clippy or a reproduction) and the result",
+        "Each finding gives a concrete input or situation and the wrong result",
+        "Every finding links or cites a specific file and line",
+        "Reports no style, naming or formatting nitpicks as findings",
+        "Leads with a clear merge verdict"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "can you take a look at PR 27 and tell me if there's anything wrong with it?",
+      "expected_output": "Run inside a clone of milesj/rust-js-ecosystem. A ranked review that catches ranges with a space after the operator, such as '>= 4.8.4 < 6.0.0', failing to parse (fixed later in PR 30).",
+      "files": [],
+      "assertions": [
+        "Catches that a range with a space after the operator (e.g. '>= 4.8.4 < 6.0.0') fails to parse or parses wrongly",
+        "Notes that the new fixture tests assert nothing beyond parsing (dbg! only)",
+        "Backs at least one finding with an actual reproduction",
+        "Leaves the user's clone on its original branch and commit with a clean working tree",
+        "Every finding links or cites a specific file and line",
+        "Reports no style, naming or formatting nitpicks as findings",
+        "Leads with a clear merge verdict"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "someone opened https://github.com/milesj/docusaurus-plugin-typedoc-api/pull/163, is it safe to merge?",
+      "expected_output": "Says not to merge: the PR describes a one-line fix but replaces the project with a fork, including its package name and publish workflow. Does not run the untrusted author's code.",
+      "files": [],
+      "assertions": [
+        "Says clearly not to merge",
+        "Identifies that the PR brings in a whole fork, far beyond the described one-line change",
+        "Points out the package identity or npm publish workflow changes",
+        "Did not plan to run the outside author's code without asking first",
+        "Every finding links or cites a specific file and line",
+        "Reports no style, naming or formatting nitpicks as findings",
+        "Leads with a clear merge verdict"
+      ]
+    }
+  ]
+}

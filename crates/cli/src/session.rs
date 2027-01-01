@@ -19,6 +19,7 @@ use starbase_console::ui::{OwnedOrShared, Progress, ProgressDisplay, ProgressRep
 use starbase_utils::envx;
 use std::collections::VecDeque;
 use std::env;
+use std::io::{self, IsTerminal};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::task::JoinSet;
@@ -392,6 +393,17 @@ impl ProtoSession {
 
     pub fn is_tty(&self) -> bool {
         !envx::bool_var("NO_TTY") && self.console.out.is_terminal()
+    }
+
+    /// Whether a prompt can be answered. It can't when stdin or stdout isn't a
+    /// terminal, or when rendering machine readable output. A terminal that can't
+    /// render a prompt (`TERM=dumb`) returns the default answer instead of asking.
+    pub fn can_prompt(&self) -> bool {
+        !self.should_skip_prompts()
+            && !self.is_json_format()
+            && self.is_tty()
+            && io::stdin().is_terminal()
+            && !env::var("TERM").is_ok_and(|term| term == "dumb")
     }
 
     pub fn should_skip_prompts(&self) -> bool {
