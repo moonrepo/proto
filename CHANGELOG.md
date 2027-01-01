@@ -22,6 +22,12 @@
 - [Zig](https://github.com/titon/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/titon/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
+## Unreleased
+
+#### 🐞 Fixes
+
+- Fixed proto sometimes crashing without an error on its first HTTPS request, mostly in Windows VMs (exit code `0xC0000409`). The TLS library aborted when the CPU's clock was unreliable, and now uses the operating system's random number generator instead. [#1206](https://github.com/titon/proto/issues/1206)
+
 ## 0.65.3
 
 #### ⚙️ Internal

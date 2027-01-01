@@ -1,3 +1,9 @@
+[env]
+# AWS-LC (used by rustls) aborts the process without an error if its self-test of
+# the CPU clock fails, like in some Windows VMs. This seeds from the operating
+# system instead: https://github.com/titon/proto/issues/1206
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
+
 [profile.dev]
 # Backtraces only need file/line/function, which this retains in full. Trades
 # away debugger variable inspection for a smaller target dir and faster links.
