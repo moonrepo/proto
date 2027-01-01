@@ -1,6 +1,6 @@
 # Install proto with `curl | bash`, without prompts
 
-**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Implementing since `68ed3df4` · 3 of 5
+**Status:** Based on `86bbe7ea` (and `a6688a7` in `titon/website`) · Implementing since `68ed3df4` · 5 of 5
 steps done
 
 ## Goal
@@ -74,6 +74,11 @@ choose another shell or profile, and it works when proto is already on `PATH`.
   profile would print an error in every terminal when the execution policy is `Restricted`, the default
   in Windows PowerShell. `proto setup` can still add one. Rejected detecting the policy, as it depends on
   how the script was started. *Assumption.*
+- **Git Bash without `unzip` is sent to PowerShell**: both ways of installing need `unzip` there, as the
+  script always has. From 0.66 on, `proto.sh` checks for it first. CI doesn't test Git Bash, as the
+  Windows runner has no `unzip`.
+- **On Windows, tools can't add variables to a profile until the user runs `proto setup`**: the script
+  doesn't record a profile, so Go's `gobin` does nothing until then. The Go page says so.
 - **The scripts ship after proto 0.66**: until then, `latest` is 0.65, and a new macOS user would get
   `.zshenv`. *Assumption.*
 
@@ -154,12 +159,13 @@ the exit code, the binaries, and the profile:
 - `bash <(cat proto.sh)`: same as the first
 - `cat proto.sh | bash -s -- 0.99.0`: fails, and doesn't run setup
 
-### 4. `proto.ps1` installs with cargo-dist, and runs setup
+### 4. `proto.ps1` installs with cargo-dist, and runs setup (Done)
 
 **Files (`titon/website`):** `web/public/install/proto.ps1`, `.github/workflows/ci.yml`
 
 - Split the versions and tokens as in step 3. Also use the current download code when
-  `Get-ExecutionPolicy -Scope` is `Restricted` or `AllSigned` for `MachinePolicy` or `UserPolicy`.
+  `Get-ExecutionPolicy -Scope` is `Restricted` or `AllSigned` for `MachinePolicy` or `UserPolicy`. Ask
+  `powershell.exe`, as that runs the installer, and PowerShell 7 has its own policies.
   cargo-dist's installer refuses to run then, and `-ExecutionPolicy Bypass` can't override it.
 - For cargo-dist, run the installer in a child process like `moon.ps1` does
   (`powershell.exe -ExecutionPolicy Bypass -c "irm <url> | iex"`), with the two install directory
@@ -171,18 +177,18 @@ the exit code, the binaries, and the profile:
 - Restore every environment variable that the script sets in a `finally`, including `PROTO_LOG` and
   `STARBASE_FORCE_TTY`, which stay set in the user's session today.
 - Add an `install-scripts` job to CI: Bash on Ubuntu and macOS, and both `powershell` and `pwsh` on
-  Windows, along with Git Bash there, each with and without `GITHUB_TOKEN`. It pipes the checked-out script into `bash` or `iex`, and
+  Windows, each with and without `GITHUB_TOKEN`. It pipes the checked-out script into `bash` or `iex`, and
   runs the installed `proto --version`. On Windows, also check that the user's `Path` has `shims` and
-  `bin`. Set `CI: 'false'` on the install step, as proto never prompts in CI, which would hide a missing
+  `bin`, and that no variables are left in the session. Set `CI: 'false'` on the job, as proto never prompts in CI, which would hide a missing
   `PROTO_YES`. This job is the only check of `proto.ps1`, unless whoever does this has Windows.
 
 **Verify:** every combination in the new job passes.
 
-### 5. The docs use the piped commands
+### 5. The docs use the piped commands (Done)
 
 **Files (`titon/website`):** in `web/content/proto/docs`: `index.mdx`, `start/team.mdx`, `guides/ci.mdx`,
-`commands/setup.mdx`, `commands/diagnose.mdx`, `advanced/env-vars.mdx`. Also
-`web/src/components/proto/ProtoHome.tsx`
+`commands/setup.mdx`, `commands/diagnose.mdx`, `advanced/env-vars.mdx`, `start/index.mdx`,
+`tools/go.mdx`. Also `web/src/components/proto/ProtoHome.tsx`
 
 Read `AGENTS.md` and `docs/DOCS_STYLE_GUIDE.md` there first.
 
