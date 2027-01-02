@@ -1,4 +1,4 @@
-mod activated_env;
+mod behaviors;
 mod config;
 mod config_error;
 mod config_trust;
@@ -28,7 +28,7 @@ pub mod utils;
 pub mod verify;
 mod version_resolver;
 
-pub use activated_env::*;
+pub use behaviors::*;
 pub use config::*;
 pub use config_error::*;
 pub use config_trust::*;

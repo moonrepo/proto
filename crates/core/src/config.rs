@@ -1,4 +1,4 @@
-use crate::activated_env::OriginalEnvVars;
+use crate::behaviors::OriginalEnvVars;
 use crate::config_error::ProtoConfigError;
 use crate::get_builtin_registry;
 use crate::helpers::{ENV_VAR_SUB, fast_map_clone, is_missing_file};

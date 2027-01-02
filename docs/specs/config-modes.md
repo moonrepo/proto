@@ -1,6 +1,6 @@
 ---
 applies-to:
-  - crates/core/src/activated_env.rs
+  - crates/core/src/behaviors/activated_env.rs
   - crates/core/src/config.rs
   - crates/core/src/env.rs
   - crates/core/src/file_manager.rs
@@ -163,7 +163,7 @@ applied before the first check for a connection, as the result is cached.
 - **A global `lockfile` setting has no effect** outside of the store. Lockfiles are only enabled for
   the local config that sets it.
 
-**Code:** [activated_env.rs](../../crates/core/src/activated_env.rs),
+**Code:** [activated_env.rs](../../crates/core/src/behaviors/activated_env.rs),
 [file_manager.rs](../../crates/core/src/file_manager.rs),
 [env.rs](../../crates/core/src/env.rs), [config.rs](../../crates/core/src/config.rs),
 [detect.rs](../../crates/core/src/flow/detect.rs), [systems.rs](../../crates/cli/src/systems.rs),
