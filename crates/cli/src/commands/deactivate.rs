@@ -7,6 +7,7 @@ use crate::session::{ProtoSession, SessionResult};
 use crate::workflows::{convert_paths_for_shell, remove_activated_paths};
 use clap::Args;
 use indexmap::IndexMap;
+use proto_core::ACTIVATED_ORIGINALS_KEY;
 use starbase_console::ui::*;
 use starbase_shell::{Hook, ShellType, Statement};
 use starbase_utils::envx;
@@ -169,6 +170,7 @@ fn list_tracked_keys(tracking_key: &str) -> Vec<String> {
 fn list_set_tracking_keys() -> Vec<String> {
     [
         ACTIVATED_ENV_KEY,
+        ACTIVATED_ORIGINALS_KEY,
         ACTIVATED_ALIASES_KEY,
         ACTIVATED_PATH_KEY,
         ACTIVATED_UNTRUSTED_KEY,

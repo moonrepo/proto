@@ -596,12 +596,17 @@ impl ProtoFileManager {
         })
     }
 
-    pub(crate) fn remove_proto_pins(&mut self) {
+    /// Remove the pinned `proto` version from configs owned by the user (user
+    /// and global configs), even when reached by traversal, for example when
+    /// the working directory is within the proto store.
+    pub(crate) fn remove_proto_pins(&mut self, is_owned_by_user: impl Fn(&Path) -> bool) {
         let context = ToolContext::new(Id::raw(PROTO_PLUGIN_KEY));
 
         self.entries.iter_mut().for_each(|dir| {
-            if dir.location != PinLocation::Local {
-                dir.configs.iter_mut().for_each(|file| {
+            dir.configs
+                .iter_mut()
+                .filter(|file| dir.location != PinLocation::Local || is_owned_by_user(&file.path))
+                .for_each(|file| {
                     if let Some(versions) = &mut file.config.versions {
                         versions.remove(&context);
                     }
@@ -610,7 +615,6 @@ impl ProtoFileManager {
                         unknown.remove(PROTO_PLUGIN_KEY);
                     }
                 });
-            }
         });
     }
 

@@ -169,6 +169,160 @@ KEY1 = "value1"
         }
     }
 
+    // The shell hook runs on every prompt, with the variables that the
+    // previous activation applied
+    mod self_extending_env {
+        use super::*;
+        use std::collections::BTreeMap;
+
+        type ShellEnv = BTreeMap<String, String>;
+
+        fn create_shell(env: &[(&str, &str)]) -> ShellEnv {
+            env.iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect()
+        }
+
+        // Activate, and apply the variables to the shell
+        fn prompt(sandbox: &Sandbox, dir: &str, shell: &mut ShellEnv) {
+            let assert = sandbox.run_bin(|cmd| {
+                cmd.arg("activate")
+                    .arg("nu")
+                    .arg("--reporter")
+                    .arg("json")
+                    .current_dir(sandbox.path().join(dir))
+                    .envs(&*shell);
+            });
+            let stdout = assert.stdout();
+            assert.success();
+
+            let output: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+
+            for (key, value) in output["env"].as_object().unwrap() {
+                match value.as_str() {
+                    Some(value) => shell.insert(key.to_owned(), value.to_owned()),
+                    None => shell.remove(key),
+                };
+            }
+        }
+
+        #[test]
+        fn doesnt_grow() {
+            for config in [".prototools", ".proto/.prototools"] {
+                for (original, expected) in [(None, "--foo "), (Some("--bar"), "--foo --bar")] {
+                    let sandbox = create_empty_proto_sandbox();
+                    sandbox.create_file(config, "[env]\nEXTENDED = \"--foo ${EXTENDED}\"");
+
+                    let mut shell = create_shell(&[]);
+
+                    if let Some(original) = original {
+                        shell.insert("EXTENDED".into(), original.into());
+                    }
+
+                    for _ in 0..3 {
+                        prompt(&sandbox, "", &mut shell);
+
+                        assert_eq!(shell["EXTENDED"], expected, "{config}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn doesnt_grow_for_tools() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                r#"
+protostar = "1.0.0"
+
+[tools.protostar.env]
+EXTENDED = "--foo ${EXTENDED}"
+"#,
+            );
+
+            sandbox
+                .run_bin(|cmd| {
+                    cmd.arg("install").arg("protostar");
+                })
+                .success();
+
+            let mut shell = create_shell(&[("EXTENDED", "--bar")]);
+
+            for _ in 0..3 {
+                prompt(&sandbox, "", &mut shell);
+
+                assert_eq!(shell["EXTENDED"], "--foo --bar");
+            }
+        }
+
+        #[test]
+        fn extends_a_value_that_was_changed_after_activating() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(".prototools", "[env]\nEXTENDED = \"--foo ${EXTENDED}\"");
+
+            let mut shell = create_shell(&[("EXTENDED", "--bar")]);
+            prompt(&sandbox, "", &mut shell);
+
+            shell.insert("EXTENDED".into(), "--baz".into());
+
+            for _ in 0..2 {
+                prompt(&sandbox, "", &mut shell);
+
+                assert_eq!(shell["EXTENDED"], "--foo --baz");
+            }
+        }
+
+        #[test]
+        fn extends_the_original_in_another_project() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file("a/.prototools", "[env]\nEXTENDED = \"--a ${EXTENDED}\"");
+            sandbox.create_file("b/.prototools", "[env]\nEXTENDED = \"--b ${EXTENDED}\"");
+
+            let mut shell = create_shell(&[("EXTENDED", "--bar")]);
+
+            for (dir, expected) in [("a", "--a --bar"), ("b", "--b --bar"), ("a", "--a --bar")] {
+                prompt(&sandbox, dir, &mut shell);
+
+                assert_eq!(shell["EXTENDED"], expected);
+            }
+        }
+
+        #[test]
+        fn can_still_reference_other_activated_variables() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file(
+                ".prototools",
+                "[env]\nBASE = \"base\"\nDERIVED = \"${BASE}/derived\"",
+            );
+
+            let mut shell = create_shell(&[]);
+
+            for _ in 0..2 {
+                prompt(&sandbox, "", &mut shell);
+
+                assert_eq!(shell["DERIVED"], "base/derived");
+                assert!(!shell.contains_key("_PROTO_ACTIVATED_ORIGINALS"));
+            }
+        }
+
+        #[test]
+        fn stops_tracking_when_leaving() {
+            let sandbox = create_empty_proto_sandbox();
+            sandbox.create_file("a/.prototools", "[env]\nEXTENDED = \"--a ${EXTENDED}\"");
+            sandbox.create_file("b/.gitkeep", "");
+
+            let mut shell = create_shell(&[]);
+
+            prompt(&sandbox, "a", &mut shell);
+            assert!(shell.contains_key("_PROTO_ACTIVATED_ORIGINALS"));
+
+            prompt(&sandbox, "b", &mut shell);
+            assert!(!shell.contains_key("EXTENDED"));
+            assert!(!shell.contains_key("_PROTO_ACTIVATED_ORIGINALS"));
+        }
+    }
+
     // The working directory is resolved by the OS, so it's within the
     // home directory's target, not the symlink
     #[test]
