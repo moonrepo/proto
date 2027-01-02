@@ -1,10 +1,12 @@
 ---
 applies-to:
+  - crates/core/src/activated_env.rs
   - crates/core/src/config.rs
   - crates/core/src/env.rs
   - crates/core/src/file_manager.rs
   - crates/core/src/flow/detect.rs
   - crates/core/src/settings/mod.rs
+  - crates/cli/src/commands/activate.rs
   - crates/cli/src/commands/diagnose.rs
   - crates/cli/src/commands/install.rs
   - crates/cli/src/systems.rs
@@ -16,9 +18,6 @@ A project can be covered by several `.prototools` files. The config mode decides
 command uses, and what it takes from them. This spec covers which files are found, how they're
 merged in each mode, and which of them provide versions. Which settings an untrusted config loses,
 and how lockfiles work, isn't covered.
-
-**Not in the code yet:** a `proto` pin in the global config still applies when the working directory
-is in the store. See [CONFIG_MODES.md](../todo/CONFIG_MODES.md).
 
 ## Flow chart
 
@@ -47,7 +46,8 @@ flowchart TD
   isn't loaded.
 - **The global config** is the `.prototools` in the store directory (`~/.proto` by default). When
   the working directory is the store, or inside it, the same file is also a local config, and
-  everything that applies to one applies to it, including its versions in `upwards`.
+  everything that applies to one applies to it, including its versions in `upwards`, except for a
+  `proto` pin (see below).
 - When `PROTO_ENV` is set, a `.prototools.<env>` in the directory of a local or user config is
   loaded too, even without a `.prototools`, and takes precedence over it. The global config has no
   such variant.
@@ -55,7 +55,8 @@ flowchart TD
   to, like `/tmp`, must be ignored, even when it's invalid.
 - Every other file that's found is parsed in every mode, so an invalid one is always an error.
 - A `proto` pin in the user or global config must be ignored in every mode, as proto would otherwise
-  keep starting other versions of itself.
+  keep starting other versions of itself. This goes by the directory of the file, so it also applies
+  when the file is found as a local config.
 - `[settings.trust]` of the user and global configs applies in every mode, as it's a policy of the
   machine.
 
@@ -102,6 +103,11 @@ An `env` table can also load a `.env` file, with `file`. Within a level, a varia
 overrides the same one from a file, even when the file belongs to a closer config. Between files,
 the one of the closer config wins. The length of a path must not matter.
 
+A variable can extend itself, like `NODE_OPTIONS = "--foo ${NODE_OPTIONS}"`. As `proto activate` runs
+on every prompt, it must extend the value from before the activation, and not the one that the
+previous activation applied. When the variable was changed in the shell since, it must extend that
+value instead. A reference to any other variable uses its current value.
+
 ### Versions
 
 - Version detection, both of pins and of ecosystem files, must only use the files whose versions
@@ -147,9 +153,9 @@ applied before the first check for a connection, as the result is cached.
 
 ## Limits
 
-- **Variables that extend themselves grow.** `proto activate` reads the previous value from the
-  shell, so `NODE_OPTIONS = "--foo ${NODE_OPTIONS}"` gets longer each time that it runs, whichever
-  config it's in.
+- **A change to some variables in the shell is lost.** When a variable extends itself, and its value
+  contains a `$`, the shell may expand it, so a change can't be detected. The next activation
+  replaces it, like for any other variable in a config.
 - **A broken global config affects projects.** A global plugin that can't be loaded fails commands
   that load every plugin, like `install`, `lock`, `outdated` and `status`. A global `builtin-tools`
   or `builtin-backends` that leaves out a tool that a project pins fails every command that loads
@@ -157,7 +163,8 @@ applied before the first check for a connection, as the result is cached.
 - **A global `lockfile` setting has no effect** outside of the store. Lockfiles are only enabled for
   the local config that sets it.
 
-**Code:** [file_manager.rs](../../crates/core/src/file_manager.rs),
+**Code:** [activated_env.rs](../../crates/core/src/activated_env.rs),
+[file_manager.rs](../../crates/core/src/file_manager.rs),
 [env.rs](../../crates/core/src/env.rs), [config.rs](../../crates/core/src/config.rs),
 [detect.rs](../../crates/core/src/flow/detect.rs), [systems.rs](../../crates/cli/src/systems.rs),
 [install.rs](../../crates/cli/src/commands/install.rs), and [mode

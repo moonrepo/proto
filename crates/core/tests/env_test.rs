@@ -304,6 +304,50 @@ telemetry = true
     }
 
     #[test]
+    fn ignores_global_proto_pin_when_working_dir_is_in_store() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(
+            ".proto/.prototools",
+            "proto = \"0.60.0\"\nprotostar = \"1.0.0\"",
+        );
+        sandbox.create_file(".proto/tools/.gitkeep", "");
+
+        for dir in [".proto", ".proto/tools"] {
+            for mode in [ConfigMode::Upwards, ConfigMode::UpwardsGlobal] {
+                let env = create_mode_env(&sandbox, dir, mode);
+
+                assert_eq!(get_pinned_tools(&env), ["protostar"], "{dir} {mode}");
+            }
+        }
+    }
+
+    // The working directory is resolved by the OS, unlike the store
+    #[cfg(unix)]
+    #[test]
+    fn ignores_global_proto_pin_when_store_is_symlinked() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file("real/.prototools", "proto = \"0.60.0\"");
+        std::os::unix::fs::symlink(sandbox.path().join("real"), sandbox.path().join(".proto"))
+            .unwrap();
+
+        let working_dir = sandbox.path().join("real").canonicalize().unwrap();
+        let mut env = create_env(sandbox.path(), &working_dir);
+        env.config_mode = ConfigMode::Upwards;
+
+        assert!(get_pinned_tools(&env).is_empty());
+    }
+
+    #[test]
+    fn keeps_proto_pin_of_project() {
+        let sandbox = create_empty_sandbox();
+        sandbox.create_file(".home/project/.prototools", "proto = \"0.60.0\"");
+
+        let env = create_mode_env(&sandbox, ".home/project", ConfigMode::Upwards);
+
+        assert_eq!(get_pinned_tools(&env), ["proto"]);
+    }
+
+    #[test]
     fn upwards_global_inherits_versions() {
         let sandbox = create_mode_sandbox();
         let env = create_mode_env(&sandbox, ".home/project", ConfigMode::UpwardsGlobal);

@@ -1,3 +1,4 @@
+use crate::activated_env::OriginalEnvVars;
 use crate::config_error::ProtoConfigError;
 use crate::get_builtin_registry;
 use crate::helpers::{ENV_VAR_SUB, fast_map_clone, is_missing_file};
@@ -21,6 +22,7 @@ use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use toml_edit::DocumentMut;
@@ -796,6 +798,7 @@ impl ProtoConfig {
             }
         }
 
+        let originals = OriginalEnvVars::load();
         let mut vars = IndexMap::<String, Option<String>>::new();
 
         for (key, value) in base_vars {
@@ -818,7 +821,15 @@ impl ProtoConfig {
                     .replace_all(&val, |cap: &regex::Captures| {
                         let name = cap.get(1).unwrap().as_str();
 
-                        if let Ok(existing) = std::env::var(name) {
+                        // When extending itself, ignore what an activation applied,
+                        // otherwise it's extended again each time
+                        let existing = if name == key {
+                            originals.get(name)
+                        } else {
+                            std::env::var(name).ok()
+                        };
+
+                        if let Some(existing) = existing {
                             existing
                         } else if let Some(Some(existing)) = vars.get(name) {
                             existing.to_owned()
@@ -833,6 +844,15 @@ impl ProtoConfig {
         }
 
         Ok(vars)
+    }
+
+    /// Return true if an environment variable extends itself in any `env`
+    /// table, like `NODE_OPTIONS = "--foo ${NODE_OPTIONS}"`.
+    pub fn is_self_extending_env_var(&self, key: &str) -> bool {
+        iter::once(&self.env)
+            .chain(self.backends.values().map(|backend| &backend.env))
+            .chain(self.tools.values().map(|tool| &tool.env))
+            .any(|env| env.get(key).is_some_and(|value| value.references(key)))
     }
 
     #[instrument(skip(self))]

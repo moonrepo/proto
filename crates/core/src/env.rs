@@ -560,7 +560,7 @@ impl ProtoEnvironment {
 
             // Remove the pinned `proto` version from global/user configs,
             // as it causes massive recursion and `proto` process chains
-            manager.remove_proto_pins();
+            manager.remove_proto_pins(|path| user_dirs.owns_config(path));
 
             // Remove security-sensitive settings from untrusted configs, once
             // the trust settings of the user's own configs have been applied

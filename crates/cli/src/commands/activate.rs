@@ -4,7 +4,10 @@ use crate::systems::format_untrusted_config_warning;
 use crate::workflows::{ExecWorkflow, ExecWorkflowParams};
 use clap::Args;
 use indexmap::IndexMap;
-use proto_core::{Id, PROTO_PLUGIN_KEY, ToolContext, TrustState, UnresolvedVersionSpec, hash_path};
+use proto_core::{
+    ACTIVATED_ORIGINALS_KEY, Id, OriginalEnvVars, PROTO_PLUGIN_KEY, ProtoConfig, ToolContext,
+    TrustState, UnresolvedVersionSpec, hash_path,
+};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use starbase_shell::{Hook, ShellType, Statement};
@@ -172,7 +175,7 @@ pub async fn activate(session: ProtoSession, args: ActivateArgs) -> SessionResul
     }
 
     session.console.write_json_for_format(ActivateOutput {
-        env: create_activation_env(&workflow, &shell_type, untrusted)?,
+        env: create_activation_env(config, &workflow, &shell_type, untrusted)?,
         paths: stringify_paths(workflow.reset_paths_for_shell(&session.env.store.dir, &shell_type)),
     })?;
 
@@ -282,6 +285,7 @@ fn print_activation_hook(
 /// Shell aliases are not included, as they are not environment variables, and
 /// can only be applied by shells that evaluate our syntax.
 fn create_activation_env(
+    config: &ProtoConfig,
     workflow: &ExecWorkflow,
     shell_type: &ShellType,
     untrusted: Option<String>,
@@ -299,6 +303,8 @@ fn create_activation_env(
 
     // Set/remove new variables
     let mut env_being_set = vec![];
+    let previous_originals = OriginalEnvVars::load();
+    let mut originals = OriginalEnvVars::default();
 
     for (key, value) in &workflow.env {
         if !is_valid_env_name(key) {
@@ -309,8 +315,12 @@ fn create_activation_env(
             continue;
         }
 
-        if value.is_some() {
+        if let Some(value) = value {
             env_being_set.push(key.as_str());
+
+            if config.is_self_extending_env_var(key) {
+                originals.track(key, value, previous_originals.get(key));
+            }
         }
 
         env.insert(key.to_owned(), value.to_owned());
@@ -322,6 +332,8 @@ fn create_activation_env(
         ACTIVATED_ENV_KEY,
         (!env_being_set.is_empty()).then(|| env_being_set.join(",")),
     );
+
+    track_activation(&mut env, ACTIVATED_ORIGINALS_KEY, originals.to_value());
 
     track_activation(
         &mut env,
@@ -371,11 +383,12 @@ fn print_activation_exports(
     untrusted: Option<String>,
 ) -> miette::Result<()> {
     let shell = shell_type.build();
-    let aliases = &session.load_config()?.shell.aliases;
+    let config = session.load_config()?;
+    let aliases = &config.shell.aliases;
     let mut output = vec![];
 
     // Set/remove variables
-    for (key, value) in create_activation_env(&workflow, shell_type, untrusted)? {
+    for (key, value) in create_activation_env(config, &workflow, shell_type, untrusted)? {
         output.push(shell.format_env(&key, value.as_deref()));
     }
 

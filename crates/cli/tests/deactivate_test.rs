@@ -135,6 +135,21 @@ mod deactivate {
         assert_snapshot!(get_deactivate_output(&assert, &sandbox));
     }
 
+    #[test]
+    fn stops_tracking_original_values() {
+        let sandbox = create_empty_proto_sandbox();
+
+        let assert = sandbox.run_bin(|cmd| {
+            cmd.arg("deactivate").arg("bash").arg("--export");
+            cmd.env("_PROTO_ACTIVATED_ORIGINALS", "KEY1:");
+            activated(cmd, &sandbox);
+        });
+
+        assert
+            .success()
+            .stdout(predicate::str::contains("unset _PROTO_ACTIVATED_ORIGINALS"));
+    }
+
     mod ai_agent {
         use super::*;
 

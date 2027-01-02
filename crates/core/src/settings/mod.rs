@@ -12,6 +12,7 @@ pub use settings::*;
 pub use shell::*;
 pub use tools::*;
 
+use crate::helpers::ENV_VAR_SUB;
 use schematic::{Config, ConfigEnum, MergeError, MergeResult, PartialConfig, derive_enum};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -105,6 +106,16 @@ impl EnvVar {
         match self {
             Self::State(state) => state.then(|| "true".to_owned()),
             Self::Value(value) => Some(value.to_owned()),
+        }
+    }
+
+    /// Return true if the value interpolates the variable, using `${NAME}`.
+    pub fn references(&self, name: &str) -> bool {
+        match self {
+            Self::State(_) => false,
+            Self::Value(value) => ENV_VAR_SUB
+                .captures_iter(value)
+                .any(|cap| &cap["name"] == name),
         }
     }
 }

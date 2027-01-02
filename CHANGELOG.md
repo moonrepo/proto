@@ -22,6 +22,13 @@
 - [Zig](https://github.com/titon/plugins/blob/master/tools/zig/CHANGELOG.md)
 - [ZLS](https://github.com/titon/plugins/blob/master/tools/zig-ls/CHANGELOG.md)
 
+## Unreleased
+
+#### 🐞 Fixes
+
+- Fixed environment variables that extend themselves, like `NODE_OPTIONS = "--foo ${NODE_OPTIONS}"`, growing each time that `proto activate` runs, which is on every prompt. They're now resolved from the value that the variable had before activation. If you change the variable in the shell afterwards, the new value is extended instead.
+- Fixed `proto activate` using the `proto` version pinned in the global config (`~/.proto/.prototools`) when the working directory is `~/.proto`, or inside it. It's now ignored there too, like in any other directory.
+
 ## 0.66.0
 
 #### 💥 Breaking
